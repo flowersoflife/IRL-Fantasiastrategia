@@ -77,8 +77,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 #map.style-parchment .leaflet-tile-pane { filter: sepia(0.55) saturate(0.85) hue-rotate(-12deg) contrast(1.05) brightness(1.02); }
 #map.style-relief .leaflet-tile-pane { filter: sepia(0.35) saturate(1.1) hue-rotate(-8deg) contrast(1.08); }
 #map.style-oldmap .leaflet-tile-pane { filter: sepia(0.9) saturate(0.6) contrast(1.1) brightness(0.97); }
-#map.style-parchment, #map.style-relief, #map.style-oldmap { background: #e8d9b0; }
-#map.style-parchment::after, #map.style-relief::after, #map.style-oldmap::after {
+#map.style-drawn, #map.style-parchment, #map.style-relief, #map.style-oldmap { background: #e8d9b0; }
+#map.style-drawn::after, #map.style-parchment::after, #map.style-relief::after, #map.style-oldmap::after {
   content: ''; position: absolute; inset: 0; z-index: 450; pointer-events: none;
   background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(70,40,10,.38) 100%);
   mix-blend-mode: multiply;

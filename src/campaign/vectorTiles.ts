@@ -1,14 +1,13 @@
-import { VectorTile } from '@mapbox/vector-tile';
-import { PbfReader } from 'pbf';
+import type { VectorTile } from '@mapbox/vector-tile';
 import { GameArea } from '../core/gameArea';
 import type { GeoCoordinate } from '../core/geo';
+import { loadTile } from '../map/vectorSource';
 import { buildGrid, fetchFromOverpass, type Grid, type OsmElement } from './terrain';
 
 /**
  * OpenStreetMapin tiedot vektoritiilinä OpenFreeMapista (maksuton, ei avainta, OpenMapTiles-rakenne).
  * Tiilet tulevat sisällönjakeluverkosta, joten ne toimivat varmemmin kuin Overpass, joka jää varalle.
  */
-const INDEX = 'https://tiles.openfreemap.org/planet';
 const Z = 14;
 
 type Tags = Record<string, string>;
@@ -54,8 +53,8 @@ export function tilesFor(center: GeoCoordinate, size: number): { x: number; y: n
   return out;
 }
 
-export function tileElements(data: ArrayBuffer, x: number, y: number): OsmElement[] {
-  const tile = new VectorTile(new PbfReader(new Uint8Array(data))), out: OsmElement[] = [];
+export function tileElements(tile: VectorTile, x: number, y: number): OsmElement[] {
+  const out: OsmElement[] = [];
   for (const [name, layer] of Object.entries(tile.layers)) {
     for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i), tags = tagsFor(name, f.properties);
@@ -68,27 +67,10 @@ export function tileElements(data: ArrayBuffer, x: number, y: number): OsmElemen
   return out;
 }
 
-async function get(url: string): Promise<Response> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r;
-    } catch (e) {
-      if (attempt >= 2) throw e;
-      await new Promise((done) => setTimeout(done, 1000));
-    }
-  }
-}
-
 export async function fetchTerrain(center: GeoCoordinate, size: number): Promise<Grid> {
   try {
-    const index = (await (await get(INDEX)).json()) as { tiles: string[] };
     const parts = await Promise.all(
-      tilesFor(center, size).map(async ({ x, y }) => {
-        const r = await get(index.tiles[0].replace('{z}', String(Z)).replace('{x}', String(x)).replace('{y}', String(y)));
-        return tileElements(await r.arrayBuffer(), x, y);
-      })
+      tilesFor(center, size).map(async ({ x, y }) => tileElements(await loadTile(Z, x, y), x, y))
     );
     const elements = parts.flat();
     if (!elements.length) throw new Error('Tiilissä ei ollut maastoa');

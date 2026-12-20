@@ -75,5 +75,5 @@ Siirto: ☰ → Aseta pelialue tähän (kaksi painallusta); muutos näkyy kaikil
 
 ## Karttalähteet
 
-Oletus OpenStreetMap. MML:n ilmakuva ja maastokartta saa käyttöön asettamalla `VITE_MML_API_KEY`
+Oletus on pergamenttikartta, joka piirretään OpenStreetMapin vektoritiedoista (`src/map/fantasyLayer.ts`). Tavallisen katukartan saa valikosta. MML:n ilmakuva ja maastokartta saa käyttöön asettamalla `VITE_MML_API_KEY`
 tiedostoon `.env.local` (ei versionhallintaan).

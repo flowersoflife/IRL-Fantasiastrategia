@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css';
 import type { GameArea } from '../core/gameArea';
 import type { GeoCoordinate } from '../core/geo';
 import { TEAM_COLORS, type Tower } from '../game/tower';
+import { fantasyLayer } from './fantasyLayer';
 import { TILE_SOURCES, type TileSource } from './tileSources';
 
 const ll = (c: GeoCoordinate): L.LatLngTuple => [c.lat, c.lon];
@@ -15,7 +16,7 @@ export class MapView {
   readonly map: L.Map;
   follow = true;
 
-  private tileLayer: L.TileLayer | null = null;
+  private tileLayer: L.GridLayer | null = null;
   private areaLayer = L.layerGroup();
   private towerLayer = L.layerGroup();
   private playerMarker: L.Marker | null = null;
@@ -40,9 +41,9 @@ export class MapView {
   setTileSource(src: TileSource): void {
     this.tileLayer?.remove();
     const el = this.map.getContainer();
-    el.classList.remove('style-parchment', 'style-oldmap', 'style-relief');
+    el.classList.remove('style-parchment', 'style-oldmap', 'style-relief', 'style-drawn');
     if (src.style) el.classList.add(`style-${src.style}`);
-    this.tileLayer = L.tileLayer(src.url, {
+    this.tileLayer = src.id === 'fantasia' ? fantasyLayer(src.attribution).addTo(this.map) : L.tileLayer(src.url, {
       subdomains: src.subdomains ?? 'abc',
       attribution: src.attribution,
       maxNativeZoom: src.maxNativeZoom,
