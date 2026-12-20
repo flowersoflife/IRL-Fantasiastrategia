@@ -25,8 +25,8 @@ export class Tips {
     let timer = 0;
     const cancel = () => clearTimeout(timer);
     target.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse') return;
       cancel();
+      if (e.pointerType === 'mouse') { this.hide(); return; }
       timer = window.setTimeout(() => { target.dataset.lp = '1'; this.show(target, text()); }, 420);
     });
     target.addEventListener('pointerup', () => { cancel(); if (target.dataset.lp) this.hideSoon(1800); });
