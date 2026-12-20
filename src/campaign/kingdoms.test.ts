@@ -143,7 +143,7 @@ test('tulipallo maksaa manaa, latautuu ja osuu alueen vihollisiin', () => {
   g.s.warlord.gold = -1e9;
   const foes = [0, 1, 2].map(() => Object.assign(g.spawn('orc', 1, { x: 40, y: 0 }), { x: 40, y: 0 }));
   g.s.mana = 5;
-  assert.match(g.whyNotCast({ x: 40, y: 0 }) ?? '', /Mana/);
+  assert.match(g.whyNotCast('fireball', { x: 40, y: 0 }) ?? '', /Mana/);
   g.s.mana = 100;
   assert.match(g.castFireball({ x: 200, y: 0 }) ?? '', /kaukana/);
   assert.equal(g.castFireball({ x: 40, y: 0 }), null);

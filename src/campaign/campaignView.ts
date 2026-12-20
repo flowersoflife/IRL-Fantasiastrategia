@@ -241,7 +241,7 @@ export class CampaignView {
     const s = g.s, seen = new Set<number>();
     for (const b of s.buildings) {
       const d = BUILDINGS[b.type];
-      this.piece(b.id, b, b.left > 0 ? '🏗️' : d.icon, b.hp / d.hp, `building side${b.side}`, 46, d.name);
+      this.piece(b.id, b, b.left > 0 ? '🏗️' : d.icon, b.hp / g.maxHpOf(b), `building side${b.side}`, 46, d.name);
       seen.add(b.id);
     }
     for (const u of s.units) {
@@ -404,7 +404,7 @@ export class CampaignView {
   }
 
   private describe(g: Game, b: Building): [string, string] {
-    const d = BUILDINGS[b.type], title = `${d.icon} ${d.name} · kunto ${Math.max(0, Math.ceil(b.hp))}/${d.hp}`;
+    const d = BUILDINGS[b.type], title = `${d.icon} ${d.name} · kunto ${Math.max(0, Math.ceil(b.hp))}/${this.game!.maxHpOf(b)}`;
     if (!g.s.buildings.includes(b)) return [`${d.icon} ${d.name}`, 'Tuhoutunut'];
     if (b.left > 0) return [title, `Valmistuu ${clock(b.left)} päästä`];
     if (!d.unit) return [title, d.info[0].toUpperCase() + d.info.slice(1)];

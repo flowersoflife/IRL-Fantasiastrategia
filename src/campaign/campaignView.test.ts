@@ -40,7 +40,7 @@ test('linnan perustaminen aukeaa heti, ja rakennusvalikosta saa kasarmin kartall
   pass(12);
   assert.match(document.querySelector('.stats')!.textContent!, /🏰 60 /);
   view.openBuild();
-  assert.equal(buttons().length, 9);
+  assert.equal(buttons().length, 11);
   press('Kasarmi');
   tap(0, 200);
   assert.match(toasts.at(-1)!, /Liian kaukana/);
