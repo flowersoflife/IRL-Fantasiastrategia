@@ -40,12 +40,24 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 - Maasto: Suomessa SYKEn maanpeitekartta ja OpenStreetMap (OpenFreeMap, varalla Overpass) 10 m ruudukkona. Tie ja polku
   nopeuttavat joukkoja, pelto, metsä, suo ja oja hidastavat, metsä suojaa, ja vesi ja talot estävät kulun.
 - Pelaaja on komentaja: rakennuttaa käskyn kantaman sisälle ja käskee joukkoja, kaikkia tai lajeittain.
+- Korkeuserot: AWS:n avoimet Terrarium-korkeustiilet (Suomessa ArcticDEM 5 m) luokitellaan kukkuloiksi ja vuoriksi.
+  Rinteessä kulku hidastuu, kukkula antaa +1 ja vuori +2 puolustusta, ja korkealta ammutaan kauemmas ja helpommin.
+- Resurssit (Kingdoms of Magicin tapaan): kulta 💰, hakut 🔨, ruoka 🌾 ja mana 🔮. Linna, maatila ja puunhakkuu keräävät
+  ympäriltään: metsä, kukkulat ja vuoret antavat hakkuja (vuoret eniten), pellot ja vesi ruokaa. Rakennukset maksavat
+  kultaa ja hakkuja, joukot ruokaa.
+- Taistelu Kingdoms of Magicin säännöillä (`combat.ts`): d8, lähitaistelu osuu 5+ − (hyökkäys − puolustus), kaukohyökkäys 6+,
+  panssariheitto torjuu, swarm-bonus täydelle joukolle. Yksiköt ja tilastot Kingdomsista (Heavy Infantry, Archer, Horseman,
+  Battlemage, Orc Warrior, Wolf Rider, Ogre). Reaaliajassa jokainen hyökkää 2,5 s välein.
+- Skenaariot (`scenario.ts`): pelaajien väliin sijoitetaan maaston mukaan manalähteitä, kultasuonia ja aarteita, joita
+  vartioivat hirviöleirit. Kohde vallataan rakentamalla viereen tai pitämällä joukkoja paikalla 8 s. Komentaja noutaa aarteen.
+- Komentajan taika: tulipallo (20 🔮), yksi taikaisku jokaiseen viholliseen alueella.
 - Kasarmi, ampumarata, ratsutalli ja velhotorni tuottavat joukkoja itsestään. Kaivos tuo lisää kultaa, vartiotorni ampuu.
-- Bottivastustaja Gorak kulkee kartalla, rakennuttaa, puolustaa, kokoaa joukkonsa ja hyökkää. Kaatuneena hän palaa minuutin päästä.
-- Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Voitto: örkkilinnake tuhottu. Tappio: linna tuhoutuu.
+- Bottivastustaja Gorak kulkee kartalla, rakennuttaa, puolustaa, kokoaa joukkonsa ja hyökkää. Hän tavoittelee myös kohteita.
+- Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Komentajan kaatuminen tai linnan menetys on aina häviö,
+  Gorakin kaatuminen tai örkkilinnakkeen tuho voitto.
 - Sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
 
-`src/campaign/`: `terrain.ts` (maasto, reitinhaku), `vectorTiles.ts` (maaston haku), `rules.ts` (säännöt ja botti, tila pelkkää JSONia),
+`src/campaign/`: `terrain.ts` (maasto, reitinhaku), `relief.ts` (korkeuserot), `combat.ts` (Kingdomsin taistelu), `scenario.ts` (kohteet), `vectorTiles.ts` (maaston haku), `rules.ts` (säännöt ja botti, tila pelkkää JSONia),
 `campaignView.ts` (kartta ja napit).
 
 ## Moninpeli

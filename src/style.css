@@ -99,3 +99,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { border: 1px solid #b98a3c; border-radius: 999px; padding: 8px 12px; background: none; color: #ffe9b8; font-size: 15px; }
 .chip.on { background: #b98a3c; color: #23180e; font-weight: 700; }
+
+/* Skenaarion kohteet: manalähde, kultasuoni, aarre. Reunan väri kertoo omistajan. */
+.piece.site { border-radius: 50%; border: 3px dashed #d8c59a; box-sizing: border-box; background: rgba(40, 28, 60, .7); box-shadow: 0 0 12px rgba(200, 140, 255, .7); }
+.piece.site span { font-size: 20px; }
+.piece.site.mine { border: 3px solid #43d15c; }
+.piece.site.theirs { border: 3px solid #ff4b3e; }
+.piece.site.taken { opacity: .35; box-shadow: none; }
+.piece.unit.lair { border-style: dotted; }
+.stats { font-size: 13px; }

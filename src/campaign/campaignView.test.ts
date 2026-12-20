@@ -7,6 +7,7 @@ import { Grid } from './terrain';
 import type { CampaignState } from './rules';
 
 vi.mock('./vectorTiles', () => ({ fetchTerrain: async (_: unknown, size: number) => new Grid(size) }));
+vi.mock('./relief', async (orig) => ({ ...(await orig<typeof import('./relief')>()), fetchRelief: async (_: unknown, size: number) => new Uint8Array((size / 10) ** 2) }));
 
 const C = { lat: 61, lon: 24 }, area = new GameArea(C, 1000);
 let map: L.Map, view: CampaignView, toasts: string[], now = 0;
@@ -37,9 +38,9 @@ test('linnan perustaminen aukeaa heti, ja rakennusvalikosta saa kasarmin kartall
   assert.match(sheet().textContent!, /Perusta linnasi/);
   press('missä seison');
   pass(12);
-  assert.match(document.querySelector('.stats')!.textContent!, /🏰 1200/);
+  assert.match(document.querySelector('.stats')!.textContent!, /🏰 60 /);
   view.openBuild();
-  assert.equal(buttons().length, 7);
+  assert.equal(buttons().length, 9);
   press('Kasarmi');
   tap(0, 200);
   assert.match(toasts.at(-1)!, /Liian kaukana/);

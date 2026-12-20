@@ -1,82 +1,133 @@
 // Pelin säännöt. Ei tiedä kartasta, selaimesta eikä GPS:stä: syötteenä komentajan sijainti ja käskyt.
 // Tila (state) on pelkkää JSONia, joten sen voi tallentaa ja myöhemmin jakaa moninpelissä.
 import type { GeoCoordinate, Vec2 } from '../core/geo';
-import { Grid } from './terrain';
+import { ROUND, strike, swarmBonus, type Stats } from './combat';
+import { RELIEF_INFO } from './relief';
+import { placeSites, SCENARIOS, type ScenarioId, type Site } from './scenario';
+import { Grid, TERRAIN } from './terrain';
 
-export type BuildingType = 'castle' | 'mine' | 'barracks' | 'range' | 'stable' | 'mages' | 'tower' | 'fortress' | 'camp' | 'kennel' | 'cave' | 'totem';
+export type BuildingType = 'castle' | 'mine' | 'farm' | 'lumber' | 'barracks' | 'range' | 'stable' | 'mages' | 'tower' | 'fortress' | 'camp' | 'kennel' | 'cave' | 'totem';
 export type UnitType = 'sword' | 'archer' | 'rider' | 'mage' | 'orc' | 'wolf' | 'troll';
 /** 0 = pelaaja, 1 = örkit */
 export type Side = 0 | 1;
-/** unit, every ja cap: rakennus tuottaa joukkoa itsestään every sekunnin välein, kunnes sillä on cap elossa. */
-interface BuildingDef { name: string; icon: string; info: string; cost: number; hp: number; time: number; range?: number; dps?: number; unit?: UnitType; every?: number; cap?: number; income?: number }
-interface UnitDef { name: string; plural: string; icon: string; hp: number; dps: number; range: number; speed: number; splash?: number; reward: number }
-export interface Commander extends Vec2 { hp: number; down: boolean }
+export type Resource = 'gold' | 'hammers' | 'food' | 'mana';
+export type Cost = Partial<Record<Resource, number>>;
+/** Keruu: rakennus kerää ruutujen tuoton säteeltään (all = ruoka ja hakut, food tai hammers), kertoimella mult. */
+interface Gather { radius: number; kind: 'all' | 'food' | 'hammers'; mult: number }
+/**
+ * unit, every ja cap: rakennus tuottaa joukkoa itsestään every sekunnin välein, kunnes sillä on cap elossa.
+ * hp on osumapisteinä kuten Kingdomsissa. stats: puolustus ja (ampuvilla) kaukohyökkäys, range metreinä.
+ */
+interface BuildingDef { name: string; icon: string; info: string; cost: Cost; hp: number; time: number; stats: Stats; range?: number; unit?: UnitType; every?: number; cap?: number; income?: number; gather?: Gather }
+/** Kingdoms of Magicin tilastot (stats) ja yksi nappula = figs hahmoa. range ja speed metreinä ja m/s. */
+interface UnitDef { name: string; plural: string; icon: string; kom: string; stats: Stats; figs: number; range: number; speed: number; cost: Cost; reward: number }
+export interface Commander extends Vec2 { hp: number; down: boolean; cd?: number }
 /** Bottivastustaja: kulkee kartalla, rakennuttaa, käskee joukkojaan ja taistelee itsekin. */
 export interface Warlord extends Commander { gold: number; built: number; attacks: number; force: number; think: number; back: number; until: number; goal: Vec2; site: Vec2 | null; order: Order }
-export interface Building extends Vec2 { id: number; type: BuildingType; side: Side; hp: number; left: number; train: number }
-export interface Unit extends Vec2 { id: number; type: UnitType; side: Side; hp: number; home: number }
+export interface Building extends Vec2 { id: number; type: BuildingType; side: Side; hp: number; left: number; train: number; cd?: number }
+/** guard = kohteen vartija (hirviöleiri), ei kuulu Gorakin armeijaan. */
+export interface Unit extends Vec2 { id: number; type: UnitType; side: Side; hp: number; home: number; cd?: number; guard?: number }
 /** guard = seuraa johtajaa, home = puolustaa linnaa, attack = lähin vihollisen rakennus, move = annettu paikka */
 export type Order = { type: 'guard' | 'home' | 'attack' } | ({ type: 'move' } & Vec2);
-/** Kasvaa, kun maaston luku paranee: vanhempien tallennusten maasto luetaan uudelleen. */
-export const TERRAIN_VERSION = 2;
+/** Kasvaa, kun maaston luku paranee: vanhempien tallennusten maasto luetaan uudelleen. 3 = korkeuserot mukaan. */
+export const TERRAIN_VERSION = 3;
 export const PLAYER_UNITS = ['sword', 'archer', 'rider', 'mage'] as const;
 export type PlayerUnit = (typeof PLAYER_UNITS)[number];
 /** Rakennukset, jotka komentaja voi rakennuttaa linnan jälkeen. */
-export const PLAYER_BUILDINGS: BuildingType[] = ['barracks', 'range', 'stable', 'mages', 'mine', 'tower'];
+export const PLAYER_BUILDINGS: BuildingType[] = ['farm', 'lumber', 'barracks', 'range', 'stable', 'mages', 'mine', 'tower'];
 export interface CampaignState {
   terrain?: number;
   v: 2; center: GeoCoordinate; size: number; cells: string; time: number; phase: 'setup' | 'play' | 'won' | 'lost';
+  /** Korkeusluokat ruuduittain (0 tasainen, 1 kukkula, 2 vuori) merkkijonona kuten cells. */
+  relief?: string;
   /** Miksi peli päättyi (näytetään loppuruudussa). */
   reason?: string;
-  gold: number; rangeLevel: number; commander: Commander; warlord: Warlord; buildings: Building[]; units: Unit[];
+  gold: number; hammers: number; food: number; mana: number;
+  rangeLevel: number; commander: Commander; warlord: Warlord; buildings: Building[]; units: Unit[];
   orders: Record<PlayerUnit, Order>; nextId: number; kills: number;
+  scenario: ScenarioId; sites: Site[];
+  /** Komentajan taian latausaika (s). */
+  spellCd: number;
 }
 type Attacker = Vec2 & { side: Side };
 type Target = Unit | Building | Commander;
 
+export const RESOURCES: Record<Resource, { icon: string; name: string }> = {
+  gold: { icon: '💰', name: 'kulta' }, hammers: { icon: '🔨', name: 'hakut' }, food: { icon: '🌾', name: 'ruoka' }, mana: { icon: '🔮', name: 'mana' },
+};
+export const costText = (c: Cost) => (Object.keys(c) as Resource[]).filter((k) => c[k]).map((k) => `${c[k]} ${RESOURCES[k].icon}`).join(' ');
+
+const shooter = (ranged: number, hits: number, def: number, armor: number): Stats => ({ atk: 0, def, armor, ranged, hits });
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
-  castle: { name: 'Linna', icon: '🏰', info: 'tuottaa kultaa ja puolustautuu', cost: 0, hp: 1200, time: 8, range: 60, dps: 14, income: 2 },
-  mine: { name: 'Kultakaivos', icon: '⛏️', info: 'tuottaa lisää kultaa', cost: 90, hp: 200, time: 12, income: 1 },
-  barracks: { name: 'Kasarmi', icon: '⛺', info: 'tuottaa miekkamiehiä', cost: 100, hp: 300, time: 12, unit: 'sword', every: 12, cap: 6 },
-  range: { name: 'Ampumarata', icon: '🎯', info: 'tuottaa jousimiehiä', cost: 120, hp: 260, time: 14, unit: 'archer', every: 15, cap: 5 },
-  stable: { name: 'Ratsutalli', icon: '🐴', info: 'tuottaa nopeita ratsureita', cost: 160, hp: 300, time: 16, unit: 'rider', every: 20, cap: 4 },
-  mages: { name: 'Velhotorni', icon: '🔮', info: 'tuottaa velhoja, joiden loitsu osuu moneen', cost: 220, hp: 240, time: 20, unit: 'mage', every: 28, cap: 3 },
-  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä vihollisia', cost: 80, hp: 280, time: 12, range: 90, dps: 14 },
-  fortress: { name: 'Örkkilinnake', icon: '🌋', info: 'tuhoa tämä, niin voitat', cost: 0, hp: 1500, time: 0, range: 55, dps: 14 },
-  camp: { name: 'Örkkileiri', icon: '🛖', info: 'tuottaa örkkejä', cost: 100, hp: 280, time: 14, unit: 'orc', every: 15, cap: 5 },
-  kennel: { name: 'Susitarha', icon: '🦴', info: 'tuottaa susia', cost: 140, hp: 240, time: 16, unit: 'wolf', every: 18, cap: 4 },
-  cave: { name: 'Peikkoluola', icon: '🪨', info: 'tuottaa peikkoja', cost: 220, hp: 380, time: 22, unit: 'troll', every: 45, cap: 2 },
-  totem: { name: 'Luutotemi', icon: '💀', info: 'ampuu lähestyviä', cost: 90, hp: 240, time: 14, range: 80, dps: 11 },
+  castle: { name: 'Linna', icon: '🏰', info: 'kerää ruokaa ja hakkuja ympäriltään, tuottaa kultaa ja ampuu', cost: {}, hp: 60, time: 8, stats: shooter(1, 3, 3, 2), range: 60, income: 1.5, gather: { radius: 60, kind: 'all', mult: 1 } },
+  farm: { name: 'Maatila', icon: '🌾', info: 'kerää ruokaa pelloilta ja vedestä', cost: { gold: 30, hammers: 20 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'food', mult: 1.5 } },
+  lumber: { name: 'Puunhakkuu', icon: '🪓', info: 'kerää hakkuja metsästä, kukkuloilta ja vuorilta', cost: { gold: 40, food: 10 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'hammers', mult: 1.5 } },
+  mine: { name: 'Kultakaivos', icon: '⛏️', info: 'kultaa: enemmän kukkulalla, vuorella ja kultasuonella', cost: { gold: 50, hammers: 60 }, hp: 10, time: 12, stats: { atk: 0, def: 2, armor: 1 }, income: 1 },
+  barracks: { name: 'Kasarmi', icon: '⛺', info: 'tuottaa miekkamiehiä', cost: { gold: 60, hammers: 50 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, unit: 'sword', every: 12, cap: 6 },
+  range: { name: 'Ampumarata', icon: '🎯', info: 'tuottaa jousimiehiä', cost: { gold: 70, hammers: 60 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, unit: 'archer', every: 15, cap: 5 },
+  stable: { name: 'Ratsutalli', icon: '🐴', info: 'tuottaa nopeita ratsureita', cost: { gold: 90, hammers: 70 }, hp: 15, time: 16, stats: { atk: 0, def: 1 }, unit: 'rider', every: 18, cap: 4 },
+  mages: { name: 'Velhotorni', icon: '🔮', info: 'tuottaa taistelumaageja (tarvitsevat manaa)', cost: { gold: 110, hammers: 90 }, hp: 12, time: 20, stats: { atk: 0, def: 1, resist: 2 }, unit: 'mage', every: 25, cap: 3 },
+  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas kukkulalta', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
+  fortress: { name: 'Örkkilinnake', icon: '🌋', info: 'tuhoa tämä, niin voitat', cost: {}, hp: 70, time: 0, stats: shooter(1, 3, 3, 2), range: 55 },
+  camp: { name: 'Örkkileiri', icon: '🛖', info: 'tuottaa örkkisotureita', cost: { gold: 100 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, unit: 'orc', every: 15, cap: 5 },
+  kennel: { name: 'Susitarha', icon: '🦴', info: 'tuottaa susiratsastajia', cost: { gold: 140 }, hp: 12, time: 16, stats: { atk: 0, def: 1 }, unit: 'wolf', every: 18, cap: 4 },
+  cave: { name: 'Ogreluola', icon: '🪨', info: 'tuottaa ogreja', cost: { gold: 220 }, hp: 18, time: 22, stats: { atk: 0, def: 2, armor: 1 }, unit: 'troll', every: 45, cap: 2 },
+  totem: { name: 'Luutotemi', icon: '💀', info: 'ampuu lähestyviä', cost: { gold: 90 }, hp: 12, time: 14, stats: shooter(1, 2, 2, 1), range: 80 },
 };
+/** Tilastot Kingdoms of Magicin data.js:stä (kom = Kingdomsin yksikkö). */
 export const UNITS: Record<UnitType, UnitDef> = {
-  sword: { name: 'Miekkamies', plural: 'Miekkamiehet', icon: '🗡️', hp: 75, dps: 10, range: 9, speed: 2.6, reward: 8 },
-  archer: { name: 'Jousimies', plural: 'Jousimiehet', icon: '🏹', hp: 42, dps: 8, range: 45, speed: 2.6, reward: 8 },
-  rider: { name: 'Ratsuri', plural: 'Ratsurit', icon: '🐎', hp: 95, dps: 13, range: 10, speed: 5, reward: 12 },
-  mage: { name: 'Velho', plural: 'Velhot', icon: '🧙', hp: 45, dps: 13, range: 40, speed: 2.3, splash: 16, reward: 15 },
-  orc: { name: 'Örkki', plural: 'Örkit', icon: '👹', hp: 62, dps: 9, range: 9, speed: 2.4, reward: 8 },
-  wolf: { name: 'Susi', plural: 'Sudet', icon: '🐺', hp: 48, dps: 10, range: 9, speed: 4.6, reward: 8 },
-  troll: { name: 'Peikko', plural: 'Peikot', icon: '🐗', hp: 240, dps: 19, range: 11, speed: 1.8, reward: 30 },
+  sword: { name: 'Miekkamies', plural: 'Miekkamiehet', icon: '🗡️', kom: 'Heavy Infantry', stats: { atk: 2, def: 2, armor: 1, hits: 1, hp: 1, sb: { per: 3, atk: 1, def: 1 } }, figs: 3, range: 9, speed: 2.6, cost: { food: 10, gold: 5 }, reward: 8 },
+  archer: { name: 'Jousimies', plural: 'Jousimiehet', icon: '🏹', kom: 'Archer', stats: { atk: 1, def: 0, ranged: 1, hits: 1, hp: 1 }, figs: 3, range: 45, speed: 2.6, cost: { food: 8, gold: 5 }, reward: 8 },
+  rider: { name: 'Ratsuri', plural: 'Ratsurit', icon: '🐎', kom: 'Horseman', stats: { atk: 1, def: 1, hits: 1, hp: 1, horse: true, sb: { per: 3, atk: 1 } }, figs: 3, range: 10, speed: 5, cost: { food: 14, gold: 8 }, reward: 12 },
+  mage: { name: 'Taistelumaagi', plural: 'Taistelumaagit', icon: '🧙', kom: 'Battlemage', stats: { atk: 0, def: 0, sp: 1, hits: 2, hp: 1, resist: 1 }, figs: 2, range: 40, speed: 2.3, cost: { food: 6, mana: 8 }, reward: 15 },
+  orc: { name: 'Örkkisoturi', plural: 'Örkkisoturit', icon: '👹', kom: 'Orc Warrior', stats: { atk: 2, def: 1, armor: 1, hits: 1, hp: 1, sb: { per: 3, atk: 1, def: 1 } }, figs: 3, range: 9, speed: 2.4, cost: {}, reward: 8 },
+  wolf: { name: 'Susiratsastaja', plural: 'Susiratsastajat', icon: '🐺', kom: 'Wolf Rider', stats: { atk: 3, def: 1, hits: 2, hp: 1, horse: true }, figs: 3, range: 9, speed: 4.6, cost: {}, reward: 8 },
+  troll: { name: 'Ogre', plural: 'Ogret', icon: '🐗', kom: 'Ogre', stats: { atk: 5, def: 2, armor: 2, hits: 2, dmg: 2, hp: 4 }, figs: 1, range: 11, speed: 1.8, cost: {}, reward: 30 },
 };
-export const WARLORD = { name: 'Gorak', title: 'örkkipäällikkö', icon: '👺', hp: 320, dps: 16, range: 11, speed: 2.8, regen: 1, away: 60, reward: 80, gold: 150, income: 2.6, buildRange: 25, attackTime: 110, pause: 70 };
+export const COMMANDER: Stats & { hp: number; range: number; regen: number } = { atk: 2, def: 2, armor: 1, hits: 2, hp: 12, range: 10, regen: 1 / 15 };
+export const WARLORD = { name: 'Gorak', title: 'örkkipäällikkö', icon: '👺', stats: { atk: 3, def: 3, armor: 2, hits: 3, hp: 20 } as Stats, hp: 20, range: 11, speed: 2.8, regen: 1 / 12, away: 60, reward: 80, gold: 150, income: 2.6, buildRange: 25, attackTime: 110, pause: 70 };
+/** Komentajan taika: Kingdomsin Fire Ball (1 osuma jokaiseen vihollisjoukkoon alueella). */
+export const FIREBALL = { name: 'Tulipallo', icon: '☄️', mana: 20, cooldown: 20, range: 70, radius: 22, sp: 2 };
 /** Järjestys, jossa Gorak rakennuttaa. */
 const WARLORD_PLAN: BuildingType[] = ['camp', 'kennel', 'totem', 'camp', 'cave', 'totem', 'kennel', 'camp', 'cave'];
 export const RULES = {
-  startGold: 220, commanderHp: 100, commanderRegen: 1, spacing: 25, sight: 55, maxMines: 3,
-  buildRange: [60, 100, 150, 220], rangeCost: [120, 220, 350], firstAttack: 150, reviveRange: 35,
+  start: { gold: 200, hammers: 120, food: 60, mana: 10 } as Record<Resource, number>,
+  /** Linnan perustuotto sekunnissa maastosta riippumatta, jotta peli toimii myös avomaalla. */
+  base: { hammers: 0.4, food: 0.4, mana: 0.05 },
+  spacing: 25, sight: 55, maxMines: 3,
+  buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[], firstAttack: 150, reviveRange: 35,
+  /** Kohteen valtaus: sekunteja yksin kohteen lähellä. */
+  captureTime: 8, captureRange: 30, treasureRange: 15,
+  treasure: { gold: 120, hammers: 60, mana: 25 } as Cost,
+  siteIncome: { mana: 0.4, gold: 1, mineOnVein: 2, warlord: 1.2 },
 };
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 const isBuilding = (t: Target): t is Building => 'type' in t && t.type in BUILDINGS;
+const isUnit = (t: Target): t is Unit => 'type' in t && t.type in UNITS;
 
-export function newGame(center: GeoCoordinate, size: number, cells: Uint8Array): CampaignState {
+export function newGame(center: GeoCoordinate, size: number, cells: Uint8Array, relief?: Uint8Array, scenario: ScenarioId = 'mixed'): CampaignState {
   const guard = (): Order => ({ type: 'guard' });
   return {
-    v: 2, terrain: TERRAIN_VERSION, center, size, cells: cells.join(''), time: 0, phase: 'setup', gold: RULES.startGold, rangeLevel: 0,
-    commander: { x: 0, y: 0, hp: RULES.commanderHp, down: false },
+    v: 2, terrain: TERRAIN_VERSION, center, size, cells: cells.join(''), relief: relief?.join(''), time: 0, phase: 'setup', ...RULES.start, rangeLevel: 0,
+    commander: { x: 0, y: 0, hp: COMMANDER.hp, down: false },
     warlord: { x: 0, y: 0, hp: WARLORD.hp, down: true, gold: WARLORD.gold, built: 0, attacks: 0, force: 0, think: 0, back: 0, until: RULES.firstAttack, goal: { x: 0, y: 0 }, site: null, order: guard() },
     buildings: [], units: [], orders: { sword: guard(), archer: guard(), rider: guard(), mage: guard() }, nextId: 1, kills: 0,
+    scenario, sites: [], spellCd: 0,
   };
+}
+
+/** Vanhemman tallennuksen puuttuvat kentät. */
+function migrate(s: CampaignState): CampaignState {
+  const r = s as Partial<CampaignState> & CampaignState;
+  r.hammers ??= RULES.start.hammers;
+  r.food ??= RULES.start.food;
+  r.mana ??= RULES.start.mana;
+  r.scenario ??= 'mixed';
+  r.sites ??= [];
+  r.spellCd ??= 0;
+  return r;
 }
 
 export class Game {
@@ -84,12 +135,16 @@ export class Game {
   /** Viestit käyttöliittymälle. */
   events: string[] = [];
   /** Laukaukset viime askeleelta, vain piirtoa varten. */
-  shots: { a: Vec2; b: Vec2; side: Side }[] = [];
+  shots: { a: Vec2; b: Vec2; side: Side; magic?: boolean }[] = [];
   private fields = new Map<number, Float32Array>();
   private regions: Int32Array | null = null;
+  private yields: { food: number; hammers: number } | null = null;
+  private yieldKey = '';
+  private siteClock = 0;
 
   constructor(readonly s: CampaignState, private readonly random: () => number = Math.random) {
-    this.grid = new Grid(s.size, Uint8Array.from(s.cells, Number));
+    migrate(s);
+    this.grid = new Grid(s.size, Uint8Array.from(s.cells, Number), s.relief ? Uint8Array.from(s.relief, Number) : undefined);
   }
 
   get buildRange() { return RULES.buildRange[this.s.rangeLevel]; }
@@ -97,8 +152,67 @@ export class Game {
   get fortress() { return this.s.buildings.find(b => b.type === 'fortress'); }
   get over() { return this.s.phase === 'won' || this.s.phase === 'lost'; }
   army(type?: UnitType) { return this.s.units.filter(u => u.side === 0 && (!type || u.type === type)); }
+  /** Gorakin armeija: örkit ilman vartijoita. */
+  horde() { return this.s.units.filter(u => u.side === 1 && u.guard === undefined); }
   producedBy(b: Building) { return this.s.units.filter(u => u.home === b.id).length; }
-  get income() { return this.s.buildings.reduce((sum, b) => sum + (b.side === 0 && b.left <= 0 ? BUILDINGS[b.type].income ?? 0 : 0), 0); }
+
+  canAfford(c: Cost): boolean { return (Object.keys(c) as Resource[]).every((k) => this.s[k] >= (c[k] ?? 0)); }
+  missing(c: Cost): string | null {
+    const k = (Object.keys(c) as Resource[]).find((r) => this.s[r] < (c[r] ?? 0));
+    return k ? `${RESOURCES[k].name[0].toUpperCase()}${RESOURCES[k].name.slice(1)} ei riitä (${costText(c)})` : null;
+  }
+  private pay(c: Cost): void { for (const k of Object.keys(c) as Resource[]) this.s[k] -= c[k] ?? 0; }
+
+  /** Kullan tulo sekunnissa: rakennukset ja vallatut kohteet. */
+  get income(): number {
+    let sum = 0;
+    for (const b of this.s.buildings) {
+      if (b.side !== 0 || b.left > 0) continue;
+      sum += BUILDINGS[b.type].income ?? 0;
+      if (b.type === 'mine') {
+        sum += this.grid.level(b);
+        if (this.s.sites.some(x => x.kind === 'gold' && x.owner === 0 && dist(x, b) < RULES.captureRange)) sum += RULES.siteIncome.mineOnVein;
+      }
+    }
+    for (const x of this.s.sites) if (x.owner === 0 && x.kind === 'gold') sum += RULES.siteIncome.gold;
+    return sum;
+  }
+
+  /** Ruuan ja hakkujen tuotto sekunnissa: oman keruualueen ruudut (jokainen ruutu kerran, paras kerroin). */
+  get gathering(): { food: number; hammers: number; mana: number } {
+    const s = this.s, done = s.buildings.filter(b => b.side === 0 && b.left <= 0 && BUILDINGS[b.type].gather);
+    const key = done.map(b => b.id).join(',');
+    if (!this.yields || key !== this.yieldKey) {
+      const g = this.grid, food = new Float32Array(g.cells.length), hammers = new Float32Array(g.cells.length);
+      for (const b of done) {
+        const { radius, kind, mult } = BUILDINGS[b.type].gather!, r = Math.ceil(radius / 10);
+        const c = g.index(b), cx = c % g.n, cy = Math.floor(c / g.n);
+        for (let y = Math.max(0, cy - r); y <= Math.min(g.n - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(g.n - 1, cx + r); x++) {
+          const i = y * g.n + x;
+          if (dist(g.center(i), b) > radius) continue;
+          if (kind !== 'hammers') food[i] = Math.max(food[i], mult);
+          if (kind !== 'food') hammers[i] = Math.max(hammers[i], mult);
+        }
+      }
+      let f = 0, h = 0;
+      for (let i = 0; i < g.cells.length; i++) {
+        const t = TERRAIN[g.cells[i]];
+        f += food[i] * t.food;
+        h += hammers[i] * (t.hammers + RELIEF_INFO[g.relief[i]].hammers);
+      }
+      this.yields = { food: f / 60, hammers: h / 60 };
+      this.yieldKey = key;
+    }
+    const base = this.castle && this.castle.left <= 0 ? RULES.base : { food: 0, hammers: 0, mana: 0 };
+    const mana = s.sites.filter(x => x.kind === 'mana' && x.owner === 0).length * RULES.siteIncome.mana;
+    return { food: this.yields.food + base.food, hammers: this.yields.hammers + base.hammers, mana: mana + base.mana };
+  }
+
+  /** Mitä ruutu tuottaa minuutissa keruualueella. */
+  cellYield(p: Vec2): { food: number; hammers: number } {
+    const t = this.grid.info(p);
+    return { food: t.food, hammers: t.hammers + RELIEF_INFO[this.grid.level(p)].hammers };
+  }
 
   moveCommander(p: Vec2): void {
     const h = this.grid.size / 2, c = this.s.commander;
@@ -119,14 +233,13 @@ export class Game {
     if (!this.grid.passable(this.grid.index(p))) return `Tähän ei voi rakentaa (${this.grid.info(p).name})`;
     if (s.buildings.some(b => dist(b, p) < RULES.spacing)) return 'Liian lähellä toista rakennusta';
     if (type === 'mine' && s.buildings.filter(b => b.type === 'mine').length >= RULES.maxMines) return `Kaivoksia voi olla enintään ${RULES.maxMines}`;
-    if (s.gold < d.cost) return `Kulta ei riitä (${d.cost})`;
-    return null;
+    return this.missing(d.cost);
   }
 
   build(type: BuildingType, p: Vec2): string | null {
     const why = this.whyNotBuild(type, p);
     if (why) return why;
-    this.s.gold -= BUILDINGS[type].cost;
+    this.pay(BUILDINGS[type].cost);
     this.addBuilding(type, 0, p);
     if (type === 'castle') this.start(p);
     return null;
@@ -155,6 +268,21 @@ export class Game {
     Object.assign(w, { x: home.x, y: home.y, down: false, hp: WARLORD.hp, goal: home });
     this.s.phase = 'play';
     this.events.push(`${WARLORD.name}, ${WARLORD.title}, pystytti linnakkeen alueelle!`);
+    this.placeScenario(castle, home);
+  }
+
+  /** Skenaarion kohteet linnan ja linnakkeen väliin, vartijat hirviöleireihin. */
+  private placeScenario(castle: Vec2, fortress: Vec2): void {
+    const s = this.s;
+    s.sites = placeSites(this.grid, s.scenario, castle, fortress, (p) => this.reachable(castle, p), this.random, s.nextId);
+    s.nextId += s.sites.length;
+    for (const site of s.sites) {
+      for (let k = 0; k < site.guards; k++) {
+        const type: UnitType = site.guards >= 4 && k === 0 ? 'troll' : k % 3 === 2 ? 'wolf' : 'orc';
+        this.spawn(type, 1, site).guard = site.id;
+      }
+    }
+    if (s.sites.length) this.events.push(`${SCENARIOS[s.scenario].name}: ${s.sites.length} kohdetta pelaajien välissä`);
   }
 
   whyNotUpgrade(): string | null {
@@ -162,13 +290,40 @@ export class Game {
     if (this.over) return 'Peli on päättynyt';
     if (cost === undefined) return 'Käskyn kantama on jo suurin mahdollinen';
     if (!this.castle || this.castle.left > 0) return 'Rakenna ensin linna';
-    if (this.s.gold < cost) return `Kulta ei riitä (${cost})`;
-    return null;
+    return this.missing(cost);
   }
   upgradeRange(): string | null {
     const why = this.whyNotUpgrade();
     if (why) return why;
-    this.s.gold -= RULES.rangeCost[this.s.rangeLevel++];
+    this.pay(RULES.rangeCost[this.s.rangeLevel++]);
+    return null;
+  }
+
+  /** Komentajan taika. Palauttaa syyn, miksi ei voi taikoa, tai null. */
+  whyNotCast(p?: Vec2): string | null {
+    const s = this.s;
+    if (this.over) return 'Peli on päättynyt';
+    if (s.phase !== 'play') return 'Perusta ensin linna';
+    if (s.commander.down) return 'Komentaja on kaatunut.';
+    if (s.spellCd > 0) return `Latautuu vielä ${Math.ceil(s.spellCd)} s`;
+    if (s.mana < FIREBALL.mana) return `Mana ei riitä (${FIREBALL.mana} 🔮)`;
+    if (p && dist(p, s.commander) > FIREBALL.range) return `Liian kaukana: taika kantaa ${FIREBALL.range} m`;
+    return null;
+  }
+  /** Tulipallo: jokaiseen vihollisjoukkoon alueella yksi taikaisku (komentajan spell power). */
+  castFireball(p: Vec2): string | null {
+    const why = this.whyNotCast(p);
+    if (why) return why;
+    const s = this.s;
+    s.mana -= FIREBALL.mana;
+    s.spellCd = FIREBALL.cooldown;
+    const caster: Stats = { atk: 0, def: 0, sp: FIREBALL.sp, hits: 1 };
+    let hit = 0;
+    for (const u of s.units) if (u.side === 1 && u.hp > 0 && dist(u, p) < FIREBALL.radius) { u.hp -= strike(caster, UNITS[u.type].stats, this.random).damage; hit++; }
+    const w = s.warlord;
+    if (!w.down && dist(w, p) < FIREBALL.radius) this.damage(w, strike(caster, WARLORD.stats, this.random).damage);
+    this.shots.push({ a: { x: s.commander.x, y: s.commander.y }, b: { x: p.x, y: p.y }, side: 0, magic: true });
+    this.events.push(`${FIREBALL.icon} ${FIREBALL.name} osui ${hit} viholliseen`);
     return null;
   }
 
@@ -180,7 +335,7 @@ export class Game {
   spawn(type: UnitType, side: Side, near: Vec2, home = 0): Unit {
     const g = this.grid, nb = g.neighbours(g.nearestPassable(g.index(near)), []);
     const c = nb.length ? g.center(nb[Math.floor(this.random() * nb.length)]) : near;
-    const u: Unit = { id: this.s.nextId++, type, side, x: c.x + (this.random() - 0.5) * 6, y: c.y + (this.random() - 0.5) * 6, hp: UNITS[type].hp, home };
+    const u: Unit = { id: this.s.nextId++, type, side, x: c.x + (this.random() - 0.5) * 6, y: c.y + (this.random() - 0.5) * 6, hp: maxHp(type), home };
     this.s.units.push(u);
     return u;
   }
@@ -217,7 +372,9 @@ export class Game {
     this.shots = [];
     if (s.phase !== 'play') return;
     s.time += dt;
+    s.spellCd = Math.max(0, s.spellCd - dt);
     this.economy(dt);
+    this.sitesTick(dt);
     this.commanderTick(dt);
     this.warlordTick(dt);
     for (const b of s.buildings) this.buildingTick(b, dt);
@@ -226,8 +383,11 @@ export class Game {
   }
 
   private economy(dt: number): void {
-    const s = this.s;
+    const s = this.s, gather = this.gathering;
     s.gold += this.income * dt;
+    s.food += gather.food * dt;
+    s.hammers += gather.hammers * dt;
+    s.mana += gather.mana * dt;
     for (const b of s.buildings) {
       const d = BUILDINGS[b.type];
       if (b.left > 0) {
@@ -235,8 +395,55 @@ export class Game {
         b.hp = Math.min(d.hp, b.hp + d.hp * 0.8 * dt / d.time);
         if (b.left <= 0 && b.side === 0) this.events.push(`${d.name} on valmis`);
       } else if (d.unit && this.producedBy(b) < d.cap!) {
-        b.train += dt;
-        if (b.train >= d.every!) { b.train = 0; this.spawn(d.unit, b.side, b, b.id); }
+        // Pelaajan joukot maksavat ruokaa (ja kultaa tai manaa); koulutus odottaa, kunnes varaa on.
+        if (b.train < d.every!) b.train += dt;
+        if (b.train >= d.every! && (b.side === 1 || this.canAfford(UNITS[d.unit].cost))) {
+          b.train = 0;
+          if (b.side === 0) this.pay(UNITS[d.unit].cost);
+          this.spawn(d.unit, b.side, b, b.id);
+        }
+      }
+    }
+  }
+
+  /** Kohteiden valtaus ja aarteet. Lasketaan kerran sekunnissa. */
+  private sitesTick(dt: number): void {
+    const s = this.s, w = s.warlord;
+    this.siteClock += dt;
+    w.gold += s.sites.filter(x => x.owner === 1 && x.kind !== 'treasure').length * RULES.siteIncome.warlord * dt;
+    if (this.siteClock < 1) return;
+    const step = this.siteClock;
+    this.siteClock = 0;
+    for (const site of s.sites) {
+      if (site.kind === 'treasure') {
+        if (site.taken || s.units.some(u => u.guard === site.id)) continue;
+        const c = s.commander;
+        if (!c.down && dist(c, site) < RULES.treasureRange) {
+          site.taken = true;
+          for (const k of Object.keys(RULES.treasure) as Resource[]) s[k] += RULES.treasure[k] ?? 0;
+          this.events.push(`💎 Aarre löytyi: ${costText(RULES.treasure)}`);
+        } else if (!w.down && dist(w, site) < RULES.treasureRange) {
+          site.taken = true;
+          w.gold += RULES.treasure.gold ?? 0;
+          this.events.push(`${WARLORD.name} ryösti aarteen!`);
+        }
+        continue;
+      }
+      // Oma valmis rakennus lähellä ratkaisee heti. Muuten valtaa se, joka on yksin paikalla riittävän kauan.
+      const near = (b: Building) => b.left <= 0 && dist(b, site) < RULES.captureRange;
+      const mine = s.buildings.some(b => b.side === 0 && near(b)), theirs = s.buildings.some(b => b.side === 1 && near(b));
+      if (mine !== theirs) { site.owner = mine ? 0 : 1; site.hold = 0; continue; }
+      const r = RULES.captureRange;
+      const ours = s.units.some(u => u.side === 0 && dist(u, site) < r) || (!s.commander.down && dist(s.commander, site) < r);
+      const foes = s.units.some(u => u.side === 1 && dist(u, site) < r) || (!w.down && dist(w, site) < r);
+      if (ours === foes) continue;
+      site.hold = Math.max(-RULES.captureTime, Math.min(RULES.captureTime, site.hold + (ours ? step : -step)));
+      const was = site.owner;
+      if (site.hold >= RULES.captureTime) site.owner = 0;
+      if (site.hold <= -RULES.captureTime) site.owner = 1;
+      if (site.owner !== was) {
+        const name = { mana: 'Manalähde', gold: 'Kultasuoni' }[site.kind];
+        this.events.push(site.owner === 0 ? `${name} on nyt sinun` : `Örkit valtasivat: ${name}`);
       }
     }
   }
@@ -244,7 +451,11 @@ export class Game {
   private commanderTick(dt: number): void {
     const c = this.s.commander, castle = this.castle;
     const home = castle && castle.left <= 0 && dist(c, castle) < RULES.reviveRange;
-    if (!c.down) c.hp = Math.min(RULES.commanderHp, c.hp + RULES.commanderRegen * (home ? 5 : 1) * dt);
+    if (!c.down) c.hp = Math.min(COMMANDER.hp, c.hp + COMMANDER.regen * (home ? 5 : 1) * dt);
+    c.cd = Math.max(0, (c.cd ?? 0) - dt);
+    if (c.down || c.cd > 0) return;
+    const foe = this.targetFor({ x: c.x, y: c.y, side: 0 }, COMMANDER.range, true);
+    if (foe) { c.cd = ROUND; this.attack({ x: c.x, y: c.y, side: 0 }, COMMANDER, foe); }
   }
 
   /** Peli päättyy: komentajan kaatuminen tai päämajan menetys ratkaisee aina (Veikon sääntö). */
@@ -269,14 +480,16 @@ export class Game {
     w.hp = Math.min(WARLORD.hp, w.hp + WARLORD.regen * (atHome ? 8 : 1) * dt);
     w.think -= dt;
     if (w.think <= 0) { w.think = 2; this.warlordThink(w, f); }
-    const foe = this.targetFor({ x: w.x, y: w.y, side: 1 }, WARLORD.range);
-    if (foe) this.hit({ x: w.x, y: w.y, side: 1 }, foe, WARLORD.dps * dt);
+    w.cd = Math.max(0, (w.cd ?? 0) - dt);
+    const me = { x: w.x, y: w.y, side: 1 as Side };
+    const foe = this.targetFor(me, WARLORD.range, true);
+    if (foe && w.cd <= 0) { w.cd = ROUND; this.attack(me, WARLORD.stats, foe); }
     const fleeing = w.hp < WARLORD.hp * 0.35;
     if ((!foe || fleeing) && dist(w, w.goal) > 6) this.stepTowards(w, w.goal, WARLORD.speed * dt);
   }
 
   private warlordThink(w: Warlord, f: Building): void {
-    const s = this.s, army = s.units.filter(u => u.side === 1), mine = s.buildings.filter(b => b.side === 1);
+    const s = this.s, army = this.horde(), mine = s.buildings.filter(b => b.side === 1);
     const home = { x: f.x, y: f.y };
     // Haavoittuneena linnakkeelle toipumaan
     if (w.hp < WARLORD.hp * 0.35 || (w.hp < WARLORD.hp * 0.8 && dist(w, f) < RULES.reviveRange)) { w.goal = home; return; }
@@ -314,12 +527,12 @@ export class Game {
     w.order = { type: 'guard' };
     // Rakentaminen: kävelee paikalle ja rakennuttaa, kuten pelaajakin
     const next = WARLORD_PLAN.filter((t, i) => mine.filter(b => b.type === t).length < WARLORD_PLAN.slice(0, i + 1).filter(x => x === t).length)[0];
-    if (next && w.gold >= BUILDINGS[next].cost) {
+    if (next && w.gold >= (BUILDINGS[next].cost.gold ?? 0)) {
       w.site ??= this.warlordSite(f);
       if (w.site) {
         w.goal = w.site;
         if (dist(w, w.site) < WARLORD.buildRange) {
-          w.gold -= BUILDINGS[next].cost;
+          w.gold -= BUILDINGS[next].cost.gold ?? 0;
           w.built++;
           this.addBuilding(next, 1, w.site);
           this.events.push(`${WARLORD.name} rakennuttaa: ${BUILDINGS[next].name}`);
@@ -344,7 +557,8 @@ export class Game {
       const a = this.random() * Math.PI * 2, d = 30 + this.random() * reach;
       const p = g.center(g.index({ x: f.x + Math.cos(a) * d, y: f.y + Math.sin(a) * d }));
       if (!g.passable(g.index(p)) || !this.reachable(f, p) || s.buildings.some(b => dist(b, p) < (b.side === 1 ? RULES.spacing : 120))) continue;
-      const v = (this.castle ? -dist(p, this.castle) : 0) + this.random() * 60;
+      const site = s.sites.find(x => x.kind !== 'treasure' && x.owner !== 1 && dist(x, p) < RULES.captureRange - 5);
+      const v = (this.castle ? -dist(p, this.castle) : 0) + this.random() * 60 + (site ? 120 : 0);
       if (v > score) { score = v; best = p; }
     }
     return best;
@@ -363,23 +577,44 @@ export class Game {
   // ---------- Taistelu ja liike ----------
 
   /** Lähin vihollinen kantaman sisällä: joukot ja komentaja ensin, sitten rakennukset. */
-  private targetFor(me: Attacker, range: number): Target | null {
+  private targetFor(me: Attacker, range: number, units = false): Target | null {
     let best = null as Target | null, bd = range;
     const consider = (t: Target, extra: number) => { const d = dist(me, t) - extra; if (d < bd) { bd = d; best = t; } };
     for (const u of this.s.units) if (u.side !== me.side && u.hp > 0) consider(u, 0);
     const boss = me.side === 1 ? this.s.commander : this.s.warlord;
     if (!boss.down) consider(boss, 0);
-    if (best) return best;
+    if (best || units) return best;
     for (const b of this.s.buildings) if (b.side !== me.side && b.hp > 0) consider(b, 8);
     return best;
   }
 
-  private hit(from: Attacker, to: Target, amount: number, splash = 0): void {
-    to.hp -= amount * (isBuilding(to) ? 1 : this.grid.info(to).cover);
-    this.shots.push({ a: { x: from.x, y: from.y }, b: { x: to.x, y: to.y }, side: from.side });
-    if (splash) for (const u of this.s.units) {
-      if (u !== to && u.side !== from.side && dist(u, to) < splash) u.hp -= amount * 0.6 * this.grid.info(u).cover;
+  /** Kohteen tilastot ja maaston vaikutus Kingdomsin taistelukaavaan. */
+  private defence(t: Target): { stats: Stats; bonus: { def?: number; armor?: number }; terrain: number; shot: number } {
+    const g = this.grid, level = g.level(t), relief = RELIEF_INFO[level].def;
+    if (isBuilding(t)) return { stats: BUILDINGS[t.type].stats, bonus: {}, terrain: relief, shot: 0 };
+    const ground = g.info(t);
+    if (isUnit(t)) {
+      const d = UNITS[t.type], sb = swarmBonus(d.stats, figuresAlive(t));
+      return { stats: d.stats, bonus: { def: sb.def, armor: sb.armor }, terrain: ground.def + relief, shot: ground.shot };
     }
+    return { stats: t === this.s.commander ? COMMANDER : WARLORD.stats, bonus: {}, terrain: ground.def + relief, shot: ground.shot };
+  }
+
+  /** Yksi hyökkäys Kingdomsin d8-säännöillä. Ylhäältä ampuva osuu helpommin, metsä suojaa nuolilta. */
+  private attack(from: Attacker, stats: Stats, to: Target, swarm = 0): void {
+    const def = this.defence(to), up = this.grid.level(from) - this.grid.level(to);
+    const r = strike(stats, def.stats, this.random, {
+      defBonus: stats.ranged || stats.sp ? 0 : def.terrain,
+      rangedNeed: def.shot - (up > 0 ? 1 : 0),
+      atkBonus: swarm,
+      defenderBonus: def.bonus,
+    });
+    this.shots.push({ a: { x: from.x, y: from.y }, b: { x: to.x, y: to.y }, side: from.side, magic: !!stats.sp });
+    if (r.damage) this.damage(to, r.damage);
+  }
+
+  private damage(to: Target, amount: number): void {
+    to.hp -= amount;
     const c = this.s.commander, w = this.s.warlord;
     if (to === c && c.hp <= 0 && !c.down) {
       c.hp = 0;
@@ -392,22 +627,33 @@ export class Game {
     }
   }
 
+  /** Ampuvan kantama kasvaa korkealta: +20 % jokaista korkeusluokkaa kohden. */
+  private reach(p: Vec2, range: number): number { return range * (1 + 0.2 * this.grid.level(p)); }
+
   private buildingTick(b: Building, dt: number): void {
     const d = BUILDINGS[b.type];
-    if (!d.dps || !d.range || b.left > 0 || b.hp <= 0) return;
-    const t = this.targetFor(b, d.range);
-    if (t && !isBuilding(t)) this.hit(b, t, d.dps * dt);
+    if (!d.stats.ranged || !d.range || b.left > 0 || b.hp <= 0) return;
+    b.cd = Math.max(0, (b.cd ?? 0) - dt);
+    if (b.cd > 0) return;
+    const t = this.targetFor(b, this.reach(b, d.range), true);
+    if (t) { b.cd = ROUND; this.attack(b, d.stats, t); }
   }
 
   private unitTick(u: Unit, dt: number): void {
-    const d = UNITS[u.type], t = this.targetFor(u, d.range);
-    if (t) { this.hit(u, t, d.dps * dt, d.splash); return; }
+    const d = UNITS[u.type], shoots = !!(d.stats.ranged || d.stats.sp);
+    u.cd = Math.max(0, (u.cd ?? 0) - dt);
+    const t = this.targetFor(u, shoots ? this.reach(u, d.range) : d.range);
+    if (t) {
+      if (u.cd <= 0) { u.cd = ROUND * (d.stats.horse ? 0.8 : 1); this.attack(u, d.stats, t, swarmBonus(d.stats, figuresAlive(u)).atk); }
+      return;
+    }
     const goal = this.goalFor(u);
     if (goal && dist(u, goal.p) > goal.stop) this.stepTowards(u, goal.p, d.speed * dt);
   }
 
   /** Paikka, jota joukko pitää: johtaja, linna, annettu paikka tai lähin vihollisen rakennus. */
   private postOf(u: Unit): Vec2 | null {
+    if (u.guard !== undefined) return this.s.sites.find(x => x.id === u.guard) ?? null;
     const s = this.s, base = u.side === 0 ? this.castle : this.fortress, boss = u.side === 0 ? s.commander : s.warlord;
     const order = u.side === 0 ? s.orders[u.type as PlayerUnit] : s.warlord.order;
     if (order.type === 'move') return order;
@@ -419,7 +665,8 @@ export class Game {
     const post = this.postOf(u);
     if (!post) return null;
     // Vihollisen perään lähdetään, jos se on lähellä joukkoa tai käskypaikkaa ja sinne pääsee (ei esimerkiksi lahden yli).
-    const near = this.targetFor(u, RULES.sight);
+    const near = this.targetFor(u, RULES.sight, u.guard !== undefined);
+    if (u.guard !== undefined) return near && dist(near, post) < RULES.sight && this.reachable(u, near) ? { p: near, stop: 5 } : { p: post, stop: 6 + (u.id % 4) * 4 };
     if (near && (dist(near, post) < RULES.sight * 1.3 || dist(near, u) < RULES.sight * 0.65) && this.reachable(u, near)) return { p: near, stop: 5 };
     return { p: post, stop: 8 + (u.id % 5) * 4 };
   }
@@ -434,7 +681,7 @@ export class Game {
   stepTowards(u: Vec2, p: Vec2, move: number): void {
     const g = this.grid, away = dist(u, p);
     if (away > 0.01 && away < RULES.sight && this.clearLine(u, p)) {
-      const step = Math.min(away, move * (g.info(u).speed || 0.3));
+      const step = Math.min(away, move * (g.speedAt(g.index(u)) || 0.3));
       u.x += (p.x - u.x) / away * step;
       u.y += (p.y - u.y) / away * step;
       return;
@@ -447,7 +694,7 @@ export class Game {
       let best = i;
       for (const j of g.neighbours(i, [])) if (f[j] < f[best]) best = j;
       const aim = best === i ? (g.passable(g.index(p)) ? p : g.center(i)) : g.center(best);
-      const d = dist(u, aim), speed = g.info(u).speed || 0.3;
+      const d = dist(u, aim), speed = g.speedAt(i) || 0.3;
       if (d < 0.01) return;
       const step = Math.min(d, left * speed);
       const q = { x: u.x + (aim.x - u.x) / d * step, y: u.y + (aim.y - u.y) / d * step };
@@ -473,3 +720,8 @@ export class Game {
     else if (s.phase === 'play' && !this.fortress) this.end('won', 'Örkkilinnake on tuhottu.');
   }
 }
+
+/** Nappulan täydet osumapisteet: hahmon hp × hahmojen määrä. */
+export const maxHp = (type: UnitType) => (UNITS[type].stats.hp ?? 1) * UNITS[type].figs;
+/** Elossa olevat hahmot (swarm-bonusta varten). */
+export const figuresAlive = (u: Unit) => Math.ceil(Math.max(0, u.hp) / (UNITS[u.type].stats.hp ?? 1));

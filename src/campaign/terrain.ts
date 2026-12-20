@@ -4,20 +4,24 @@
 import { fromLocalMeters, toLocalMeters, type GeoCoordinate, type Vec2 } from '../core/geo';
 
 export const CELL = 10;
+/** Liikkeen kerroin korkeusluokan mukaan: tasainen, kukkula, vuori. */
+export const RELIEF_SPEED = [1, 0.85, 0.6];
 
 export const T = { OPEN: 0, ROAD: 1, PATH: 2, FIELD: 3, FOREST: 4, WETLAND: 5, DITCH: 6, WATER: 7, HOUSE: 8 };
 
-// speed = liikkeen kerroin (0 = ei pääse), cover = kuinka suuri osa vahingosta osuu
+// speed = liikkeen kerroin (0 = ei pääse)
+// def = puolustajan lisäpuolustus lähitaistelussa, shot = lisäys kaukohyökkäyksen osumarajaan (metsä suojaa)
+// food / hammers = tuotto minuutissa ruutua kohden, kun ruutu on oman rakennuksen keruualueella
 export const TERRAIN = [
-  { name: 'avomaa', speed: 1, cover: 1, color: [200, 200, 150] },
-  { name: 'tie', speed: 1.6, cover: 1.1, color: [240, 200, 90] },
-  { name: 'polku', speed: 1.25, cover: 1, color: [205, 160, 100] },
-  { name: 'pelto', speed: 0.8, cover: 1.1, color: [225, 215, 95] },
-  { name: 'metsä', speed: 0.55, cover: 0.7, color: [40, 120, 55] },
-  { name: 'suo', speed: 0.35, cover: 1, color: [110, 130, 110] },
-  { name: 'oja', speed: 0.3, cover: 0.9, color: [90, 170, 220] },
-  { name: 'vesi', speed: 0, cover: 1, color: [40, 100, 200] },
-  { name: 'rakennus', speed: 0, cover: 1, color: [120, 90, 80] },
+  { name: 'avomaa', speed: 1, def: 0, shot: 0, food: 0.2, hammers: 0, color: [200, 200, 150] },
+  { name: 'tie', speed: 1.6, def: 0, shot: 0, food: 0, hammers: 0, color: [240, 200, 90] },
+  { name: 'polku', speed: 1.25, def: 0, shot: 0, food: 0, hammers: 0, color: [205, 160, 100] },
+  { name: 'pelto', speed: 0.8, def: 0, shot: 0, food: 1, hammers: 0, color: [225, 215, 95] },
+  { name: 'metsä', speed: 0.55, def: 1, shot: 1, food: 0.1, hammers: 1, color: [40, 120, 55] },
+  { name: 'suo', speed: 0.35, def: 0, shot: 0, food: 0.2, hammers: 0, color: [110, 130, 110] },
+  { name: 'oja', speed: 0.3, def: -1, shot: 0, food: 0.2, hammers: 0, color: [90, 170, 220] },
+  { name: 'vesi', speed: 0, def: 0, shot: 0, food: 0.8, hammers: 0, color: [40, 100, 200] },
+  { name: 'rakennus', speed: 0, def: 0, shot: 0, food: 0, hammers: 0, color: [120, 90, 80] },
 ];
 
 /** OpenStreetMapin kohde Overpass-vastauksessa (out geom). */
@@ -35,11 +39,14 @@ export class Grid {
   readonly n: number;
   readonly size: number;
   readonly cells: Uint8Array;
+  /** Korkeusluokka ruuduittain: 0 tasainen, 1 kukkula, 2 vuori (relief.ts). */
+  readonly relief: Uint8Array;
 
-  constructor(size: number, cells?: Uint8Array) {
+  constructor(size: number, cells?: Uint8Array, relief?: Uint8Array) {
     this.n = Math.round(size / CELL);
     this.size = this.n * CELL;
     this.cells = cells || new Uint8Array(this.n * this.n);
+    this.relief = relief && relief.length === this.n * this.n ? relief : new Uint8Array(this.n * this.n);
   }
   col(v: number): number { return Math.min(this.n - 1, Math.max(0, Math.floor((v + this.size / 2) / CELL))); }
   index(p: Vec2): number { return this.col(p.y) * this.n + this.col(p.x); }
@@ -47,6 +54,9 @@ export class Grid {
   inside(p: Vec2): boolean { return Math.abs(p.x) <= this.size / 2 && Math.abs(p.y) <= this.size / 2; }
   type(p: Vec2): number { return this.cells[this.index(p)]; }
   info(p: Vec2) { return TERRAIN[this.type(p)]; }
+  level(p: Vec2): number { return this.relief[this.index(p)]; }
+  /** Liikkeen kerroin: maasto ja korkeus (rinteessä hitaampaa). */
+  speedAt(i: number): number { return TERRAIN[this.cells[i]].speed * RELIEF_SPEED[this.relief[i]]; }
   passable(i: number): boolean { return TERRAIN[this.cells[i]].speed > 0; }
 
   nearestPassable(i: number): number {
@@ -89,7 +99,7 @@ export class Grid {
       if (d > dist[i] + 1e-3) continue;
       for (const j of this.neighbours(i, nb)) {
         const diag = i % n !== j % n && Math.floor(i / n) !== Math.floor(j / n);
-        const step = CELL * (diag ? Math.SQRT2 : 1) * 0.5 * (1 / TERRAIN[this.cells[i]].speed + 1 / TERRAIN[this.cells[j]].speed);
+        const step = CELL * (diag ? Math.SQRT2 : 1) * 0.5 * (1 / this.speedAt(i) + 1 / this.speedAt(j));
         const nd = dist[i] + step;
         if (nd < dist[j] - 1e-3) { dist[j] = nd; push(heap, [nd, j]); }
       }

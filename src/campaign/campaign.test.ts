@@ -64,7 +64,7 @@ test('rakentaminen vaatii, että komentaja on lähellä', () => {
   assert.match(g.build('castle', { x: 30, y: 0 }) ?? '', /vesi/);
   assert.equal(g.build('castle', { x: 0, y: 0 }), null);
   assert.ok(g.fortress && g.s.phase === 'play');
-  g.s.gold = 1000;
+  Object.assign(g.s, { gold: 1000, hammers: 1000 });
   run(g, 11);
   assert.match(g.build('tower', { x: 0, y: 90 }) ?? '', /kaukana/);
   assert.equal(g.upgradeRange(), null);
@@ -105,7 +105,7 @@ test('puolustamaton linna häviää lopulta', () => {
 test('rakennukset tuottavat joukkoja itsestään, ja armeija voittaa linnakkeen', () => {
   const g = start();
   g.build('castle', { x: 0, y: 0 });
-  g.s.gold = 5000;
+  Object.assign(g.s, { gold: 5000, hammers: 5000, food: 5000, mana: 5000 });
   run(g, 9);
   for (const [type, x, y] of [['barracks', 40, 0], ['range', -40, 0], ['stable', 0, 40], ['mages', 0, -40], ['barracks', 40, 40]] as const) assert.equal(g.build(type, { x, y }), null);
   run(g, 110);
@@ -148,16 +148,14 @@ test('Gorak liikkuu, rakennuttaa ja hyökkää, ja hänen kaatumisensa on voitto
   g.castle!.hp = 1e9;
   const w = g.s.warlord, from = { x: w.x, y: w.y };
   let moved = 0;
-  run(g, 260, () => { moved = Math.max(moved, Math.hypot(w.x - from.x, w.y - from.y)); seen.push(...g.events.splice(0)); assert.ok(g.grid.passable(g.grid.index(w))); });
+  run(g, 260, () => { g.s.commander.hp = 12; moved = Math.max(moved, Math.hypot(w.x - from.x, w.y - from.y)); seen.push(...g.events.splice(0)); assert.ok(g.grid.passable(g.grid.index(w))); });
   assert.ok(moved > 25);
   assert.ok(g.s.buildings.filter((b) => b.side === 1).length >= 3);
   assert.ok(seen.some((e) => /Gorak hyökkää/.test(e)));
   g.s.units = [];
   w.hp = 0.1;
-  const archer = g.spawn('archer', 0, w);
-  Object.assign(archer, { x: w.x, y: w.y, hp: 1e6 });
-  g.spawn('archer', 0, w);
-  run(g, 2);
+  for (let k = 0; k < 4; k++) Object.assign(g.spawn('sword', 0, w), { x: w.x, y: w.y, hp: 1e6 });
+  run(g, 30);
   assert.equal(w.down, true);
   assert.equal(g.s.phase, 'won');
   assert.match(g.s.reason ?? '', /Gorak/);
