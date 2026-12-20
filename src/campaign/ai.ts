@@ -80,7 +80,15 @@ export class Bot {
     this.chooseProduction();
     this.chooseFormations();
     this.spells();
-    const threat = this.threat();
+    let threat = this.threat();
+    // Hyökkäys jatkuu, jos kotiin tuli vain pieni ryöstöretki ja armeija on jo lähellä kohdetta:
+    // linna ja tornit puolustavat, komentaja palaa kotiin.
+    if (threat && m.mode === 'attack' && m.target >= 0) {
+      const tc = g.castleOf(m.target), army = g.army(this.fid);
+      const centre = army.length ? { x: army.reduce((a, u) => a + u.x, 0) / army.length, y: army.reduce((a, u) => a + u.y, 0) / army.length } : castle;
+      const raid = g.s.units.filter((u) => u.side !== this.fid && u.side >= 0 && dist(u, threat!) < 60).reduce((a, u) => a + value(u), 0);
+      if (tc && dist(centre, tc) < 220 && raid < this.power(this.fid) * 0.4) { m.goal = castle; threat = null; this.economy(m, true); return; }
+    }
     if (threat) {
       if (m.mode !== 'defend') { g.command(this.fid, { type: 'move', x: threat.x, y: threat.y }); m.mode = 'defend'; }
       else g.command(this.fid, { type: 'move', x: threat.x, y: threat.y });
@@ -160,7 +168,9 @@ export class Bot {
     }
     // Myöhään pelissä kaikki botit käyvät rohkeammiksi, jotta ottelu ratkeaa.
     const late = g.s.time > 1200 ? Math.max(0.55, 1 - (g.s.time - 1200) / 1200) : 1;
-    if (best < 0 || mine < bestDef * this.tune.attackRatio * late) return;
+    // Täysi armeija ei enää kasva: hyökätään, vaikka ylivoima ei ole suuri.
+    const full = army.length >= g.armyCap(this.fid) - 2 ? 0.7 : 1;
+    if (best < 0 || mine < bestDef * this.tune.attackRatio * Math.min(late, full)) return;
     const tc = g.castleOf(best)!, d = dist(castle, tc);
     m.mode = 'gather';
     m.target = best;

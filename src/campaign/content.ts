@@ -211,6 +211,8 @@ export const RULES = {
   /** Linnan perustuotto sekunnissa maastosta riippumatta, jotta peli toimii myös avomaalla. */
   base: { hammers: 0.6, food: 0.4, mana: 0.05 },
   mineHammers: 0.35,
+  /** Joukkokatto: perus + jokainen kylä, enintään max. */
+  army: { base: 40, village: 8, max: 88 },
   /** Linnan kauppa: kultaa hakuiksi (huono kurssi, mutta kulta ei jää käyttämättä). */
   trade: { gold: 50, hammers: 20 },
   spacing: 25, sight: 55,

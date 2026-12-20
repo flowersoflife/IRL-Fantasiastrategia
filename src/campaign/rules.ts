@@ -705,6 +705,12 @@ export class Game {
     if (this.events.length > 100) this.events.splice(0, this.events.length - 100);
   }
 
+  /** Joukkojen enimmäismäärä: kylät kasvattavat sitä (komentajan kävely palkitaan). */
+  armyCap(fid: number): number {
+    const villages = this.s.buildings.filter((b) => b.side === fid && b.type === 'village' && b.left <= 0).length;
+    return Math.min(RULES.army.max, RULES.army.base + villages * RULES.army.village);
+  }
+
   /** Innon kerroin tuloille ja keruulle. */
   intoMult(fid: number) { return RULES.into.low + RULES.into.span * (this.f(fid).into ?? RULES.into.start); }
 
@@ -795,7 +801,7 @@ export class Game {
       // Rakennuksen ja linnan taso nostavat, kuinka monta joukkoa yksi rakennus pitää kentällä.
       if (this.producedBy(b) < u.cap + ((b.lvl ?? 1) - 1) * 2 + (f.castleLevel - 1)) {
         if (b.train < every) b.train += dt;
-        if (b.train >= every && this.canAfford(b.side, u.cost) && this.army(b.side).length < 60) {
+        if (b.train >= every && this.canAfford(b.side, u.cost) && this.army(b.side).length < this.armyCap(b.side)) {
           b.train = 0;
           this.pay(b.side, u.cost);
           this.spawn(b.make, b.side, b, b.id);
@@ -1077,7 +1083,7 @@ export class Game {
         // Marssipiste etenee kohti kohdetta hitaimman vauhtia, jos rivit pysyvät koossa.
         if (tight && (order.type === 'move' || order.type === 'attack')) {
           const left = dist(m, anchor);
-          if (left > 1 && ok >= units.length * 0.7) {
+          if (left > 1 && ok >= units.length * 0.55) {
             const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * 0.85;
             const step = Math.min(left, v * dt);
             m = { x: m.x + (anchor.x - m.x) / left * step, y: m.y + (anchor.y - m.y) / left * step };
