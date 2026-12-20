@@ -1,0 +1,263 @@
+import './style.css';
+import { GameArea } from './core/gameArea';
+import { bearingDegrees, distanceMeters } from './core/geo';
+import { Player } from './game/player';
+import { TowerRules } from './game/rules';
+import { TEAM_NAMES, type Tower } from './game/tower';
+import { DeviceHeadingProvider } from './location/deviceHeading';
+import { DeviceLocationProvider } from './location/deviceLocation';
+import { SimulatedProvider } from './location/simulated';
+import { Storage } from './location/storage';
+import type { HeadingProvider, LocationProvider } from './location/types';
+import { MapView } from './map/mapView';
+import { TILE_SOURCES } from './map/tileSources';
+import { gameLink, newGameCode, normalizeGameCode } from './net/gameCode';
+import { GameSync } from './net/gameSync';
+import { MqttPubSub } from './net/mqttPubSub';
+import { MqttTowerRepository } from './net/mqttTowerRepository';
+import { MemoryBroker, type PubSub } from './net/pubsub';
+import { deriveGameKeys, EncryptedPubSub } from './net/encryptedPubSub';
+import { LocalTowerRepository, type TowerRepository } from './net/towerRepository';
+import { Hud } from './ui/hud';
+
+/*
+ * Kompositiojuuri: valitsee sijaintilähteen (GPS tai simulaatio), kytkee kartan, tornit, moninpelin ja käyttöliittymän.
+ * Osoitteen parametrit:
+ *   ?peli=koodi  pelikoodi (puuttuessa jatketaan edellistä peliä tai luodaan uusi)
+ *   ?sim=1       simulaatio (myös valikosta)
+ *   ?verkko=0    ei palvelinta: tornit vain tällä laitteella (kehitys)
+ */
+const DEFAULT_SIM_START = { lat: 60.4518, lon: 22.2666 }; // simulaation oletus, jos pelialuetta ei ole asetettu
+
+const params = new URLSearchParams(location.search);
+const simulated = params.has('sim') ? params.get('sim') !== '0' : Storage.loadSim();
+
+const urlCode = normalizeGameCode(params.get('peli'));
+const GAME_ID = urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
+Storage.saveLastGame(GAME_ID);
+if (urlCode !== GAME_ID) {
+  const u = new URL(location.href);
+  u.searchParams.set('peli', GAME_ID);
+  history.replaceState(null, '', u);
+}
+
+let area: GameArea | null = Storage.loadArea(GAME_ID);
+const player = Player.loadOrCreate();
+const offline = params.get('verkko') === '0';
+// Palvelimella peli näkyy vain pelikoodista johdettuna tunnisteena, ja viestit ovat salattuja.
+const keys = await deriveGameKeys(GAME_ID);
+const net: PubSub = offline ? new MemoryBroker().client() : new EncryptedPubSub(new MqttPubSub(), keys.key);
+const towersRepo: TowerRepository = offline ? new LocalTowerRepository() : new MqttTowerRepository(net);
+const sync = new GameSync(net, keys.roomId, player.id);
+let towers: Tower[] = [];
+let tileIndex = 0;
+
+let loc: LocationProvider;
+let heading: HeadingProvider;
+let sim: SimulatedProvider | null = null;
+if (simulated) {
+  sim = new SimulatedProvider(area?.center ?? DEFAULT_SIM_START);
+  loc = sim;
+  heading = sim;
+} else {
+  loc = new DeviceLocationProvider();
+  heading = new DeviceHeadingProvider();
+}
+
+const mapView = new MapView(document.getElementById('map')!);
+const needsCompassPermission =
+  !simulated && typeof (DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission === 'function';
+
+const hud = new Hud(document.getElementById('hud')!, {
+  build: buildTower,
+  recenter: () => mapView.recenter(),
+  setAreaHere,
+  toggleTeam: () => {
+    player.team = player.team === 'red' ? 'blue' : 'red';
+    player.save();
+    refreshMenu();
+  },
+  cycleTiles: () => {
+    tileIndex = (tileIndex + 1) % TILE_SOURCES.length;
+    mapView.setTileSource(TILE_SOURCES[tileIndex]);
+    refreshMenu();
+  },
+  toggleSim: () => {
+    Storage.saveSim(!simulated);
+    const url = new URL(location.href);
+    url.searchParams.delete('sim');
+    location.href = url.toString();
+  },
+  enableCompass: async () => {
+    await heading.requestPermission();
+    heading.start();
+    refreshMenu();
+  },
+  calibrate: (d) => {
+    heading.calibrationOffset = d === null ? 0 : heading.calibrationOffset + d;
+    hud.showToast(`Kalibrointi ${Math.round(heading.calibrationOffset)}°`, 1200);
+  },
+  shareGame,
+  newGame: () => {
+    location.href = gameLink(newGameCode());
+  },
+});
+
+async function shareGame() {
+  const url = gameLink(GAME_ID);
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'IRL-tornipeli', text: `Liity peliin ${GAME_ID}`, url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    hud.showToast('Pelilinkki kopioitu leikepöydälle');
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') hud.showToast(url, 8000);
+  }
+}
+
+function refreshMenu() {
+  hud.setMenuLabels(TEAM_NAMES[player.team], TILE_SOURCES[tileIndex].name, simulated, needsCompassPermission && !heading.available);
+}
+
+function applyArea(a: GameArea) {
+  area = a;
+  Storage.saveArea(GAME_ID, a);
+  mapView.setArea(a);
+}
+
+/** Asettaa pelialueen ja jakaa sen kaikille saman pelin pelaajille. */
+function createArea(center: GameArea['center']) {
+  const a = new GameArea(center, 1000);
+  applyArea(a);
+  sync.publishArea(a.center, a.sizeMeters);
+}
+
+function setAreaHere() {
+  const cur = loc.current;
+  if (!loc.hasFix || !cur) return hud.showToast('Ei sijaintia vielä');
+  if (cur.accuracy > 50) return hud.showToast(`Sijainti liian epätarkka (±${Math.round(cur.accuracy)} m). Odota hetki.`);
+  createArea(cur.coord);
+  hud.showToast('Pelialue asetettu kaikille: 1 km × 1 km ympärilläsi');
+}
+
+/** Uudessa pelissä alue luodaan ensimmäisen pelaajan ympärille, kun palvelimelta on varmistettu, ettei aluetta vielä ole. */
+function maybeAutoArea() {
+  const cur = loc.current;
+  if (area || !sync.areaSynced || !loc.hasFix || !cur || cur.accuracy > 50) return;
+  createArea(cur.coord);
+  hud.showToast('Uusi peli: pelialue luotiin ympärillesi (1 km × 1 km). Jaa linkki muille ☰-valikosta.', 6000);
+}
+
+async function buildTower() {
+  const cur = loc.current;
+  if (!loc.hasFix || !cur) return hud.showToast('Ei sijaintia vielä');
+  if (!area) return hud.showToast('Aseta ensin pelialue (☰-valikko)');
+  const { result, nearest } = TowerRules.canPlace(area, cur.coord, cur.accuracy, towers);
+  switch (result) {
+    case 'inaccurate':
+      return hud.showToast(`Sijainti liian epätarkka (±${Math.round(cur.accuracy)} m). Odota hetki.`);
+    case 'outside':
+      return hud.showToast('Olet pelialueen ulkopuolella');
+    case 'tooClose':
+      return hud.showToast(`Liian lähellä toista tornia (${Math.round(nearest)} m, vähintään ${TowerRules.minDistance} m)`);
+  }
+  try {
+    await towersRepo.add(keys.roomId, {
+      ownerId: player.id,
+      team: player.team,
+      pos: cur.coord,
+      radius: TowerRules.defaultRadius,
+      health: 100,
+      createdAt: Date.now(),
+    });
+    hud.showToast('Torni rakennettu!');
+  } catch (e) {
+    console.error(e);
+    hud.showToast('Tornin tallennus epäonnistui');
+  }
+}
+
+// --- Kytkennät ---
+if (area) applyArea(area);
+towersRepo.subscribe(keys.roomId, (list) => {
+  towers = list;
+  mapView.setTowers(list, player.id);
+});
+
+loc.onChange(() => maybeAutoArea());
+
+let gotSharedArea = false;
+sync.onArea(
+  (shared) => {
+    gotSharedArea = true;
+    const same = area && area.center.lat === shared.center.lat && area.center.lon === shared.center.lon && area.sizeMeters === shared.size;
+    if (same) return;
+    applyArea(new GameArea(shared.center, shared.size));
+    if (shared.setBy !== player.id) hud.showToast('Pelialue päivittyi palvelimelta');
+  },
+  () => {
+    // Laite muisti alueen, mutta palvelimella sitä ei ole (esim. palvelin tyhjentynyt): jaetaan se uudelleen.
+    if (area && !gotSharedArea && !offline) sync.publishArea(area.center, area.sizeMeters);
+    maybeAutoArea();
+  }
+);
+sync.listenPlayers();
+
+const netText = () =>
+  net.state === 'online' ? `Peli ${GAME_ID}` : net.state === 'connecting' ? `Yhdistetään (${net.brokerName})…` : 'Ei yhteyttä, yritetään uudelleen';
+net.onState(() => hud.setNet(net.state, netText()));
+hud.setNet(net.state, netText());
+hud.setGameCode(GAME_ID);
+
+// Oma sijainti muille 5 s välein.
+setInterval(() => {
+  const cur = loc.current;
+  if (loc.hasFix && cur && net.state === 'online') sync.publishPresence(player.team, cur.coord);
+}, 5000);
+
+if (sim) {
+  hud.bindDpad(sim.uiInput);
+  mapView.onLongPress((c) => {
+    sim!.teleport(c);
+    mapView.recenter();
+    hud.showToast('Siirrytty (simulaatio)', 1200);
+  });
+}
+
+loc.start();
+if (!needsCompassPermission) heading.start();
+refreshMenu();
+
+// Näytön päivitys ~10 kertaa sekunnissa: nuoli, tilarivi ja debug.
+setInterval(() => {
+  const cur = loc.current;
+  if (cur) mapView.setPlayer(cur.coord, heading.available ? heading.heading : null, cur.accuracy);
+  const others = sync.otherPlayers();
+  mapView.setOtherPlayers(others);
+
+  let status: string | null = null;
+  if (!loc.hasFix) status = loc.statusText;
+  else if (area && cur && !area.contains(cur.coord)) status = 'Olet pelialueen ulkopuolella';
+  hud.setStatus(status);
+
+  const lines = [
+    `Lähde: ${loc.statusText}${simulated ? ' (simulaatio)' : ''}`,
+    `Kompassi: ${heading.statusText}`,
+  ];
+  if (cur) {
+    lines.push(`Sijainti: ${cur.coord.lat.toFixed(6)}, ${cur.coord.lon.toFixed(6)}`);
+    lines.push(`Tarkkuus: ±${cur.accuracy.toFixed(0)} m (raaka ±${loc.lastRaw?.accuracy.toFixed(0) ?? '-'} m)`);
+    if (area) lines.push(`Keskipisteestä: ${distanceMeters(area.center, cur.coord).toFixed(0)} m, ${bearingDegrees(area.center, cur.coord).toFixed(0)}°`);
+    if (sim) lines.push(`Sim. virhe: ${distanceMeters(sim.truePosition, cur.coord).toFixed(1)} m`);
+  }
+  lines.push(`Suunta: ${heading.heading.toFixed(0)}° (raaka ${heading.rawHeading.toFixed(0)}°, kalibrointi ${heading.calibrationOffset.toFixed(0)}°)`);
+  lines.push(`Torneja: ${towers.length}, muita pelaajia: ${others.length}`);
+  lines.push(`Peli: ${GAME_ID}, palvelin: ${offline ? 'ei (paikallinen)' : net.brokerName} (${net.state})`);
+  hud.setDebug(lines);
+}, 100);
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Service worker epäonnistui', e));
+}

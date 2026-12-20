@@ -1,0 +1,49 @@
+html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; background: #1b2a22; }
+#map { position: absolute; inset: 0; }
+#hud { position: absolute; inset: 0; pointer-events: none; }
+#hud > * { pointer-events: auto; }
+.hidden { display: none !important; }
+
+.bar {
+  position: absolute; left: 0; right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
+  display: flex; gap: 10px; justify-content: center; align-items: center; padding: 0 12px;
+}
+.btn { border: 0; border-radius: 14px; font-size: 17px; font-weight: 600; color: #fff;
+  background: rgba(20, 30, 25, 0.82); box-shadow: 0 2px 8px rgba(0,0,0,.35); height: 52px; }
+.btn.primary { flex: 1; max-width: 260px; background: #2f8f4e; }
+.btn.primary:active { background: #24733e; }
+.btn.icon { width: 52px; font-size: 24px; }
+
+.status { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 50%; transform: translateX(-50%);
+  max-width: 88%; background: rgba(20,30,25,.88); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 14px; text-align: center; }
+.toast { position: absolute; top: 30%; left: 50%; transform: translateX(-50%); max-width: 80%;
+  background: rgba(0,0,0,.82); color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 17px; text-align: center; }
+
+.menu { position: absolute; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  width: min(300px, 80vw); background: rgba(20,30,25,.95); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.menu-item { border: 0; border-radius: 10px; padding: 12px; font-size: 15px; text-align: left; color: #fff; background: rgba(255,255,255,.08); }
+.calib { display: flex; gap: 6px; align-items: center; color: #ccc; font-size: 13px; padding: 4px; }
+.calib span { flex: 1; }
+.calib button { border: 0; border-radius: 8px; padding: 8px 10px; color: #fff; background: rgba(255,255,255,.12); }
+
+.debug { position: absolute; left: 8px; top: calc(env(safe-area-inset-top, 0px) + 54px); margin: 0;
+  background: rgba(0,0,0,.72); color: #9f9; font-size: 11px; padding: 8px; border-radius: 8px; max-width: 70vw; white-space: pre-wrap; }
+
+.dpad { position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 90px); width: 156px; height: 156px; }
+.dpad-btn { position: absolute; width: 50px; height: 50px; border: 0; border-radius: 12px; font-size: 20px; color: #fff;
+  background: rgba(20,30,25,.75); touch-action: none; user-select: none; }
+.dpad .up { left: 53px; top: 0; } .dpad .down { left: 53px; top: 106px; }
+.dpad .left { left: 0; top: 53px; } .dpad .right { left: 106px; top: 53px; }
+.dpad .tl { left: 0; top: 0; } .dpad .tr { left: 106px; top: 0; }
+
+.player-icon { background: none; border: 0; }
+.player-arrow { width: 36px; height: 36px; transition: transform .15s linear; }
+.player-arrow.no-heading svg path { fill: #bbb; }
+.leaflet-control-attribution { font-size: 10px; }
+
+.net { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 10px; z-index: 1000;
+  font-size: 12px; padding: 4px 8px 4px 20px; border-radius: 12px; background: rgba(0,0,0,.65); color: #fff; pointer-events: none; }
+.net::before { content: ''; position: absolute; left: 7px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #f5c400; }
+.net.online::before { background: #2ecc40; }
+.net.offline::before { background: #ff4136; }
