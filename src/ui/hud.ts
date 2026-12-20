@@ -14,6 +14,8 @@ export interface HudActions {
   newGame(): void;
   toggleTerrain(): void;
   toggleMode(): void;
+  /** Strategiapelissä: vaihto bottiottelun ja oman pelin välillä. */
+  toggleBots?(): void;
 }
 
 /**
@@ -31,19 +33,24 @@ export class Hud {
   private areaBtn = h('button', { class: 'menu-item' }, 'Aseta pelialue tähän');
   private compassBtn = h('button', { class: 'menu-item hidden' }, 'Ota kompassi käyttöön');
   private shareBtn = h('button', { class: 'menu-item' });
-  private newGameBtn = h('button', { class: 'menu-item' }, 'Aloita uusi peli');
+  private newGameBtn = h('button', { class: 'menu-item' });
   private netBadge = h('div', { class: 'net connecting' }, 'Yhdistetään…');
   private newGameConfirmUntil = 0;
   private toastTimer = 0;
   private areaConfirmUntil = 0;
   readonly dpad: HTMLElement;
+  /** Strategiapelin toimintonappien paikka alarivillä (keskitys- ja valikkonapin välissä). */
+  readonly slot = h('div', { class: 'slot' });
 
-  constructor(root: HTMLElement, actions: HudActions, solo: boolean) {
-    const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, solo ? '🔨 Rakenna' : 'Rakenna torni');
-    const armyBtn = h('button', { class: 'btn primary army', onclick: () => actions.army() }, '⚔️ Joukot');
+  constructor(root: HTMLElement, actions: HudActions, solo: boolean, bots = false) {
+    const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, 'Rakenna torni');
     const centerBtn = h('button', { class: 'btn icon', title: 'Keskitä', onclick: () => actions.recenter() }, '◎');
-    const menuBtn = h('button', { class: 'btn icon', title: 'Valikko', onclick: () => this.menu.classList.toggle('hidden') }, '☰');
-    const bar = h('div', { class: 'bar' }, centerBtn, buildBtn, ...(solo ? [armyBtn] : []), menuBtn);
+    const menuBtn = h('button', { class: 'btn icon', title: 'Valikko', onclick: (e: Event) => { e.stopPropagation(); this.menu.classList.toggle('hidden'); } }, '☰');
+    const bar = h('div', { class: 'bar' }, centerBtn, solo ? this.slot : buildBtn, menuBtn);
+    // Valikko sulkeutuu, kun napautetaan muualle.
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.menu.classList.contains('hidden') && !this.menu.contains(e.target as Node) && e.target !== menuBtn) this.menu.classList.add('hidden');
+    });
 
     this.areaBtn.onclick = () => {
       if (Date.now() < this.areaConfirmUntil) {
@@ -67,8 +74,8 @@ export class Hud {
     this.newGameBtn.onclick = () => {
       if (Date.now() < this.newGameConfirmUntil) { this.menu.classList.add('hidden'); return actions.newGame(); }
       this.newGameConfirmUntil = Date.now() + 4000;
-      this.newGameBtn.textContent = solo ? 'Paina uudelleen: nykyinen peli päättyy' : 'Paina uudelleen: uusi tyhjä peli';
-      setTimeout(() => (this.newGameBtn.textContent = 'Aloita uusi peli'), 4100);
+      this.newGameBtn.textContent = solo ? '⚠️ Paina uudelleen: nykyinen peli päättyy' : 'Paina uudelleen: uusi tyhjä peli';
+      setTimeout(() => (this.newGameBtn.textContent = newGameText), 4100);
     };
 
     const calib = h(
@@ -80,14 +87,18 @@ export class Hud {
       h('button', { onclick: () => actions.calibrate(null) }, '0')
     );
     const debugBtn = h('button', { class: 'menu-item', onclick: () => this.debug.classList.toggle('hidden') }, 'Debug-tiedot');
-    const modeBtn = h('button', { class: 'menu-item', onclick: () => actions.toggleMode() }, solo ? 'Vaihda moninpeliin (tornit)' : 'Vaihda yksinpeliin (örkit)');
-    const terrainBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleTerrain(); } }, 'Näytä tai piilota maasto');
+    const modeBtn = h('button', { class: 'menu-item', onclick: () => actions.toggleMode() }, solo ? '🗼 Vaihda moninpeliin (tornit)' : '🏰 Vaihda strategiapeliin');
+    const terrainBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleTerrain(); } }, '🌲 Näytä tai piilota maasto');
+    const botsBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleBots?.(); } }, bots ? '🎮 Oma peli' : '🤖 Bottiottelu');
     this.menu.append(
-      ...(solo ? [this.newGameBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
+      ...(solo ? [this.newGameBtn, botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
       this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, debugBtn, modeBtn,
       ...(solo ? [] : [this.newGameBtn]), calib
     );
     this.netBadge.classList.toggle('hidden', solo);
+    const newGameText = solo ? (bots ? '🔁 Uusi bottiottelu' : '🔁 Uusi peli samalla alueella') : 'Aloita uusi peli';
+    this.newGameBtn.textContent = newGameText;
+    if (bots) this.areaBtn.classList.add('hidden');
 
     root.classList.toggle('solo', solo);
     this.dpad = this.buildDpad();

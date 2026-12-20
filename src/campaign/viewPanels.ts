@@ -1,0 +1,520 @@
+// Paneelit kartan alareunassa: rakennusvalikko, joukot, taiat, valtakunta, rakennuksen paneeli,
+// pelin asetukset (yksinpeli ja bottiottelu) sekä loppuruutu. Kaikki napit ovat kuvakkeita;
+// suomenkielinen nimi ja selitys tulevat vihjeenä pitkällä painalluksella.
+import { h } from '../ui/dom';
+import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
+import {
+  BUILD_MENU, BUILDINGS, CASTLE_LEVELS, FORMATION_IDS, FORMATIONS, GROUP_IDS, GROUPS, RACE_IDS, RACES, RULES, SPELL_IDS, SPELLS,
+  UNITS, UPGRADE_IDS, UPGRADES,
+  type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType,
+} from './rules';
+import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
+import type { FormationId } from './visualTypes';
+import { clock, Live, meter, row, tile, type TileOpts, type Tips } from './viewKit';
+
+export type StylePick = BotStyle | 'random';
+export interface Rival { race: RaceId; style: StylePick }
+export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[] }
+export interface BotSetup { scenario: ScenarioId; bots: Rival[] }
+export type Pick =
+  | { kind: 'build'; type: BuildingType }
+  | { kind: 'spell'; id: SpellId }
+  | { kind: 'move'; group: Group | 'all' }
+  | { kind: 'castle'; cfg: SoloSetup };
+
+export const SCENARIO_ICONS: Record<ScenarioId, string> = { mixed: '🗺️', goldrush: '💰', manawell: '🔮', treasure: '💎' };
+const SCENARIO_IDS = Object.keys(SCENARIOS) as ScenarioId[];
+const COUNT_ICONS = ['0️⃣', '1️⃣', '2️⃣', '3️⃣', '4️⃣'];
+const MEDALS = ['', '🥇', '🥈', '🥉', '4️⃣', '5️⃣'];
+const ORDER_INFO: Record<'guard' | 'home' | 'attack' | 'move', [string, string]> = {
+  guard: ['🚩', 'Seuratkaa minua: joukot suojaavat komentajaa'],
+  home: ['🏰', 'Puolustakaa linnaa'],
+  attack: ['⚔️', 'Hyökätkää lähimmän vihollisen rakennuksiin'],
+  move: ['📍', 'Pitäkää paikka: napauta karttaa'],
+};
+
+/** Mitä paneelit tarvitsevat näkymältä. */
+export interface Host {
+  readonly game: Game | null;
+  readonly fid: number;
+  readonly tips: Tips;
+  selected: Group | 'all';
+  toast(text: string, ms?: number): void;
+  gpsProblem(): string | null;
+  pick(p: Pick): void;
+  placeHere(type: BuildingType): void;
+  cast(id: SpellId): void;
+  order(order: Order, who: Group | 'all'): void;
+  found(cfg: SoloSetup, here: boolean): void;
+  saveSetup(): void;
+  startBots(cfg: BotSetup): void;
+  botAgain(): void;
+  restart(): void;
+  retry(): void;
+  playFlat(): void;
+  peakVillages(fid: number): number;
+  panelChanged(): void;
+}
+
+export type PanelId = 'none' | 'msg' | 'setup' | 'bots' | 'build' | 'army' | 'spells' | 'kingdom' | 'building' | 'info' | 'pick' | 'end';
+
+export class Panels {
+  readonly sheet = h('div', { class: 'cv-sheet hidden' });
+  readonly live = new Live();
+  id: PanelId = 'none';
+  /** Avoimen rakennuspaneelin rakennus. */
+  building: Building | null = null;
+
+  constructor(private readonly host: Host, root: HTMLElement) {
+    root.append(this.sheet);
+    // Paneelin napautus ei saa valua kartalle.
+    this.sheet.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  private get g(): Game { return this.host.game!; }
+  private get fid(): number { return this.host.fid; }
+  private have = (): Record<Resource, number> => this.g.f(this.fid);
+
+  private tile(o: TileOpts): HTMLElement {
+    return tile(o, this.host.tips, this.live, (t) => this.host.toast(t, 2200));
+  }
+
+  /** Jokainen paneeli alkaa tästä: edellisen paneelin päivitykset pois ennen uusien nappien luontia. */
+  private start(): void {
+    this.live.clear();
+  }
+
+  private open(id: PanelId, ...children: HTMLElement[]): void {
+    this.id = id;
+    this.building = null;
+    this.sheet.className = `cv-sheet cv-${id}`;
+    const x = h('button', { class: 'cv-x', title: 'Sulje', onclick: () => this.close() }, '✕');
+    x.dataset.k = 'close';
+    const closable = id !== 'setup' && id !== 'bots' && id !== 'msg' && id !== 'end';
+    this.sheet.replaceChildren(...children, ...(closable ? [x] : []));
+    this.live.run();
+    this.host.panelChanged();
+  }
+
+  close(): void {
+    if (this.id === 'none') return;
+    this.live.clear();
+    this.id = 'none';
+    this.building = null;
+    this.sheet.className = 'cv-sheet hidden';
+    this.sheet.replaceChildren();
+    this.host.tips.hide();
+    this.host.panelChanged();
+  }
+
+  refresh(): void {
+    if (this.id !== 'none') this.live.run();
+  }
+
+  // ---------- Viestit ----------
+
+  message(icon: string, ...buttons: HTMLElement[]): void {
+    this.open('msg', h('div', { class: 'cv-msg' }, icon), ...(buttons.length ? [h('div', { class: 'cv-tiles wide' }, ...buttons)] : []));
+  }
+
+  loading(): void {
+    this.start();
+    this.message('⏳🗺️');
+  }
+
+  terrainError(): void {
+    this.start();
+    const retry = this.tile({ key: 'retry', icon: '🔁', tip: () => 'Yritä hakea maasto uudelleen', on: () => this.host.retry() });
+    const flat = h('button', { class: 'cv-wide', onclick: () => this.host.playFlat() }, '🌾 Pelaa ilman maastoa');
+    flat.dataset.k = 'flat';
+    this.message('📡❌🗺️', retry, flat);
+  }
+
+  // ---------- Rakentaminen ----------
+
+  /** Rakennusvalikon syy ilman paikkaa: lukko, enimmäismäärä tai hinta. */
+  private menuWhy(type: BuildingType): string | null {
+    const g = this.g, f = g.f(this.fid), d = BUILDINGS[type];
+    if (g.over || !f.alive) return '🏁';
+    if (f.commander.down) return '💀';
+    if (!g.castleOf(this.fid)) return '🏰❓';
+    if (d.castle && f.castleLevel < d.castle) return `🔒🏰${d.castle}`;
+    if (d.max && this.count(type) >= d.max) return `${d.max}/${d.max}`;
+    return g.missing(this.fid, d.cost);
+  }
+
+  private count(type: BuildingType): number {
+    return this.g.s.buildings.reduce((n, b) => n + (b.side === this.fid && b.type === type ? 1 : 0), 0);
+  }
+
+  build(): void {
+    this.start();
+    const tiles = BUILD_MENU.map((type) => {
+      const d = BUILDINGS[type];
+      return this.tile({
+        key: `b:${type}`, icon: d.icon, cost: d.cost, have: this.have,
+        tip: () => `${d.name}\n${d.info}${type === 'village' ? `\n🚶 ${RULES.villageAt} m` : ''}`,
+        why: () => this.menuWhy(type),
+        badge: () => { const n = this.count(type); return n ? String(n) : ''; },
+        on: () => (type === 'village' ? this.host.placeHere('village') : this.host.pick({ kind: 'build', type })),
+      });
+    });
+    this.open('build', h('div', { class: 'cv-tiles grid' }, ...tiles));
+  }
+
+  pickBar(p: Pick): void {
+    this.start();
+    const icon = p.kind === 'build' ? BUILDINGS[p.type].icon : p.kind === 'spell' ? SPELLS[p.id].icon : p.kind === 'move' ? '📍' : '🏰';
+    const items: HTMLElement[] = [h('span', { class: 'cv-pick-ic' }, icon), h('span', { class: 'cv-pick-hint' }, '👆🗺️')];
+    if (p.kind === 'build') {
+      items.push(this.tile({ key: 'here', icon: '🧍📍', tip: () => 'Rakenna tähän, missä seisot', why: () => this.host.gpsProblem(), on: () => this.host.placeHere(p.type) }));
+    }
+    this.open('pick', h('div', { class: 'cv-pick' }, ...items));
+  }
+
+  // ---------- Joukot ----------
+
+  private groupCount(group: Group | 'all'): number {
+    return this.g.army(this.fid, group === 'all' ? undefined : group).length;
+  }
+
+  /** Valitun ryhmän nykyinen käsky (kaikilla: yhteinen käsky, jos kaikilla joukoilla sama). */
+  private currentOrder(): Order | null {
+    const f = this.g.f(this.fid), sel = this.host.selected;
+    if (sel !== 'all') return f.orders[sel];
+    const used = GROUP_IDS.filter((g) => this.groupCount(g) > 0);
+    if (!used.length) return f.orders.inf;
+    const first = f.orders[used[0]];
+    return used.every((g) => f.orders[g].type === first.type && (f.orders[g] as { fid?: number }).fid === (first as { fid?: number }).fid) ? first : null;
+  }
+
+  army(group?: Group | 'all'): void {
+    this.start();
+    if (group) this.host.selected = group;
+    const g = this.g;
+    // Vain ryhmät, joissa on joukkoja (ja valittu). Paneeli rakennetaan uudelleen, kun ryhmät muuttuvat.
+    const present = () => GROUP_IDS.filter((x) => this.groupCount(x) > 0 || this.host.selected === x).join(',');
+    const shown = present();
+    const groups = (['all', ...GROUP_IDS.filter((x) => shown.split(',').includes(x))] as const).map((gid) => this.tile({
+      key: `g:${gid}`, icon: gid === 'all' ? '👥' : GROUPS[gid].icon, cls: 'small',
+      tip: () => `${gid === 'all' ? 'Kaikki joukot' : GROUPS[gid].name}: ${this.groupCount(gid)}`,
+      badge: () => String(this.groupCount(gid)),
+      active: () => this.host.selected === gid,
+      dim: () => this.groupCount(gid) === 0,
+      on: () => this.army(gid),
+    }));
+    const none = () => (this.groupCount(this.host.selected) ? null : '⚔️0');
+    const orders = (['guard', 'home', 'attack', 'move'] as const).map((type) => this.tile({
+      key: `o:${type}`, icon: ORDER_INFO[type][0], tip: () => ORDER_INFO[type][1], why: none, quiet: true,
+      active: () => { const o = this.currentOrder(); return !!o && o.type === type && (o.type !== 'attack' || o.fid === undefined); },
+      on: () => (type === 'move' ? this.host.pick({ kind: 'move', group: this.host.selected }) : this.host.order({ type } as Order, this.host.selected)),
+    }));
+    const children: HTMLElement[] = [
+      h('div', { class: 'cv-tiles' }, ...groups),
+      row('📯', 'Käsky valitulle ryhmälle', this.host.tips, ...orders),
+    ];
+    const enemies = g.s.factions.filter((f) => f.id !== this.fid);
+    if (enemies.length > 1) {
+      const targets = enemies.map((e) => this.tile({
+        key: `t:${e.id}`, icon: e.icon, color: () => e.color, cls: 'small', quiet: true,
+        tip: () => `Hyökkää: ${e.name} (${RACES[e.race].name})`,
+        why: () => (!g.f(e.id).alive ? '💀' : none()),
+        active: () => { const o = this.currentOrder(); return !!o && o.type === 'attack' && o.fid === e.id; },
+        on: () => this.host.order({ type: 'attack', fid: e.id }, this.host.selected),
+      }));
+      children.push(row('🎯', 'Valitse hyökkäyksen kohde', this.host.tips, ...targets));
+    }
+    const sel = this.host.selected;
+    const forms = FORMATION_IDS.filter((id) => sel === 'all' || FORMATIONS[id].groups.includes(sel)).map((id) => {
+      const d = FORMATIONS[id];
+      return this.tile({
+        key: `f:${id}`, icon: d.icon,
+        tip: () => `${d.name}\n${d.info}\n💨 ×${d.speed}`,
+        why: () => this.formationWhy(id),
+        active: () => this.formationActive(id),
+        on: () => {
+          const why = g.setFormation(this.fid, this.host.selected, id);
+          this.host.toast(why ?? `${this.host.selected === 'all' ? '👥' : GROUPS[this.host.selected].icon} ${d.icon}`, 1800);
+          this.live.run();
+        },
+      });
+    });
+    children.push(row('🏫', 'Muodostelma (Sotakoulu)', this.host.tips, ...forms));
+    this.open('army', ...children);
+    this.live.add(() => { if (present() !== shown) this.army(); });
+  }
+
+  private formationWhy(id: FormationId): string | null {
+    const sel = this.host.selected, d = FORMATIONS[id];
+    const groups = sel === 'all' ? GROUP_IDS.filter((g) => d.groups.includes(g)) : [sel];
+    for (const g of groups) { const why = this.g.whyNotFormation(this.fid, g, id); if (why) return why; }
+    return null;
+  }
+
+  private formationActive(id: FormationId): boolean {
+    const f = this.g.f(this.fid), sel = this.host.selected;
+    if (sel !== 'all') return f.formation[sel] === id;
+    const groups = GROUP_IDS.filter((g) => FORMATIONS[id].groups.includes(g) && this.groupCount(g) > 0);
+    return groups.length > 0 && groups.every((g) => f.formation[g] === id);
+  }
+
+  // ---------- Taiat ----------
+
+  spells(): void {
+    this.start();
+    const g = this.g;
+    const tiles = SPELL_IDS.map((id) => {
+      const d = SPELLS[id];
+      const full = () => d.cooldown * (g.has(this.fid, 'circle') ? 0.75 : 1);
+      return this.tile({
+        key: `s:${id}`, icon: d.icon, cost: { mana: d.mana }, have: this.have,
+        tip: () => `${d.name} (${d.school})\n${d.info}\n⏳${d.cooldown} s${d.range ? ` · 📏${d.range} m` : ''}${d.radius ? ` · ⭕${d.radius} m` : ''}`,
+        why: () => g.whyNotCast(this.fid, id),
+        ring: () => Math.min(1, (g.f(this.fid).spellCd[id] ?? 0) / full()),
+        on: () => (d.range ? this.host.pick({ kind: 'spell', id }) : this.host.cast(id)),
+      });
+    });
+    this.open('spells', h('div', { class: 'cv-tiles grid' }, ...tiles));
+  }
+
+  // ---------- Valtakunta ----------
+
+  private castleTiles(): HTMLElement[] {
+    const g = this.g, f = () => g.f(this.fid);
+    return [
+      this.tile({
+        key: 'castleUp', icon: '🏰', have: this.have,
+        cost: () => CASTLE_LEVELS[f().castleLevel]?.cost ?? null,
+        badge: () => (CASTLE_LEVELS[f().castleLevel] ? `${f().castleLevel}→${f().castleLevel + 1}` : String(f().castleLevel)),
+        tip: () => { const n = CASTLE_LEVELS[f().castleLevel]; return n ? `${n.name}\nKestävyys ×${n.hp}, tulo +${n.income}💰, keruu +${n.radius} m` : CASTLE_LEVELS[f().castleLevel - 1].name; },
+        why: () => g.whyNotCastleUp(this.fid),
+        on: () => this.report(g.castleUp(this.fid)),
+      }),
+      this.tile({
+        key: 'rangeUp', icon: '📯', have: this.have,
+        cost: () => RULES.rangeCost[f().rangeLevel] ?? null,
+        badge: () => `${g.buildRange(this.fid)}`,
+        tip: () => { const next = RULES.buildRange[f().rangeLevel + 1]; return `Käskyn kantama ${g.buildRange(this.fid)} m${next ? ` → ${next} m` : ''}`; },
+        why: () => g.whyNotUpgradeRange(this.fid),
+        on: () => this.report(g.upgradeRange(this.fid)),
+      }),
+    ];
+  }
+
+  kingdom(): void {
+    this.start();
+    const g = this.g;
+    const ups = UPGRADE_IDS.map((id) => {
+      const d = UPGRADES[id];
+      return this.tile({
+        key: `u:${id}`, icon: d.icon, cost: d.cost, have: this.have, tip: () => `${d.name}\n${d.info}`,
+        why: () => g.whyNotUpgradeTroops(this.fid, id), on: () => this.report(g.upgradeTroops(this.fid, id)),
+      });
+    });
+    const children = [row('🏰', 'Linna ja käskyn kantama', this.host.tips, ...this.castleTiles()), row('⚒️', 'Pajan päivitykset joukoille', this.host.tips, ...ups)];
+    const upgradable = g.s.buildings.filter((b) => b.side === this.fid && BUILDINGS[b.type].up && b.lvl < 2);
+    if (upgradable.length) children.push(row('⬆️', 'Rakennusten taso 2', this.host.tips, ...upgradable.map((b) => this.upgradeTile(b))));
+    this.open('kingdom', ...children);
+  }
+
+  private upgradeTile(b: Building): HTMLElement {
+    const d = BUILDINGS[b.type];
+    return this.tile({
+      key: `up:${b.id}`, icon: d.icon, cost: d.up, have: this.have, badge: () => (b.lvl >= 2 ? '2' : '1→2'),
+      tip: () => `${d.name}: taso 2\n${d.info}`,
+      why: () => this.g.whyNotUpgradeBuilding(this.fid, b),
+      on: () => this.report(this.g.upgradeBuilding(this.fid, b)),
+    });
+  }
+
+  private report(why: string | null): void {
+    if (why) this.host.toast(why, 2200);
+    this.live.run();
+  }
+
+  // ---------- Rakennus ----------
+
+  /** Oman rakennuksen paneeli: kunto, tuotanto, taso. */
+  ownBuilding(b: Building): void {
+    this.start();
+    const g = this.g, d = BUILDINGS[b.type];
+    const hp = meter('hp'), info = h('span', { class: 'cv-head-info' });
+    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, d.icon), h('div', { class: 'cv-head-mid' }, hp.el, info));
+    this.host.tips.attach(head, () => `${d.name}\n${d.info}`);
+    const children: HTMLElement[] = [head];
+    const all = (d.units ?? []).flat();
+    if (all.length) {
+      const race = RACES[g.f(this.fid).race];
+      const units = all.map((type: UnitType) => {
+        const u = UNITS[type], look = g.look(type, this.fid);
+        return this.tile({
+          key: `m:${type}`, icon: look.icon, cost: u.cost, have: this.have,
+          tip: () => `${look.name}\n⚔️${u.stats.atk}${u.stats.ranged ? ` 🏹${u.stats.ranged}` : ''}${u.stats.sp ? ` ✨${u.stats.sp}` : ''} 🛡️${u.stats.def}${u.stats.armor ? ` 🦺${u.stats.armor}` : ''} ❤️${(u.stats.hp ?? 1) * u.figs} 👥${u.figs}\n📏${u.range} m 💨${u.speed} m/s ⏳${Math.round(u.every * race.train)} s · enintään ${u.cap}`,
+          why: () => (g.makes(b).includes(type) ? null : '🔒⬆️2'),
+          active: () => b.make === type,
+          badge: () => (b.make === type ? `${g.producedBy(b)}/${u.cap}` : ''),
+          bar: () => (b.make === type && b.left <= 0 ? b.train / (u.every * race.train) : null),
+          on: () => { const why = g.setMake(this.fid, b, type); if (why) this.host.toast(why); this.live.run(); },
+        });
+      });
+      children.push(row('🎖️', 'Mitä rakennus kouluttaa', this.host.tips, ...units));
+    }
+    if (b.type === 'castle') children.push(row('⬆️', 'Linnan taso ja käskyn kantama', this.host.tips, ...this.castleTiles()));
+    else if (d.up) children.push(row('⬆️', 'Rakennuksen taso 2', this.host.tips, this.upgradeTile(b)));
+    this.open('building', ...children);
+    this.building = b;
+    this.live.add(() => {
+      if (!g.s.buildings.includes(b)) { this.close(); return; }
+      const max = g.maxHpOf(b), lvl = b.type === 'castle' ? g.f(b.side).castleLevel : b.lvl;
+      hp.set(b.hp / max, b.left > 0 ? '#ffd166' : undefined);
+      info.textContent = `${b.left > 0 ? `🚧 ${clock(b.left)} · ` : ''}❤️ ${Math.ceil(b.hp)}/${max}${lvl > 1 ? ` · ⭐${lvl}` : ''}`;
+    });
+  }
+
+  /** Vieraan rakennuksen tai kohteen tiedot ja käsky joukoille sinne. */
+  foreign(b: Building | null, site: Site | null): void {
+    this.start();
+    const g = this.g, p = (b ?? site)!;
+    const icon = b ? BUILDINGS[b.type].icon : SITES[site!.kind].icon;
+    const owner = () => { const s = b ? b.side : site!.owner; return s >= 0 ? g.f(s) : null; };
+    const hp = meter('hp'), info = h('span', { class: 'cv-head-info' }), who = h('span', { class: 'cv-head-who' });
+    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, icon), who, h('div', { class: 'cv-head-mid' }, hp.el, info));
+    this.host.tips.attach(head, () => (b ? `${BUILDINGS[b.type].name}${owner() ? ` · ${owner()!.name}` : ''}` : `${SITES[site!.kind].name}\n${SITES[site!.kind].info}`));
+    const go = this.tile({
+      key: 'goThere', icon: owner() && owner()!.id !== this.fid ? '⚔️📍' : '📍',
+      tip: () => 'Kaikki joukot tänne', why: () => (this.groupCount('all') ? null : '⚔️0'),
+      on: () => this.host.order({ type: 'move', x: p.x, y: p.y }, 'all'),
+    });
+    this.open('info', head, h('div', { class: 'cv-tiles' }, go));
+    this.live.add(() => {
+      const o = owner();
+      who.textContent = o ? o.icon : '⚪';
+      who.style.setProperty('--c', o?.color ?? '#999');
+      if (b) {
+        if (!g.s.buildings.includes(b)) { this.close(); return; }
+        hp.set(b.hp / g.maxHpOf(b));
+        info.textContent = `${b.left > 0 ? '🚧 ' : ''}❤️ ${Math.ceil(b.hp)}/${g.maxHpOf(b)}`;
+      } else {
+        const guards = g.s.units.filter((u) => u.guard === site!.id).length;
+        hp.set(site!.kind === 'treasure' ? (site!.taken ? 0 : 1) : site!.hold / RULES.captureTime);
+        info.textContent = site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`;
+      }
+    });
+  }
+
+  // ---------- Asetukset ----------
+
+  private raceTile(get: () => RaceId, set: (r: RaceId) => void, key: string): HTMLElement {
+    return this.tile({
+      key, icon: () => RACES[get()].leaderIcon, color: () => RACES[get()].color,
+      tip: () => { const r = RACES[get()]; return `${r.name} · ${r.leader}\n${r.info}`; },
+      on: () => { set(RACE_IDS[(RACE_IDS.indexOf(get()) + 1) % RACE_IDS.length]); this.host.saveSetup(); this.live.run(); },
+    });
+  }
+
+  private styleTile(get: () => StylePick, set: (s: StylePick) => void, key: string): HTMLElement {
+    const all: StylePick[] = [...BOT_STYLE_IDS, 'random'];
+    return this.tile({
+      key, icon: () => (get() === 'random' ? '🎲' : BOT_STYLES[get() as BotStyle].icon),
+      tip: () => { const s = get(); return s === 'random' ? 'Satunnainen tyyli' : `${BOT_STYLES[s].name}\n${BOT_STYLES[s].info}`; },
+      on: () => { set(all[(all.indexOf(get()) + 1) % all.length]); this.host.saveSetup(); this.live.run(); },
+    });
+  }
+
+  private scenarioRow(cfg: { scenario: ScenarioId }): HTMLElement {
+    const tiles = SCENARIO_IDS.map((id) => this.tile({
+      key: `sc:${id}`, icon: SCENARIO_ICONS[id], cls: 'small', tip: () => `${SCENARIOS[id].name}\n${SCENARIOS[id].info}`,
+      active: () => cfg.scenario === id, on: () => { cfg.scenario = id; this.host.saveSetup(); this.live.run(); },
+    }));
+    return row('🗺️', 'Skenaario: kohteet, joista kilpaillaan', this.host.tips, ...tiles);
+  }
+
+  private countRow(n: number, min: number, max: number, set: (n: number) => void): HTMLElement {
+    const tiles: HTMLElement[] = [];
+    for (let k = min; k <= max; k++) {
+      tiles.push(this.tile({ key: `n:${k}`, icon: COUNT_ICONS[k], cls: 'small', tip: () => `${k} ${k === 1 ? 'vastustaja' : 'valtakuntaa'}`, active: () => n === k, on: () => set(k) }));
+    }
+    return row('🆚', 'Montako', this.host.tips, ...tiles);
+  }
+
+  private rivalRows(list: Rival[], first: number): HTMLElement[] {
+    return list.map((r, i) => row(`${COUNT_ICONS[i + first] ?? i + first}`, null, this.host.tips,
+      this.raceTile(() => r.race, (x) => { r.race = x; }, `rr:${i}`),
+      this.styleTile(() => r.style, (x) => { r.style = x; }, `rs:${i}`)));
+  }
+
+  /** Yksinpelin asetukset ennen linnan perustamista. */
+  setup(cfg: SoloSetup): void {
+    this.start();
+    const setCount = (n: number) => {
+      while (cfg.rivals.length < n) cfg.rivals.push({ race: RACE_IDS[(cfg.rivals.length + 1) % RACE_IDS.length], style: 'random' });
+      cfg.rivals.length = n;
+      this.host.saveSetup();
+      this.setup(cfg);
+    };
+    const found = this.tile({ key: 'found:here', icon: '🏰📍', cls: 'go', tip: () => 'Perusta linna tähän, missä seisot', why: () => this.host.gpsProblem(), on: () => this.host.found(cfg, true) });
+    const pick = this.tile({ key: 'found:map', icon: '🏰👆', tip: () => 'Valitse linnan paikka kartalta (käskyn kantaman sisältä)', why: () => this.host.gpsProblem(), on: () => this.host.pick({ kind: 'castle', cfg }) });
+    this.open('setup',
+      this.scenarioRow(cfg),
+      row('👑', 'Sinun valtakuntasi', this.host.tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me')),
+      this.countRow(cfg.rivals.length, 1, 3, setCount),
+      ...this.rivalRows(cfg.rivals, 1),
+      h('div', { class: 'cv-tiles wide' }, found, pick),
+    );
+  }
+
+  /** Bottiottelun asetukset. */
+  botSetup(cfg: BotSetup): void {
+    this.start();
+    const setCount = (n: number) => {
+      while (cfg.bots.length < n) cfg.bots.push({ race: RACE_IDS[cfg.bots.length % RACE_IDS.length], style: 'random' });
+      cfg.bots.length = n;
+      this.host.saveSetup();
+      this.botSetup(cfg);
+    };
+    const start = this.tile({ key: 'bots:start', icon: '▶️', cls: 'go', tip: () => 'Aloita bottiottelu', on: () => this.host.startBots(cfg) });
+    const reroll = this.tile({
+      key: 'bots:dice', icon: '🎲', tip: () => 'Satunnaiset tyylit',
+      on: () => { for (const b of cfg.bots) b.style = 'random'; this.host.saveSetup(); this.live.run(); },
+    });
+    this.open('bots',
+      this.scenarioRow(cfg),
+      this.countRow(cfg.bots.length, 2, 4, setCount),
+      ...this.rivalRows(cfg.bots, 1),
+      h('div', { class: 'cv-tiles wide' }, start, reroll),
+    );
+  }
+
+  // ---------- Loppu ----------
+
+  /** Loppuruutu: sijoitukset ja tilastot. bots = bottiottelu (🔁 uusi ottelu), muuten uusi peli samalla alueella. */
+  end(bots: boolean): void {
+    this.start();
+    const g = this.g, s = g.s;
+    const winner = s.winner !== undefined && s.winner >= 0 ? g.f(s.winner) : null;
+    let title: string;
+    if (bots) title = winner ? `🏆 ${winner.icon}` : '🏁';
+    else title = g.outcome === 'won' ? '🏆' : '💀';
+    const top = h('div', { class: 'cv-end-title' }, title);
+    if (winner) top.style.setProperty('--c', winner.color);
+    const sub = h('div', { class: 'cv-end-sub' }, `${s.reason ?? ''} · ⏱ ${clock(s.time)}`);
+    const table = h('table', { class: 'cv-table' });
+    const head = h('tr', {}, ...['', '', '⚔️', '💀', '⭐', '🏘️', '🚶'].map((t) => h('th', {}, t)));
+    table.append(head);
+    const order = [...s.factions].sort((a, b) => (a.place ?? 99) - (b.place ?? 99));
+    for (const f of order) {
+      const icon = h('td', { class: 'who' }, f.icon);
+      icon.style.setProperty('--c', f.color);
+      const tr = h('tr', { class: f.id === this.fid && !bots ? 'me' : '' },
+        h('td', {}, MEDALS[f.place ?? 0] ?? String(f.place ?? '')), icon,
+        h('td', {}, String(f.kills)), h('td', {}, String(f.lost)), h('td', {}, String(g.level(f.id))),
+        h('td', {}, String(this.host.peakVillages(f.id))), h('td', {}, `${Math.round(f.walked)}`));
+      this.host.tips.attach(tr, () => `${f.name} (${RACES[f.race].name}${f.style ? `, ${BOT_STYLES[f.style as BotStyle]?.name ?? f.style}` : ''})`);
+      table.append(tr);
+    }
+    const again = this.tile({ key: 'again', icon: '🔁', cls: 'go', tip: () => (bots ? 'Uusi ottelu samoilla asetuksilla' : 'Uusi peli samalla alueella'), on: () => (bots ? this.host.botAgain() : this.host.restart()) });
+    const buttons = [again];
+    if (bots) buttons.push(this.tile({ key: 'bots:setup', icon: '⚙️', tip: () => 'Asetukset', on: () => this.host.restart() }));
+    this.open('end', top, sub, table, h('div', { class: 'cv-tiles wide' }, ...buttons));
+  }
+}

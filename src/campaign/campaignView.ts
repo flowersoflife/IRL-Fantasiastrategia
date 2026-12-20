@@ -2,80 +2,145 @@ import L from 'leaflet';
 import { GameArea } from '../core/gameArea';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
-import { BUILDINGS, costText, FIREBALL, Game, maxHp, newGame, PLAYER_BUILDINGS, PLAYER_UNITS, RULES, TERRAIN_VERSION, UNITS, WARLORD, type Building, type BuildingType, type CampaignState, type Order, type PlayerUnit } from './rules';
-import { fetchRelief, RELIEF_INFO } from './relief';
-import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
-import { CELL, Grid, TERRAIN } from './terrain';
+import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
+import { FxLayer } from './fxLayer';
+import { fetchRelief } from './relief';
+import {
+  BUILDINGS, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
+  type Building, type BuildingType, type CampaignState, type FactionSetup, type Group, type Order, type SpellId,
+} from './rules';
+import { SCENARIOS, type Site } from './scenario';
+import { Sfx } from './sfx';
+import { SquadLayer } from './squadLayer';
+import { CELL, Grid } from './terrain';
 import { fetchTerrain } from './vectorTiles';
+import { clock, meter, Tips, Toasts } from './viewKit';
+import { MapPieces } from './viewMap';
+import { Panels, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
 
+/** Moottorin askel (s peliaikaa). */
 const STEP = 0.25;
-const ORDER_TEXT: Record<Order['type'], string> = { guard: 'suojaavat sinua', home: 'puolustavat linnaa', attack: 'hyökkäävät örkkien kimppuun', move: 'pitävät valittua paikkaa' };
+/** Enintään näin monta askelta yhdellä kuvalla (16× nopeus hitaalla laitteella), ja aikaraja millisekunteina. */
+const MAX_STEPS = 8, STEP_BUDGET_MS = 14;
+/** Bottiottelun nopeudet. */
+const SPEEDS = [0, 1, 4, 16];
+const TERRAIN_ICONS: Record<string, string> = { avomaa: '🟩', tie: '🛣️', polku: '🥾', pelto: '🌾', metsä: '🌲', suo: '🟫', oja: '〰️', vesi: '💧', rakennus: '🏠' };
+
+export interface ViewOptions {
+  /** solo = oma peli GPS:llä, bots = bottiottelu katsottavana. */
+  mode?: 'solo' | 'bots';
+  /** Alarivin paikka toimintonapeille (Hud). Puuttuessa näkymä tekee oman rivin. */
+  bar?: HTMLElement;
+  /** Koko pelialue näkyviin. */
+  fitArea?: () => void;
+}
 
 /**
- * Yksinpeli: yhdistää säännöt (rules.ts) karttaan ja nappeihin.
- * Peli etenee vain, kun sivu on näkyvissä, ja tallentuu laitteelle, joten sitä voi jatkaa.
+ * Pelinäkymä: yhdistää moottorin (rules.ts), botit (ai.ts), kartan ja käyttöliittymän.
+ * Yksinpelissä pelaajan GPS-sijainti on komentaja; bottiottelussa kaikki valtakunnat ovat botteja ja peliä katsotaan.
+ * Peli etenee vain, kun sivu on näkyvissä. Yksinpeli tallentuu laitteelle, bottiottelu ei.
  */
-export class CampaignView {
-  private game: Game | null = null;
+export class CampaignView implements Host {
+  game: Game | null = null;
+  /** Ihmispelaajan valtakunta (yksinpelissä 0). */
+  fid = 0;
+  selected: Group | 'all' = 'all';
+  readonly mode: 'solo' | 'bots';
+  readonly tips: Tips;
+  readonly sfx = new Sfx();
+  private readonly toasts = new Toasts();
+  private readonly panels: Panels;
+  private readonly pieces: MapPieces;
+  private squads: SquadLayer;
+  private readonly fx: FxLayer;
+  private bots: Bot[] = [];
   private area: GameArea | null = null;
+  private pos: GeoCoordinate | null = null;
   private accuracy = Infinity;
   private hasFix = false;
   private loading = 0;
   private last = 0;
   private owed = 0;
   private sinceSave = 0;
-  private sinceDraw = 1;
-  private panel: 'none' | 'spot' | 'army' | 'build' | 'pick' | 'end' | 'error' = 'none';
-  /** Odottaa napautusta kartalle: rakennuksen tai joukkojen paikka. */
-  private pick: ((p: Vec2) => void) | null = null;
-  private who: PlayerUnit | 'all' = 'all';
+  private sinceUi = 1;
+  private sinceFollow = 0;
+  private picking: Pick | null = null;
   private endShown = false;
   private showTerrain = false;
-  private scenario: ScenarioId = 'mixed';
+  private speed = 4;
+  /** Bottiottelussa seurattava valtakunta (null = vapaa kamera). */
+  private follow: number | null = null;
+  private flat: { cells: Uint8Array; relief: Uint8Array } | null = null;
+  private readonly peak = new Map<number, number>();
+  private soloCfg: SoloSetup;
+  private botCfg: BotSetup;
 
-  private readonly layer = L.layerGroup();
-  private readonly shotLayer = L.layerGroup();
-  private readonly canvas = L.canvas();
-  private readonly markers = new Map<number, L.Marker>();
-  private readonly range = L.circle([0, 0], { radius: 60, color: '#ffd91a', weight: 2, dashArray: '6 6', fill: false, interactive: false });
-  private readonly spot = L.circleMarker([0, 0], { radius: 11, color: '#fff', weight: 3, fillColor: '#ffd91a', fillOpacity: 0.6, interactive: false });
-  private readonly flags = new Map<string, L.Marker>();
-  private readonly siteMarkers = new Map<number, L.Marker>();
-  private overlay: L.ImageOverlay | null = null;
-
-  private readonly stats = h('div', { class: 'stats hidden' });
-  private readonly sheet = h('div', { class: 'sheet hidden' });
+  private readonly top = h('div', { class: 'cv-top hidden' });
+  private topUpdate: (() => void) | null = null;
+  private readonly bar: HTMLElement;
+  private readonly actionBtns = new Map<string, HTMLElement>();
 
   constructor(
     private readonly map: L.Map,
     root: HTMLElement,
-    private readonly toast: (text: string, ms?: number) => void,
-    private readonly saveKey: string
+    private readonly saveKey: string,
+    private readonly opts: ViewOptions = {},
   ) {
-    root.append(this.stats, this.sheet);
-    this.layer.addTo(map);
-    this.shotLayer.addTo(map);
-    this.range.addTo(this.layer);
-    map.on('click', (e: L.LeafletMouseEvent) => this.select({ lat: e.latlng.lat, lon: e.latlng.lng }));
+    this.mode = opts.mode ?? 'solo';
+    this.tips = new Tips(root);
+    root.classList.add('cv-root');
+    root.append(this.top, this.toasts.el);
+    this.panels = new Panels(this, root);
+    this.bar = opts.bar ?? root.appendChild(h('div', { class: 'bar cv-own-bar' }));
+    this.soloCfg = loadSolo();
+    this.botCfg = loadBots();
+    this.buildBar();
+    this.pieces = new MapPieces(map, (p) => this.ll(p));
+    this.squads = new SquadLayer((p) => this.latLng(p)).addTo(map);
+    this.fx = new FxLayer((p) => this.latLng(p)).addTo(map);
+    map.on('click', (e: L.LeafletMouseEvent) => this.onMapClick(e.latlng));
+    // Koko 1 km alue mahtuu puhelimen ruudulle vain murtolukuzoomilla; kaukaa rakennukset pienempinä.
+    map.options.zoomSnap = 0.25;
+    const zoomClass = () => map.getContainer().classList.toggle('cv-far', map.getZoom() < 16);
+    map.on('zoomend', zoomClass);
+    zoomClass();
+    // Ääni herätetään ensimmäisellä napautuksella (selainten sääntö).
+    const unlock = () => { if (!this.sfx.ready) this.sfx.unlock(); };
+    document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('click', unlock, true);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.save();
-      else void this.keepAwake();
+      else { void this.keepAwake(); this.last = performance.now(); }
     });
     window.addEventListener('pagehide', () => this.save());
     void this.keepAwake();
+    this.loop();
+  }
+
+  // ---------- Koordinaatit ----------
+
+  private ll(p: Vec2): L.LatLngTuple {
+    const c = this.area!.toGeo(p);
+    return [c.lat, c.lon];
+  }
+
+  private latLng(p: Vec2): L.LatLng {
+    const c = this.area ? this.area.toGeo(p) : { lat: 0, lon: 0 };
+    return L.latLng(c.lat, c.lon);
   }
 
   // ---------- Alue ja maasto ----------
 
-  /** Jatkaa tallennettua peliä, jos se on samalla alueella. Muuten luetaan maasto ja aloitetaan alusta. */
+  /** Uusi pelialue: jatketaan tallennettua peliä, jos se on samalla alueella. Muuten luetaan maasto ja aloitetaan alusta. */
   async setArea(area: GameArea): Promise<void> {
     this.area = area;
     const ticket = ++this.loading;
     this.clearGame();
-    const saved = load(this.saveKey);
-    if (saved && saved.center.lat === area.center.lat && saved.center.lon === area.center.lon && saved.size === area.sizeMeters) {
+    const raw = loadRaw(this.saveKey, area);
+    if (raw && this.mode === 'solo' && raw.current) {
+      const saved = raw.state as CampaignState;
       if (saved.terrain !== TERRAIN_VERSION) {
-        this.showText('Päivitetään maastoa…');
+        this.panels.loading();
         try {
           const [grid, relief] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchRelief(area.center, area.sizeMeters)]);
           saved.cells = grid.cells.join('');
@@ -87,134 +152,289 @@ export class CampaignView {
         if (ticket !== this.loading) return;
       }
       this.begin(new Game(saved));
-      if (saved.phase === 'play') this.toast('Peli jatkuu siitä, mihin jäit');
+      if (saved.phase === 'play') this.toast('▶️');
       return;
     }
-    this.showText('Luetaan maastoa kartasta…');
+    if (raw) {
+      // Vanha tallennus (toinen moottori) tai bottiottelu: maasto käytetään uudelleen, peli alkaa alusta.
+      const n = Math.round(area.sizeMeters / CELL);
+      const cells = Uint8Array.from(raw.state.cells as string, Number);
+      const relief = typeof raw.state.relief === 'string' && raw.state.relief.length === n * n ? Uint8Array.from(raw.state.relief, Number) : new Uint8Array(n * n);
+      this.ready(cells, relief);
+      if (!raw.current) this.toast('🆕');
+      return;
+    }
+    this.panels.loading();
     try {
       const [grid, relief] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchRelief(area.center, area.sizeMeters)]);
       if (ticket !== this.loading) return;
-      this.begin(new Game(newGame(area.center, area.sizeMeters, grid.cells, relief, this.scenario)));
-      const top = grid.shares().slice(0, 4).map((s) => `${s.name} ${Math.round(s.share * 100)} %`);
+      this.ready(grid.cells, relief);
+      const top = grid.shares().slice(0, 4).map((s) => `${TERRAIN_ICONS[s.name] ?? s.name} ${Math.round(s.share * 100)}%`);
       const hills = relief.filter((r) => r > 0).length / Math.max(1, relief.length);
-      if (hills > 0.01) top.push(`kukkuloita ${Math.round(hills * 100)} %`);
-      this.toast(`Maasto: ${top.join(', ')}. Aloita perustamalla linna.`, 7000);
+      if (hills > 0.01) top.push(`⛰️ ${Math.round(hills * 100)}%`);
+      this.toast(top.join('  '), 6000);
     } catch (e) {
       if (ticket !== this.loading) return;
       console.warn('Maaston haku epäonnistui', e);
-      this.panel = 'error';
-      this.fill(
-        h('b', {}, 'Maastotietoja ei saatu'),
-        h('p', {}, 'Karttapalvelin ei vastannut. Yritä uudelleen hetken päästä, tai pelaa alueella, jossa kaikki on avomaata.'),
-        this.button('Yritä uudelleen', null, () => void this.setArea(area), true),
-        this.button('Pelaa ilman maastoa', null, () => {
-          this.close();
-          this.begin(new Game(newGame(area.center, area.sizeMeters, new Grid(area.sizeMeters).cells)));
-        })
-      );
+      this.panels.terrainError();
     }
+  }
+
+  /** Maasto luettu: yksinpelissä asetukset ja linnan perustus, bottiottelussa ottelun asetukset. */
+  private ready(cells: Uint8Array, relief: Uint8Array): void {
+    this.flat = { cells, relief };
+    if (this.mode === 'bots') {
+      this.opts.fitArea?.();
+      this.panels.botSetup(this.botCfg);
+      return;
+    }
+    const a = this.area!;
+    this.begin(new Game(newGame(a.center, a.sizeMeters, cells, relief, this.soloCfg.scenario, this.soloSetups(this.soloCfg), 'solo')));
+  }
+
+  retry(): void {
+    if (this.area) void this.setArea(this.area);
+  }
+
+  playFlat(): void {
+    if (!this.area) return;
+    const n = new Grid(this.area.sizeMeters);
+    this.ready(n.cells, new Uint8Array(n.cells.length));
   }
 
   private begin(game: Game): void {
     this.game = game;
     this.endShown = false;
     this.owed = 0;
-    this.close();
-    this.drawTerrain();
+    this.picking = null;
+    this.peak.clear();
+    this.fid = game.human?.id ?? -1;
+    this.bots = game.s.factions.filter((f) => f.bot).map((f) => new Bot(game, f.id));
+    this.squads.remove();
+    this.squads = new SquadLayer((p) => this.latLng(p)).addTo(this.map);
+    this.fx.clear();
+    game.fx.length = 0;
+    this.pieces.clear();
+    this.pieces.terrain(game, this.area, this.showTerrain);
+    this.toasts.clear();
+    if (this.mode === 'bots') this.buildTopBots(); else this.buildTopSolo();
+    this.panels.close();
+    if (game.s.phase === 'setup') this.panels.setup(this.soloCfg);
+    this.drawNow();
     this.save();
-    if (game.s.phase === 'setup') this.openBuild();
   }
 
   private clearGame(): void {
     this.game = null;
-    for (const m of this.markers.values()) m.remove();
-    this.markers.clear();
-    this.shotLayer.clearLayers();
-    for (const m of this.flags.values()) m.remove();
-    this.flags.clear();
-    for (const m of this.siteMarkers.values()) m.remove();
-    this.siteMarkers.clear();
-    this.overlay?.remove();
-    this.overlay = null;
-    this.stats.classList.add('hidden');
-    this.close();
+    this.bots = [];
+    this.pieces.clear();
+    this.squads.setSquads([], STEP);
+    this.fx.clear();
+    this.top.classList.add('hidden');
+    this.topUpdate = null;
+    this.panels.close();
   }
 
-  /** Uusi peli samalla alueella: maasto säilyy, skenaario valitaan uudelleen ennen linnan perustamista. */
+  /** ☰ → Uusi peli: yksinpelissä uusi peli samalla alueella, bottiottelussa ottelun asetukset. */
   newGame(): void {
-    if (!this.game) return this.toast('Peli ei ole vielä alkanut');
+    if (!this.game && !this.flat) return this.toast('⏳');
     this.restart();
   }
 
-  private restart(): void {
+  restart(): void {
+    if (this.mode === 'bots') {
+      this.clearGame();
+      this.opts.fitArea?.();
+      this.panels.botSetup(this.botCfg);
+      return;
+    }
     const g = this.game;
-    if (!g) return;
-    const { center, size } = g.s, cells = g.grid.cells;
-    this.clearGame();
-    this.begin(new Game(newGame(center, size, cells, g.grid.relief, this.scenario)));
-    this.toast('Uusi peli: valitse skenaario ja perusta linna', 4000);
+    const cells = g ? g.grid.cells : this.flat?.cells, relief = g ? g.grid.relief : this.flat?.relief;
+    if (!cells || !this.area) return;
+    this.begin(new Game(newGame(this.area.center, this.area.sizeMeters, cells, relief, this.soloCfg.scenario, this.soloSetups(this.soloCfg), 'solo')));
   }
 
   toggleTerrain(): void {
     this.showTerrain = !this.showTerrain;
-    this.drawTerrain();
+    this.pieces.terrain(this.game, this.area, this.showTerrain);
   }
 
-  private drawTerrain(): void {
-    this.overlay?.remove();
-    this.overlay = null;
-    const grid = this.game?.grid;
-    if (!this.showTerrain || !grid || !this.area) return;
-    const c = document.createElement('canvas');
-    c.width = c.height = grid.n;
-    const ctx = c.getContext('2d')!, img = ctx.createImageData(grid.n, grid.n);
-    grid.cells.forEach((type, i) => {
-      const o = ((grid.n - 1 - Math.floor(i / grid.n)) * grid.n + (i % grid.n)) * 4;   // kuvassa pohjoinen on ylhäällä
-      const shade = [1, 0.78, 0.55][grid.relief[i]];   // kukkulat ja vuoret tummempina
-      img.data.set([...TERRAIN[type].color.map((v) => v * shade), 255], o);
-    });
-    ctx.putImageData(img, 0, 0);
-    const half = (grid.n * CELL) / 2;
-    const sw = this.area.toGeo({ x: -half, y: -half }), ne = this.area.toGeo({ x: half, y: half });
-    this.overlay = L.imageOverlay(c.toDataURL(), [[sw.lat, sw.lon], [ne.lat, ne.lon]], { opacity: 0.55, className: 'terrain' }).addTo(this.map);
+  // ---------- Asetukset ----------
+
+  private soloSetups(cfg: SoloSetup): FactionSetup[] {
+    return [{ race: cfg.race, bot: false }, ...cfg.rivals.map((r) => ({ race: r.race, bot: true, style: pickStyle(r) }))];
+  }
+
+  saveSetup(): void {
+    saveCfg('irl-strategia.asetukset', this.soloCfg);
+    saveCfg('irl-strategia.botit.asetukset', this.botCfg);
+  }
+
+  /** Linnan perustus: peli luodaan valituilla asetuksilla ja linna rakennetaan komentajan kohdalle tai valittuun paikkaan. */
+  found(cfg: SoloSetup, here: boolean, at?: Vec2): void {
+    const why = this.gpsProblem();
+    if (why) return this.toast(why);
+    const old = this.game, a = this.area;
+    if (!old || !a || !this.pos) return;
+    const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo');
+    const g = new Game(state);
+    g.moveCommander(0, a.toLocal(this.pos));
+    const spot = here ? this.findSpot(g, 0, 'castle') : at!;
+    const err = g.build(0, 'castle', spot);
+    if (err) return this.toast(err);
+    this.saveSetup();
+    this.begin(g);
+    this.toast(`🏰🚧 ${g.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ')}`, 4000);
+  }
+
+  startBots(cfg: BotSetup): void {
+    const a = this.area, t = this.flat;
+    if (!a || !t) return;
+    this.saveSetup();
+    const setups: FactionSetup[] = cfg.bots.map((b) => ({ race: b.race, bot: true, style: pickStyle(b) }));
+    const g = new Game(newGame(a.center, a.sizeMeters, t.cells, t.relief, cfg.scenario, setups, 'bots'));
+    g.autoStart();
+    this.begin(g);
+    this.follow = null;
+    this.opts.fitArea?.();
+    this.refreshBar();
+  }
+
+  botAgain(): void {
+    this.startBots(this.botCfg);
+  }
+
+  peakVillages(fid: number): number {
+    return this.peak.get(fid) ?? 0;
   }
 
   // ---------- Pelin kulku ----------
 
+  /** GPS-sijainti pääsilmukasta (10 kertaa sekunnissa). Bottiottelussa sijainti ei vaikuta peliin. */
   update(pos: GeoCoordinate | null, accuracy: number): void {
-    const now = performance.now(), dt = Math.min(1, (now - this.last) / 1000);   // taustalla ollut aika jätetään väliin
-    this.last = now;
-    const g = this.game;
-    if (!g || !this.area) return;
     if (pos) {
+      this.pos = pos;
       this.hasFix = true;
       this.accuracy = accuracy;
-      g.moveCommander(this.area.toLocal(pos));
     }
-    this.owed += dt;
-    while (this.owed >= STEP) {
+    this.frame();
+  }
+
+  private loop(): void {
+    if (typeof requestAnimationFrame !== 'function') return;
+    const tick = () => {
+      requestAnimationFrame(tick);
+      this.frame();
+    };
+    requestAnimationFrame(tick);
+  }
+
+  /** Yksi kuva: moottorin askeleet, joukot ja efektit kartalle, luvut noin 4 kertaa sekunnissa. */
+  private frame(): void {
+    const now = performance.now();
+    const real = Math.min(1, Math.max(0, (now - this.last) / 1000));   // taustalla ollut aika jätetään väliin
+    if (this.last && now - this.last < 8) return;
+    this.last = now;
+    if (typeof document !== 'undefined' && document.hidden) return;   // peli etenee vain, kun näyttö on auki
+    const g = this.game;
+    if (!g || !this.area) return;
+    const solo = this.mode === 'solo';
+    if (solo && this.pos && this.fid >= 0) g.moveCommander(this.fid, this.area.toLocal(this.pos));
+    this.owed += real * (solo ? 1 : SPEEDS[this.speedIndex()]);
+    let steps = 0;
+    const t0 = performance.now();
+    while (this.owed >= STEP && steps < MAX_STEPS && g.s.phase === 'play') {
       this.owed -= STEP;
+      for (const b of this.bots) b.tick(STEP);
       g.tick(STEP);
-      this.drawShots(g);
+      steps++;
+      if (performance.now() - t0 > STEP_BUDGET_MS) break;
     }
-    for (const text of g.events.splice(0)) this.toast(text, 4000);
-    this.sinceDraw += dt;
-    if (this.sinceDraw >= 0.2) {
-      this.sinceDraw = 0;
-      this.draw(g);
+    if (this.owed > STEP * MAX_STEPS) this.owed = 0;   // hidas laite: ei kerätä jonoa
+    if (g.s.phase !== 'play') this.owed = 0;
+    if (steps) {
+      this.squads.setSquads(g.sprites(this.selection(g)), STEP * steps);
+      const ev = g.fx.splice(0);
+      this.fx.push(ev);
+      const c = this.map.getCenter(), z = this.map.getZoom();
+      this.sfx.play(ev, this.area.toLocal({ lat: c.lat, lon: c.lng }), Math.max(120, Math.min(900, 250 * 2 ** (17 - z))));
     }
-    this.sinceSave += dt;
+    this.events(g);
+    this.sinceUi += real;
+    if (this.sinceUi >= 0.25) {
+      this.sinceUi = 0;
+      this.drawNow();
+    }
+    if (!solo && this.follow !== null) {
+      this.sinceFollow += real;
+      if (this.sinceFollow >= 0.6) { this.sinceFollow = 0; this.followCam(g); }
+    }
+    this.sinceSave += real;
     if (this.sinceSave >= 5) this.save();
     if (g.over && !this.endShown) {
       this.endShown = true;
+      this.picking = null;
       this.save();
-      this.showEnd(g);
+      this.drawNow();
+      this.panels.end(!solo);
     }
+  }
+
+  private speedIndex(): number {
+    return Math.max(0, SPEEDS.indexOf(this.speed));
+  }
+
+  private selection(g: Game): Set<number> | undefined {
+    if (this.mode !== 'solo' || this.panels.id !== 'army' || this.selected === 'all') return undefined;
+    const sel = this.selected;
+    return new Set(g.s.units.filter((u) => u.side === this.fid && UNITS[u.type].group === sel).map((u) => u.id));
+  }
+
+  /** Moottorin viestit ilmoituksiksi: yksinpelissä omat ja yhteiset, bottiottelussa yhteiset ja tärkeimmät. */
+  private events(g: Game): void {
+    if (!g.events.length) return;
+    for (const e of g.events.splice(0)) {
+      if (this.mode === 'solo') {
+        if (e.fid === -1 || e.fid === this.fid) this.toast(e.text, 3200);
+      } else if (e.fid === -1) this.toast(e.text, 4000);
+      else if (/^(🏰⬆️|⭐|💎|🏘️✅)/u.test(e.text)) this.toast(`${g.f(e.fid).icon} ${e.text}`, 2600);
+    }
+  }
+
+  private drawNow(): void {
+    const g = this.game;
+    if (!g) return;
+    if (this.mode === 'bots') {
+      for (const f of g.s.factions) {
+        const n = g.s.buildings.reduce((k, b) => k + (b.side === f.id && b.type === 'village' ? 1 : 0), 0);
+        if (n > (this.peak.get(f.id) ?? 0)) this.peak.set(f.id, n);
+      }
+    } else if (this.fid >= 0) {
+      const n = g.s.buildings.reduce((k, b) => k + (b.side === this.fid && b.type === 'village' ? 1 : 0), 0);
+      if (n > (this.peak.get(this.fid) ?? 0)) this.peak.set(this.fid, n);
+    }
+    const p = this.picking;
+    this.pieces.draw(g, {
+      fid: this.mode === 'solo' ? this.fid : this.follow,
+      placing: !!p && p.kind === 'build',
+      spellRange: p && p.kind === 'spell' ? SPELLS[p.id].range : 0,
+      showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
+    });
+    this.topUpdate?.();
+    this.panels.refresh();
+    this.refreshBar();
+  }
+
+  private followCam(g: Game): void {
+    const f = g.s.factions[this.follow!];
+    if (!f) return;
+    const p = f.alive && !f.commander.down ? f.commander : g.castleOf(f.id);
+    if (p) this.map.panTo(this.ll(p), { animate: true, duration: 0.5 });
   }
 
   private save(): void {
     this.sinceSave = 0;
-    if (!this.game) return;
+    if (!this.game || this.mode !== 'solo') return;
     try {
       localStorage.setItem(this.saveKey, JSON.stringify(this.game.s));
     } catch {
@@ -230,372 +450,415 @@ export class CampaignView {
     }
   }
 
-  // ---------- Piirto ----------
+  // ---------- Host: toiminnot paneeleille ----------
 
-  private ll(p: Vec2): L.LatLngTuple {
-    const c = this.area!.toGeo(p);
-    return [c.lat, c.lon];
+  toast(text: string, ms = 2800): void {
+    this.toasts.push(text, ms);
   }
 
-  private draw(g: Game): void {
-    const s = g.s, seen = new Set<number>();
-    for (const b of s.buildings) {
-      const d = BUILDINGS[b.type];
-      this.piece(b.id, b, b.left > 0 ? '🏗️' : d.icon, b.hp / g.maxHpOf(b), `building side${b.side}`, 46, d.name);
-      seen.add(b.id);
+  gpsProblem(): string | null {
+    if (!this.hasFix) return '📡❓';
+    return this.accuracy > 50 ? `📡 ±${Math.round(this.accuracy)} m` : null;
+  }
+
+  pick(p: Pick): void {
+    if (p.kind === 'castle' || p.kind === 'build') {
+      const why = this.gpsProblem();
+      if (why) return this.toast(why);
     }
-    for (const u of s.units) {
-      this.piece(u.id, u, UNITS[u.type].icon, u.hp / maxHp(u.type), `unit side${u.side}${u.guard !== undefined ? ' lair' : ''}`, 26);
-      seen.add(u.id);
-    }
-    if (!s.warlord.down) {
-      this.piece(-1, s.warlord, WARLORD.icon, s.warlord.hp / WARLORD.hp, 'warlord side1', 42, WARLORD.name);
-      seen.add(-1);
-    }
-    for (const [id, m] of this.markers) {
-      if (seen.has(id)) continue;
-      m.remove();
-      this.markers.delete(id);
-    }
-    this.range.setLatLng(this.ll(s.commander)).setRadius(g.buildRange);
-    this.range.setStyle({ opacity: this.hasFix && !s.commander.down && !g.over ? 0.9 : 0 });
-    const spots = new Map<string, { p: Vec2; icons: string }>();
-    for (const type of PLAYER_UNITS) {
-      const o = s.orders[type];
-      if (o.type !== 'move' || !g.army(type).length) continue;
-      const key = `${Math.round(o.x)},${Math.round(o.y)}`, flag = spots.get(key) ?? { p: o, icons: '' };
-      flag.icons += UNITS[type].icon;
-      spots.set(key, flag);
-    }
-    for (const [key, m] of this.flags) if (!spots.has(key)) { m.remove(); this.flags.delete(key); }
-    for (const [key, { p }] of spots) {
-      if (this.flags.has(key)) continue;
-      this.flags.set(key, L.marker(this.ll(p), { icon: L.divIcon({ className: 'piece flag', html: '<span>🚩</span>', iconSize: [30, 30] }), interactive: false }).addTo(this.layer));
-    }
-
-    this.drawSites(g);
-    const w = s.warlord, alarm = s.phase !== 'play' ? '' : w.down ? ` · ${WARLORD.icon} poissa ${clock(w.back - s.time)}` : w.force > 0 ? ` · ${WARLORD.icon} hyökkää!` : '';
-    const castle = g.castle ? `🏰 ${Math.ceil(g.castle.hp)} · ` : '';
-    const y = g.gathering, rate = (v: number) => (s.phase === 'play' ? ` (+${Math.round(v * 60)}/min)` : '');
-    this.stats.textContent = `💰 ${Math.floor(s.gold)}${rate(g.income)} · 🔨 ${Math.floor(s.hammers)}${rate(y.hammers)} · 🌾 ${Math.floor(s.food)}${rate(y.food)} · 🔮 ${Math.floor(s.mana)} · ${castle}${s.commander.down ? '☠️' : `❤️ ${Math.ceil(s.commander.hp)}`} · ⚔️ ${g.army().length}${alarm}`;
-    this.stats.classList.toggle('alarm', s.phase === 'play' && w.force > 0);
-    this.stats.classList.remove('hidden');
-    for (const r of this.refreshers) r();
+    this.picking = p;
+    this.panels.pickBar(p);
+    this.drawNow();
   }
 
-  private drawSites(g: Game): void {
-    for (const site of g.s.sites) {
-      let m = this.siteMarkers.get(site.id);
-      if (!m) {
-        m = L.marker(this.ll(site), { icon: L.divIcon({ className: 'piece site', html: `<span>${SITES[site.kind].icon}</span><em>${SITES[site.kind].name}</em>`, iconSize: [34, 34] }), interactive: false }).addTo(this.layer);
-        this.siteMarkers.set(site.id, m);
-      }
-      const el = m.getElement();
-      if (!el) continue;
-      el.classList.toggle('mine', site.owner === 0);
-      el.classList.toggle('theirs', site.owner === 1);
-      el.classList.toggle('taken', !!site.taken);
-    }
+  private endPick(): void {
+    const was = this.picking;
+    this.picking = null;
+    if (was?.kind === 'castle' && this.game?.s.phase === 'setup') this.panels.setup(this.soloCfg);
+    else this.panels.close();
+    this.drawNow();
   }
 
-  private piece(id: number, p: Vec2, icon: string, hp: number, cls: string, size: number, name = ''): void {
-    let m = this.markers.get(id);
-    if (!m) {
-      m = L.marker(this.ll(p), {
-        icon: L.divIcon({ className: `piece ${cls}`, html: `<span></span><i><b></b></i>${name ? `<em>${name}</em>` : ''}`, iconSize: [size, size] }),
-        interactive: false,
-      }).addTo(this.layer);
-      this.markers.set(id, m);
-    }
-    m.setLatLng(this.ll(p));
-    const el = m.getElement();
-    if (!el) return;
-    const span = el.querySelector('span')!, bar = el.querySelector('i')!;
-    if (span.textContent !== icon) span.textContent = icon;
-    bar.style.visibility = hp < 0.99 ? 'visible' : 'hidden';
-    bar.querySelector('b')!.style.width = `${Math.max(0, hp * 100)}%`;
-  }
-
-  private drawShots(g: Game): void {
-    this.shotLayer.clearLayers();
-    for (const s of g.shots.slice(0, 60)) {
-      L.polyline([this.ll(s.a), this.ll(s.b)], { renderer: this.canvas, color: s.magic ? '#c77dff' : s.side === 0 ? '#ffe14d' : '#ff4b3e', weight: s.magic ? 4 : 2, opacity: 0.8, interactive: false }).addTo(this.shotLayer);
-    }
-  }
-
-  // ---------- Paneelit ----------
-
-  private refreshers: (() => void)[] = [];
-
-  private fill(...children: (Node | string)[]): void {
-    this.sheet.replaceChildren(...children);
-    this.sheet.classList.remove('hidden');
-  }
-
-  private showText(text: string): void {
-    this.fill(h('b', {}, text));
-  }
-
-  private close(): void {
-    this.panel = 'none';
-    this.pick = null;
-    this.refreshers = [];
-    this.spot.remove();
-    this.sheet.classList.add('hidden');
-  }
-
-  /** why palauttaa syyn, miksi nappi ei ole käytettävissä. Syy näkyy napissa ja päivittyy pelin edetessä. */
-  private button(text: string, why: (() => string | null) | null, action: () => void, primary = false): HTMLElement {
-    const note = h('small', {});
-    const b = h('button', { class: `menu-item${primary ? ' go' : ''}`, onclick: action }, text, note);
-    if (why) {
-      const refresh = () => {
-        const reason = why();
-        b.disabled = !!reason;
-        note.textContent = reason ?? '';
-      };
-      refresh();
-      this.refreshers.push(refresh);
-    }
-    return b;
-  }
-
-  private closeButton(): HTMLElement {
-    return h('button', { class: 'close', title: 'Sulje', onclick: () => this.close() }, '✕');
-  }
-
-  private report(error: string | null, ok: string): void {
-    this.toast(error ?? ok, 2500);
-  }
-
-  private select(c: GeoCoordinate): void {
+  /** Rakennus komentajan kohdalle tai lähimpään vapaaseen paikkaan sen vieressä (kylä aina paikan päällä). */
+  placeHere(type: BuildingType): void {
     const g = this.game;
-    if (!g || !this.area || this.panel === 'end' || this.panel === 'error') return;
-    const p = this.area.toLocal(c);
-    if (!g.grid.inside(p)) return this.pick ? this.toast('Paikka on pelialueen ulkopuolella', 2500) : this.close();
-    if (this.pick) return this.pick(p);
-    this.close();
-    const hit = g.s.buildings.filter((b) => Math.hypot(b.x - p.x, b.y - p.y) < 18).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
-    const site = hit ? undefined : g.s.sites.find((x) => Math.hypot(x.x - p.x, x.y - p.y) < 20);
-    this.panel = 'spot';
-    this.mark(hit ?? site ?? p);
-    const title = h('b', {}, ''), text = h('p', {}, '');
-    this.refreshers.push(() => {
-      if (hit) [title.textContent, text.textContent] = this.describe(g, hit);
-      else if (site) [title.textContent, text.textContent] = describeSite(g, site);
-      else {
-        const info = g.grid.info(p), level = RELIEF_INFO[g.grid.level(p)], speed = g.grid.speedAt(g.grid.index(p));
-        const name = [info.name, level.name].filter(Boolean).join(', ');
-        title.textContent = `${name[0].toUpperCase()}${name.slice(1)} · ${Math.round(Math.hypot(p.x - g.s.commander.x, p.y - g.s.commander.y))} m sinusta`;
-        const y = g.cellYield(p), gives = [y.hammers ? `🔨 ${y.hammers.toFixed(1)}` : '', y.food ? `🌾 ${y.food.toFixed(1)}` : ''].filter(Boolean).join(' ');
-        const def = info.def + level.def;
-        text.textContent = (speed === 0 ? 'Joukot eivät pääse tästä.' : `Joukot kulkevat tässä ${speed > 1 ? 'nopeasti' : speed < 1 ? 'hitaasti' : 'normaalisti'}.`)
-          + (def ? ` Puolustus ${def > 0 ? '+' : ''}${def}.` : '') + (gives ? ` Keruualueella ${gives} / min.` : '');
-      }
-    });
-    const here = { x: (hit ?? p).x, y: (hit ?? p).y };
-    const items: HTMLElement[] = [];
-    if (g.castle) {
-      items.push(this.button(hit?.side === 1 ? '⚔️ Hyökätkää tähän' : '🚩 Joukot tänne', () => this.noArmy(g), () => this.order(g, { type: 'move', ...here }, 'all'), true));
-    }
-    if (!hit) items.push(this.button(g.castle ? '🔨 Rakenna tähän…' : '🏰 Perusta linna tähän', null, () => (g.castle ? this.openBuild(p) : this.place(g, 'castle', p)), !g.castle));
-    this.fill(this.closeButton(), title, text, ...items);
-    for (const r of this.refreshers) r();
+    if (!g) return;
+    const why = this.gpsProblem();
+    if (why) return this.toast(why);
+    const err = g.build(this.fid, type, this.findSpot(g, this.fid, type));
+    if (err) return this.toast(err, 3000);
+    this.picking = null;
+    this.panels.close();
+    this.toast(`${BUILDINGS[type].icon}🚧`, 2000);
+    this.drawNow();
   }
 
-  private describe(g: Game, b: Building): [string, string] {
-    const d = BUILDINGS[b.type], title = `${d.icon} ${d.name} · kunto ${Math.max(0, Math.ceil(b.hp))}/${this.game!.maxHpOf(b)}`;
-    if (!g.s.buildings.includes(b)) return [`${d.icon} ${d.name}`, 'Tuhoutunut'];
-    if (b.left > 0) return [title, `Valmistuu ${clock(b.left)} päästä`];
-    if (!d.unit) return [title, d.info[0].toUpperCase() + d.info.slice(1)];
-    const n = g.producedBy(b);
-    const u = UNITS[d.unit], next = b.train >= d.every! && !g.canAfford(u.cost) ? `, odottaa: ${costText(u.cost)}` : `, seuraava ${clock(d.every! - b.train)} päästä`;
-    return [title, `${u.plural} ${n}/${d.cap}${n < d.cap! ? next : ', täynnä: uusi syntyy, kun joku kaatuu'} · hinta ${costText(u.cost)}`];
-  }
-
-  private mark(p: Vec2): void {
-    this.spot.setLatLng(this.ll(p)).addTo(this.layer);
-  }
-
-  private noArmy(g: Game): string | null {
-    return g.army().length ? null : 'Sinulla ei ole vielä joukkoja. Rakenna ensin esimerkiksi kasarmi.';
-  }
-
-  // ---------- Rakentaminen ----------
-
-  /** Rakennusvalikko. Jos paikka on jo valittu, valinta rakentaa heti, muuten paikka kysytään kartalta. */
-  openBuild(at?: Vec2): void {
-    const g = this.game;
-    if (!g) return this.toast('Peli ei ole vielä alkanut');
-    if (this.panel === 'end') return;
-    if (this.panel === 'build' && !at && g.castle) return this.close();
-    this.close();
-    this.panel = 'build';
-    if (at) this.mark(at);
-    const choose = (type: BuildingType) => (at ? this.place(g, type, at) : this.askPlace(g, type));
-    if (!g.castle) {
-      const chips = h('div', { class: 'chips' }), about = h('p', {}, '');
-      for (const id of Object.keys(SCENARIOS) as ScenarioId[]) {
-        const chip = h('button', { class: 'chip', onclick: () => { this.scenario = g.s.scenario = id; for (const r of this.refreshers) r(); } }, SCENARIOS[id].name);
-        this.refreshers.push(() => chip.classList.toggle('on', g.s.scenario === id));
-        chips.append(chip);
-      }
-      this.refreshers.push(() => { about.textContent = `Skenaario: ${SCENARIOS[g.s.scenario].info}. Kohteet ilmestyvät sinun ja örkkien väliin.`; });
-      this.fill(
-        h('b', {}, '🏰 Perusta linnasi'),
-        h('p', {}, 'Linna kerää ruokaa pelloilta ja vedestä sekä hakkuja metsistä, kukkuloilta ja vuorilta. Niillä rakennat kasarmeja, jotka tuottavat joukkoja. Voitat, kun örkkilinnake tai Gorak kaatuu.'),
-        chips, about,
-        this.button('Perusta linna tähän, missä seison', () => this.gpsProblem(), () => this.placeHere(g, 'castle'), true),
-        this.button('Valitse paikka kartalta', () => this.gpsProblem(), () => this.askPlace(g, 'castle'))
-      );
-      for (const r of this.refreshers) r();
-      return;
-    }
-    const items = PLAYER_BUILDINGS.map((type) => {
-      const d = BUILDINGS[type];
-      const note = d.unit ? ` (${d.every} s välein, enintään ${d.cap})` : '';
-      return this.button(`${d.icon} ${d.name} · ${costText(d.cost)} – ${d.info}${note}`, () => {
-        if (at) return this.gpsProblem() ?? g.whyNotBuild(type, at);
-        return g.s.commander.down ? 'Komentaja on kaatunut.' : g.missing(d.cost);
-      }, () => choose(type), true);
-    });
-    const upgrade = this.button('', () => g.whyNotUpgrade(), () => this.report(g.upgradeRange(), `Käskysi kantaa nyt ${g.buildRange} m`));
-    const label = upgrade.firstChild!;
-    this.refreshers.push(() => {
-      const cost = RULES.rangeCost[g.s.rangeLevel];
-      label.textContent = cost === undefined ? `📯 Käskyn kantama ${g.buildRange} m` : `📯 Rakenna kauempaa: ${g.buildRange} → ${RULES.buildRange[g.s.rangeLevel + 1]} m · ${costText(cost)}`;
-    });
-    this.fill(this.closeButton(), h('b', {}, '🔨 Mitä rakennetaan?'), ...items, upgrade);
-    for (const r of this.refreshers) r();
-  }
-
-  private askPlace(g: Game, type: BuildingType): void {
-    const d = BUILDINGS[type];
-    this.close();
-    this.panel = 'pick';
-    this.pick = (p) => this.place(g, type, p);
-    this.fill(
-      this.closeButton(),
-      h('b', {}, `${d.icon} ${d.name}`),
-      h('p', {}, 'Napauta karttaa keltaisen ympyrän sisältä.'),
-      this.button('Rakenna tähän, missä seison', () => this.gpsProblem(), () => this.placeHere(g, type), true)
-    );
-  }
-
-  private place(g: Game, type: BuildingType, p: Vec2): void {
-    const error = this.gpsProblem() ?? g.build(type, p);
-    if (error) return this.toast(error, 3000);
-    this.close();
-    this.toast(`${BUILDINGS[type].name}: rakentaminen aloitettu`, 2500);
-  }
-
-  /** Komentajan kohdalle tai lähimpään vapaaseen kohtaan sen vieressä. */
-  private placeHere(g: Game, type: BuildingType): void {
-    const c = g.s.commander;
-    for (const d of [0, 12, 25, 38, 50]) {
+  private findSpot(g: Game, fid: number, type: BuildingType): Vec2 {
+    const c = g.f(fid).commander;
+    const rings = type === 'village' ? [0, 6, 12, 18] : [0, 12, 25, 38, 50];
+    for (const d of rings) {
       for (let k = 0; k < (d ? 12 : 1); k++) {
         const p = { x: c.x + Math.cos((k * Math.PI) / 6) * d, y: c.y + Math.sin((k * Math.PI) / 6) * d };
-        if (!g.whyNotBuild(type, p)) return this.place(g, type, p);
+        if (!g.whyNotBuild(fid, type, p)) return p;
       }
     }
-    this.place(g, type, { x: c.x, y: c.y });
+    return { x: c.x, y: c.y };
   }
 
-  private gpsProblem(): string | null {
-    if (!this.hasFix) return 'Sijaintia ei ole vielä';
-    return this.accuracy > 50 ? `Sijainti liian epätarkka (±${Math.round(this.accuracy)} m)` : null;
-  }
-
-  // ---------- Joukkojen käskyt ----------
-
-  private order(g: Game, order: Order, who: PlayerUnit | 'all'): void {
-    g.command(order, who);
-    this.close();
-    const name = who === 'all' ? 'Joukot' : UNITS[who].plural;
-    this.toast(`${name}: ${order.type === 'move' ? 'matkalla valittuun paikkaan' : ORDER_TEXT[order.type]}`, 2500);
-  }
-
-  openArmy(): void {
+  cast(id: SpellId, at?: Vec2): void {
     const g = this.game;
-    if (!g) return this.toast('Peli ei ole vielä alkanut');
-    if (this.panel === 'army') return this.close();
-    if (this.panel === 'end') return;
-    this.close();
-    this.panel = 'army';
-    const chips = h('div', { class: 'chips' });
-    for (const who of ['all', ...PLAYER_UNITS] as const) {
-      const chip = h('button', { class: 'chip', onclick: () => { this.who = who; for (const r of this.refreshers) r(); } });
-      this.refreshers.push(() => {
-        const n = who === 'all' ? g.army().length : g.army(who).length;
-        chip.textContent = who === 'all' ? `Kaikki ${n}` : `${UNITS[who].icon} ${n}`;
-        chip.classList.toggle('on', this.who === who);
-      });
-      chips.append(chip);
+    if (!g) return;
+    const why = g.cast(this.fid, id, at);
+    if (why) return this.toast(why, 2400);
+    if (this.picking) this.endPick();
+    this.panels.refresh();
+  }
+
+  order(order: Order, who: Group | 'all'): void {
+    const g = this.game;
+    if (!g) return;
+    g.command(this.fid, order, who);
+    const icon = who === 'all' ? '👥' : GROUPS[who].icon;
+    const what = order.type === 'guard' ? '🚩' : order.type === 'home' ? '🏰' : order.type === 'move' ? '📍' : `⚔️${order.type === 'attack' && order.fid !== undefined ? g.f(order.fid).icon : ''}`;
+    this.toast(`${icon} ${what}`, 1800);
+    if (this.picking) this.endPick();
+    else this.panels.refresh();
+    this.drawNow();
+  }
+
+  panelChanged(): void {
+    this.refreshBar();
+    const g = this.game;
+    if (g) this.squads.setSquads(g.sprites(this.selection(g)), STEP);
+  }
+
+  // ---------- Kartan napautus ----------
+
+  private onMapClick(latlng: L.LatLng): void {
+    const g = this.game;
+    if (!g || !this.area) return;
+    this.tips.hide();
+    const p = this.area.toLocal({ lat: latlng.lat, lon: latlng.lng });
+    const id = this.panels.id;
+    if (this.picking) return this.doPick(g, p, latlng);
+    if (id === 'setup' || id === 'bots' || id === 'end' || id === 'msg') return;
+    if (this.mode === 'bots') {
+      const sq = this.squads.hitTest(latlng);
+      const side = sq === null ? null : sq >= 1_000_000 ? sq - 1_000_000 : g.s.units.find((u) => u.id === sq)?.side ?? null;
+      const b = this.hitBuilding(g, latlng);
+      const fid = side ?? b?.side ?? null;
+      if (fid !== null && fid >= 0) this.setFollow(fid);
+      return;
     }
-    const title = h('b', {}, ''), now = h('p', {}, '');
-    this.refreshers.push(() => {
-      title.textContent = this.who === 'all' ? '⚔️ Käske kaikkia joukkoja' : `${UNITS[this.who].icon} Käske: ${UNITS[this.who].plural.toLowerCase()}`;
-      const kinds = this.who === 'all' ? PLAYER_UNITS.filter((t) => g.army(t).length) : [this.who];
-      now.textContent = kinds.map((t) => `${UNITS[t].plural} ${ORDER_TEXT[g.s.orders[t].type]}`).join(', ');
+    if (!g.grid.inside(p)) return this.panels.close();
+    const b = this.hitBuilding(g, latlng);
+    if (b) return b.side === this.fid ? this.panels.ownBuilding(b) : this.panels.foreign(b, null);
+    const site = this.hitSite(g, latlng);
+    if (site) return this.panels.foreign(null, site);
+    const sq = this.squads.hitTest(latlng);
+    if (sq !== null) {
+      const u = g.s.units.find((x) => x.id === sq);
+      if (u && u.side === this.fid) return this.panels.army(UNITS[u.type].group);
+    }
+    if (id !== 'none') return this.panels.close();
+    this.terrainTip(g, p);
+  }
+
+  private doPick(g: Game, p: Vec2, latlng: L.LatLng): void {
+    const pk = this.picking!;
+    if (!g.grid.inside(p)) return this.toast('🗺️❌');
+    switch (pk.kind) {
+      case 'build': {
+        const err = this.gpsProblem() ?? g.build(this.fid, pk.type, p);
+        if (err) return this.toast(err, 3000);
+        this.endPick();
+        this.toast(`${BUILDINGS[pk.type].icon}🚧`, 2000);
+        return;
+      }
+      case 'spell': {
+        // Napautus rakennuksen tai joukon kohdalle osuu sen keskelle.
+        const b = this.hitBuilding(g, latlng);
+        return this.cast(pk.id, b ? { x: b.x, y: b.y } : p);
+      }
+      case 'move':
+        return this.order({ type: 'move', x: p.x, y: p.y }, pk.group);
+      case 'castle':
+        return this.found(pk.cfg, false, p);
+    }
+  }
+
+  private hitBuilding(g: Game, latlng: L.LatLng): Building | null {
+    const cp = this.map.latLngToContainerPoint(latlng);
+    let best: Building | null = null, bd = 26;
+    for (const b of g.s.buildings) {
+      const d = cp.distanceTo(this.map.latLngToContainerPoint(this.ll(b)));
+      if (d < bd) { bd = d; best = b; }
+    }
+    return best;
+  }
+
+  private hitSite(g: Game, latlng: L.LatLng): Site | null {
+    const cp = this.map.latLngToContainerPoint(latlng);
+    return g.s.sites.find((s) => cp.distanceTo(this.map.latLngToContainerPoint(this.ll(s))) < 24) ?? null;
+  }
+
+  /** Napautus tyhjään kohtaan: maasto symboleina (kulku, puolustus, tuotto). */
+  private terrainTip(g: Game, p: Vec2): void {
+    const t = g.grid.info(p), lvl = g.grid.level(p), speed = g.grid.speedAt(g.grid.index(p)), y = g.cellYield(p);
+    const parts = [`${TERRAIN_ICONS[t.name] ?? ''}${lvl ? ['', '⛰️', '🏔️'][lvl] : ''}`, speed === 0 ? '⛔' : speed < 0.8 ? '🐢' : speed > 1.1 ? '🐇' : '🚶'];
+    const def = t.def + lvl;
+    if (def) parts.push(`🛡️${def > 0 ? '+' : ''}${def}`);
+    if (y.hammers) parts.push(`🔨${y.hammers.toFixed(1)}`);
+    if (y.food) parts.push(`🌾${y.food.toFixed(1)}`);
+    if (g.s.phase !== 'setup' && this.fid >= 0) parts.push(`📏${Math.round(Math.hypot(p.x - g.f(this.fid).commander.x, p.y - g.f(this.fid).commander.y))} m`);
+    this.toast(parts.join(' '), 2200);
+  }
+
+  // ---------- Alarivi ----------
+
+  private buildBar(): void {
+    const btn = (key: string, icon: string, tip: string, on: () => void, cls = '') => {
+      const b = h('button', { class: `btn cv-act ${cls}` }, icon);
+      b.dataset.k = key;
+      b.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(b)) return; this.tips.hide(); on(); });
+      this.tips.attach(b, () => tip);
+      this.actionBtns.set(key, b);
+      return b;
+    };
+    this.bar.classList.add('cv-bar-slot');
+    if (this.mode === 'solo') {
+      const toggle = (id: 'build' | 'army' | 'spells' | 'kingdom') => () => {
+        const g = this.game;
+        if (!g) return this.toast('⏳');
+        if (g.s.phase === 'setup') return this.toast('🏰❓');
+        if (g.over) return this.panels.end(false);
+        if (this.panels.id === id && !this.picking) return this.panels.close();
+        this.picking = null;
+        if (id === 'build') this.panels.build();
+        else if (id === 'army') this.panels.army();
+        else if (id === 'spells') this.panels.spells();
+        else this.panels.kingdom();
+        this.drawNow();
+      };
+      this.bar.append(
+        btn('a:build', '🏗️', 'Rakenna', toggle('build')),
+        btn('a:army', '⚔️', 'Joukot: käskyt ja muodostelmat', toggle('army')),
+        btn('a:spells', '✨', 'Taiat', toggle('spells')),
+        btn('a:kingdom', '🏰', 'Valtakunta: linna, kantama, päivitykset', toggle('kingdom')),
+      );
+    } else {
+      const speeds = h('div', { class: 'cv-speeds' });
+      SPEEDS.forEach((s) => speeds.append(btn(`sp:${s}`, s === 0 ? '⏸️' : `${s}×`, s === 0 ? 'Tauko' : `Nopeus ${s}×`, () => { this.speed = s; this.refreshBar(); }, 'small')));
+      this.bar.append(speeds, btn('follow', '👁', 'Seuraa valtakuntaa (vaihda napauttamalla)', () => this.cycleFollow()));
+    }
+  }
+
+  private refreshBar(): void {
+    if (this.mode === 'solo') {
+      const id = this.panels.id;
+      for (const k of ['build', 'army', 'spells', 'kingdom']) this.actionBtns.get(`a:${k}`)?.classList.toggle('on', id === k);
+      const g = this.game, spells = this.actionBtns.get('a:spells');
+      const ready = !!g && g.s.phase === 'play' && this.fid >= 0 && (Object.keys(SPELLS) as SpellId[]).some((s) => !g.whyNotCast(this.fid, s));
+      spells?.classList.toggle('dot', ready);
+      const army = this.actionBtns.get('a:army');
+      if (army && g && this.fid >= 0) army.dataset.n = String(g.army(this.fid).length);
+    } else {
+      for (const s of SPEEDS) this.actionBtns.get(`sp:${s}`)?.classList.toggle('on', this.speed === s);
+      const f = this.follow !== null ? this.game?.s.factions[this.follow] : null;
+      const b = this.actionBtns.get('follow');
+      if (b) {
+        const icon = f ? `👁${f.icon}` : '👁';
+        if (b.textContent !== icon) b.textContent = icon;
+        b.style.setProperty('--rc', f?.color ?? 'transparent');
+        b.classList.toggle('on', !!f);
+      }
+    }
+  }
+
+  private cycleFollow(): void {
+    const g = this.game;
+    if (!g) return;
+    const n = g.s.factions.length;
+    let next = this.follow === null ? 0 : this.follow + 1;
+    while (next < n && !g.s.factions[next].alive) next++;
+    this.setFollow(next >= n ? null : next);
+  }
+
+  private setFollow(fid: number | null): void {
+    this.follow = fid;
+    this.sinceFollow = 1;
+    if (fid === null) this.opts.fitArea?.();
+    else if (this.map.getZoom() < 16) this.map.setZoom(17);
+    this.refreshBar();
+    this.drawNow();
+  }
+
+  // ---------- Ylärivi ----------
+
+  private buildTopSolo(): void {
+    const g = this.game!, fid = this.fid;
+    const chip = (icon: string, tip: () => string, cls = '') => {
+      const v = h('b'), r = h('small');
+      const el = h('span', { class: `cv-chip ${cls}` }, h('span', { class: 'i' }, icon), v, r);
+      this.tips.attach(el, tip);
+      return { el, v, r };
+    };
+    const f = () => g.f(fid);
+    const perMin = (x: number) => `+${Math.round(x * 60)}`;
+    const gold = chip('💰', () => `Kulta ${Math.floor(f().gold)}\n${perMin(g.income(fid) * g.intoMult(fid))} / min`);
+    const ham = chip('🔨', () => `Hakut ${Math.floor(f().hammers)}\n${perMin(g.gathering(fid).hammers * g.intoMult(fid))} / min`);
+    const food = chip('🌾', () => `Ruoka ${Math.floor(f().food)}\n${perMin(g.gathering(fid).food * g.intoMult(fid))} / min`);
+    const mana = chip('🔮', () => `Mana ${Math.floor(f().mana)}\n${perMin(g.gathering(fid).mana)} / min, kävely +1 / ${RULES.manaPerMeters} m`);
+    const sound = this.soundButton();
+    const xp = meter('xp'), into = meter('into');
+    const lvl = chip('⭐', () => { const next = g.nextLevelXp(fid); return `Komentajan taso ${g.level(fid)}\nKokemus ${Math.floor(f().xp)}${next ? ` / ${next}` : ''}: kävely, kylät, valtaukset, voitot`; }, 'lvl');
+    lvl.el.append(xp.el);
+    const fire = chip('🔥', () => `Into ${Math.round(f().into * 100)} %\nKävely nostaa, paikallaan olo laskee.\nTulot ×${g.intoMult(fid).toFixed(2)}${f().into >= RULES.into.high ? ', joukoille +1 ⚔️' : f().into < RULES.into.bad ? ', joukoille −1 🛡️' : ''}`, 'into');
+    fire.el.append(into.el);
+    const hp = chip('❤️', () => 'Komentajan kunto: kaatuminen = häviö');
+    const army = chip('⚔️', () => 'Joukkoja');
+    const castle = chip('🏰', () => 'Linnan kunto: menetys = häviö');
+    const rivals = h('span', { class: 'cv-rivals' });
+    const rivalEls = g.s.factions.filter((x) => x.id !== fid).map((x) => {
+      const el = h('span', { class: 'cv-rival' }, x.icon);
+      el.style.setProperty('--c', x.color);
+      this.tips.attach(el, () => `${x.name} (${RACES[x.race].name})\n⚔️ ${g.army(x.id).length} · 🏰${x.castleLevel} · ⭐${g.level(x.id)}`);
+      rivals.append(el);
+      return { el, x };
     });
-    const none = () => (this.who === 'all' || g.army(this.who).length ? this.noArmy(g) : `${UNITS[this.who].plural} puuttuvat vielä`);
-    const give = (text: string, order: Order, primary = false) => this.button(text, none, () => this.order(g, order, this.who), primary);
-    this.fill(
-      this.closeButton(), title, chips, now,
-      give('⚔️ Hyökätkää örkkien rakennuksiin', { type: 'attack' }, true),
-      this.button('🚩 Menkää paikkaan… (napauta karttaa)', none, () => this.askTarget(g), true),
-      give('🛡️ Seuratkaa ja suojatkaa minua', { type: 'guard' }),
-      give('🏰 Puolustakaa linnaa', { type: 'home' }),
-      this.button(`${FIREBALL.icon} ${FIREBALL.name} · ${FIREBALL.mana} 🔮 (napauta karttaa, ${FIREBALL.range} m)`, () => g.whyNotCast(), () => this.askSpell(g))
+    this.top.replaceChildren(
+      h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, sound),
+      h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, army.el, castle.el, rivals),
     );
-    for (const r of this.refreshers) r();
+    this.top.className = 'cv-top solo';
+    const set = (c: { v: HTMLElement; r: HTMLElement }, v: string, r = '') => {
+      if (c.v.textContent !== v) c.v.textContent = v;
+      if (c.r.textContent !== r) c.r.textContent = r;
+    };
+    this.topUpdate = () => {
+      const x = f(), play = g.s.phase === 'play', k = g.intoMult(fid), y = g.gathering(fid);
+      set(gold, `${Math.floor(x.gold)}`, play ? perMin(g.income(fid) * k) : '');
+      set(ham, `${Math.floor(x.hammers)}`, play ? perMin(y.hammers * k) : '');
+      set(food, `${Math.floor(x.food)}`, play ? perMin(y.food * k) : '');
+      set(mana, `${Math.floor(x.mana)}`, play && y.mana ? perMin(y.mana) : '');
+      const l = g.level(fid), prev = XP_LEVELS[l - 1] ?? 0, next = g.nextLevelXp(fid);
+      set(lvl, String(l));
+      xp.set(next ? (x.xp - prev) / (next - prev) : 1);
+      const iv = x.into ?? RULES.into.start;
+      into.set(iv, iv >= RULES.into.high ? '#43d15c' : iv < RULES.into.bad ? '#ff4b3e' : '#ffb020');
+      fire.el.classList.toggle('low', iv < RULES.into.bad);
+      set(hp, x.commander.down ? '☠️' : `${Math.ceil(x.commander.hp)}`);
+      hp.el.classList.toggle('low', !x.commander.down && x.commander.hp < g.commanderMaxHp(fid) * 0.4);
+      set(army, String(g.army(fid).length));
+      const c = g.castleOf(fid);
+      castle.el.style.display = c ? '' : 'none';
+      if (c) {
+        set(castle, `${Math.ceil(c.hp)}`);
+        castle.el.classList.toggle('low', c.hp < g.maxHpOf(c) * 0.4);
+      }
+      rivals.style.display = play || g.over ? '' : 'none';
+      for (const r of rivalEls) r.el.classList.toggle('out', !r.x.alive);
+    };
+    this.topUpdate();
   }
 
-  private askSpell(g: Game): void {
-    this.close();
-    this.panel = 'pick';
-    this.pick = (p) => { const why = g.castFireball(p); if (why) return this.toast(why, 2500); this.close(); };
-    this.fill(this.closeButton(), h('b', {}, `${FIREBALL.icon} ${FIREBALL.name}`), h('p', {}, `Napauta vihollisia enintään ${FIREBALL.range} m päästä. Jokainen alueen vihollinen saa yhden taikaiskun.`));
+  /** 🔊/🔇: äänet päälle tai pois (muistetaan laitteella). */
+  private soundButton(): HTMLElement {
+    const sound = h('button', { class: 'cv-sound' });
+    sound.dataset.k = 'sound';
+    const set = () => { sound.textContent = this.sfx.muted ? '🔇' : '🔊'; };
+    sound.addEventListener('click', (e) => { e.stopPropagation(); this.sfx.unlock(); this.sfx.muted = !this.sfx.muted; set(); });
+    this.tips.attach(sound, () => (this.sfx.muted ? 'Äänet pois' : 'Äänet päällä'));
+    set();
+    return sound;
   }
 
-  private askTarget(g: Game): void {
-    const who = this.who;
-    this.close();
-    this.panel = 'pick';
-    this.pick = (p) => this.order(g, { type: 'move', ...p }, who);
-    this.fill(this.closeButton(), h('b', {}, `🚩 ${who === 'all' ? 'Kaikki joukot' : UNITS[who].plural}`), h('p', {}, 'Napauta karttaa siitä, minne haluat ne.'));
-  }
-
-  private showEnd(g: Game): void {
-    this.close();
-    this.panel = 'end';
-    const won = g.s.phase === 'won';
-    this.fill(
-      h('b', {}, `${won ? '🏆 Voitto!' : '💀 Häviö.'} ${g.s.reason ?? (won ? 'Örkkilinnake on tuhottu.' : 'Linnasi tuhoutui.')}`),
-      h('p', {}, `Aika ${clock(g.s.time)}, Gorakin hyökkäyksiä ${g.s.warlord.attacks}, kaadettuja vihollisia ${g.s.kills}.`),
-      this.button('Uusi taistelu samalla alueella', null, () => this.restart(), true)
-    );
+  private buildTopBots(): void {
+    const g = this.game!;
+    const clk = h('span', { class: 'cv-clock' });
+    const cards = g.s.factions.map((f) => {
+      const vals = { army: h('b'), castle: h('b'), lvl: h('b'), vil: h('b') };
+      const el = h('button', { class: 'cv-king' },
+        h('span', { class: 'who' }, f.icon),
+        h('span', {}, '⚔️', vals.army), h('span', {}, '🏰', vals.castle), h('span', {}, '⭐', vals.lvl), h('span', {}, '🏘️', vals.vil));
+      el.style.setProperty('--c', f.color);
+      el.dataset.k = `king:${f.id}`;
+      el.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(el)) return; this.setFollow(this.follow === f.id ? null : f.id); });
+      this.tips.attach(el, () => `${f.name} (${RACES[f.race].name}, ${f.style ?? ''})\n💰${Math.floor(f.gold)} 🔨${Math.floor(f.hammers)} 🌾${Math.floor(f.food)} 🔮${Math.floor(f.mana)}\n⚔️ ${f.kills} 💀 ${f.lost} 🚶 ${Math.round(f.walked)} m 🔥 ${Math.round(f.into * 100)} %`);
+      return { el, f, vals };
+    });
+    this.top.replaceChildren(h('div', { class: 'cv-kings' }, ...cards.map((c) => c.el), clk, this.soundButton()));
+    this.top.className = 'cv-top bots';
+    this.topUpdate = () => {
+      clk.textContent = `⏱ ${clock(g.s.time)}`;
+      for (const c of cards) {
+        const f = c.f;
+        c.el.classList.toggle('out', !f.alive);
+        c.el.classList.toggle('on', this.follow === f.id);
+        c.vals.army.textContent = f.alive ? String(g.army(f.id).length) : '💀';
+        c.vals.castle.textContent = String(f.castleLevel);
+        c.vals.lvl.textContent = String(g.level(f.id));
+        c.vals.vil.textContent = String(g.s.buildings.reduce((k, b) => k + (b.side === f.id && b.type === 'village' ? 1 : 0), 0));
+      }
+    };
+    this.topUpdate();
   }
 }
 
-function describeSite(g: Game, site: Site): [string, string] {
-  const d = SITES[site.kind], owner = site.owner === 0 ? 'sinun' : site.owner === 1 ? 'örkkien' : 'vapaa';
-  const guards = g.s.units.filter((u) => u.guard === site.id).length;
-  if (site.kind === 'treasure') return [`${d.icon} ${d.name}`, site.taken ? 'Noudettu' : guards ? `Hirviöleiri vartioi (${guards}). Lyö vartijat, sitten komentaja noutaa aarteen.` : d.info];
-  return [`${d.icon} ${d.name} · ${owner}`, `${d.info}. ${guards ? `Vartijoita ${guards}. ` : ''}Valtaa rakentamalla viereen tai pitämällä joukkoja paikalla ${RULES.captureTime} s.`];
-}
+// ---------- Tallennus ----------
 
-function clock(seconds: number): string {
-  const s = Math.max(0, Math.ceil(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-function load(key: string): CampaignState | null {
+/** Tallennus samalta alueelta: current = nykyinen moottori (v 3), muuten vain maasto kelpaa. */
+function loadRaw(key: string, area: GameArea): { state: Partial<CampaignState> & { cells: string }; current: boolean } | null {
   try {
-    const s = JSON.parse(localStorage.getItem(key) ?? 'null') as CampaignState | null;
-    const n = s ? Math.round(s.size / CELL) : 0;
-    return s && s.v === 2 && typeof s.cells === 'string' && s.cells.length === n * n ? s : null;
+    const s = JSON.parse(localStorage.getItem(key) ?? 'null') as (Partial<CampaignState> & { v?: number }) | null;
+    if (!s || !s.center || s.center.lat !== area.center.lat || s.center.lon !== area.center.lon || s.size !== area.sizeMeters) return null;
+    const n = Math.round(area.sizeMeters / CELL);
+    if (typeof s.cells !== 'string' || s.cells.length !== n * n) return null;
+    const current = s.v === 3 && Array.isArray(s.factions) && s.factions.length > 0;
+    return { state: s as Partial<CampaignState> & { cells: string }, current };
   } catch {
     return null;
   }
+}
+
+function readJson(key: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? 'null') as unknown;
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Tallennetut vastustajat tarkistettuina (vanhat tai rikkinäiset arvot korvataan oletuksilla). */
+function rivals(v: unknown, min: number, max: number, fallback: Rival[]): Rival[] {
+  if (!Array.isArray(v)) return fallback;
+  const styles: string[] = [...BOT_STYLE_IDS, 'random'];
+  const out = v.filter((r): r is Rival => !!r && RACE_IDS.includes((r as Rival).race) && styles.includes((r as Rival).style)).slice(0, max);
+  return out.length >= min ? out : fallback;
+}
+
+function loadSolo(): SoloSetup {
+  const v = readJson('irl-strategia.asetukset') ?? {};
+  return {
+    scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as SoloSetup['scenario']) : 'mixed',
+    race: RACE_IDS.includes(v.race as SoloSetup['race']) ? (v.race as SoloSetup['race']) : 'human',
+    rivals: rivals(v.rivals, 1, 3, [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }]),
+  };
+}
+
+function loadBots(): BotSetup {
+  const v = readJson('irl-strategia.botit.asetukset') ?? {};
+  return {
+    scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as BotSetup['scenario']) : 'mixed',
+    bots: rivals(v.bots, 2, 4, RACE_IDS.map((race) => ({ race, style: 'random' as const }))),
+  };
+}
+
+function saveCfg(key: string, v: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ei tallennusta */ }
+}
+
+function pickStyle(r: Rival): BotStyle {
+  return r.style === 'random' ? BOT_STYLE_IDS[Math.floor(Math.random() * BOT_STYLE_IDS.length)] : r.style;
 }

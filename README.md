@@ -57,6 +57,27 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   Gorakin kaatuminen tai örkkilinnakkeen tuho voitto.
 - Sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
 
+### Käyttöliittymä (symbolit ensin)
+
+- Napit ovat kuvakkeita. Pitkä painallus (tai hiiri napin päällä) näyttää suomenkielisen nimen, selityksen ja hinnan.
+  Hinnat näkyvät symboleina (`60💰 40🔨`), puuttuva resurssi punaisena. Lukittu nappi näyttää lukon ja vaatimuksen (`🔒⭐3`, `🔒🏫`);
+  napautus lukittuun tai liian kalliiseen näyttää syyn ilmoituksena.
+- Ylärivi: 💰🔨🌾🔮 ja tuotto minuutissa, ⭐ taso ja kokemuspalkki, 🔥 into, ❤️ komentaja, ⚔️ joukot, 🏰 linna, vastustajat, 🔊/🔇.
+- Alarivi: 🏗️ rakenna (valitse ja napauta karttaa; kylä 🏘️ rakennetaan aina siihen, missä seisot), ⚔️ joukot (ryhmä, käsky 🚩🏰⚔️📍,
+  hyökkäyksen kohde, muodostelma), ✨ taiat (latausrengas, kohdetaioille kantama kartalla), 🏰 valtakunta (linnan taso, käskyn kantama,
+  pajan päivitykset, rakennusten tasot). Oman rakennuksen napautus: kunto, tuotanto ja taso. Oman joukon napautus avaa sen ryhmän käskyt.
+- Ennen linnaa valitaan skenaario, oma rotu, vastustajien määrä (1–3) sekä kunkin rotu ja tyyli.
+
+### Bottiottelu
+
+☰ → 🤖 Bottiottelu tai `?tila=botit`: 2–4 bottivaltakuntaa pelaa keskenään pelialueen oikeassa maastossa. Nopeus ⏸️ 1× 4× 16×,
+👁 seuraa valtakuntaa (myös ylärivin kortista tai joukkoa napauttamalla). Lopussa sijoitukset ja tilastot, 🔁 uusi ottelu.
+GPS ei vaikuta otteluun, eikä ottelua tallenneta.
+
+`src/campaign/`: `campaignView.ts` (pelinäkymä: silmukka, kartan napautukset, ylä- ja alarivi), `viewPanels.ts` (paneelit),
+`viewKit.ts` (kuvakenapit, vihjeet, ilmoitukset), `viewMap.ts` (rakennukset, kohteet, alueet kartalla),
+`squadLayer.ts` (joukot pikkuhahmoina), `fxLayer.ts` ja `sfx.ts` (efektit ja äänet), `ai.ts` (botit), `sim.ts` (simulaattori).
+
 `src/campaign/`: `terrain.ts` (maasto, reitinhaku), `relief.ts` (korkeuserot), `combat.ts` (Kingdomsin taistelu), `scenario.ts` (kohteet), `vectorTiles.ts` (maaston haku), `rules.ts` (säännöt ja botti, tila pelkkää JSONia),
 `campaignView.ts` (kartta ja napit).
 
