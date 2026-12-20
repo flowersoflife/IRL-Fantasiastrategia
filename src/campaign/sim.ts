@@ -72,6 +72,8 @@ export function randomMap(size: number, rand: () => number, kind: MapKind = 'mix
 export interface SimOptions {
   seed: number; size?: number; map?: MapKind; scenario?: ScenarioId; maxTime?: number; dt?: number;
   factions?: { race: RaceId; style: BotStyle }[];
+  /** Kutsutaan joka askeleen jälkeen ennen tapahtumien tyhjennystä (vianetsintään). */
+  trace?: (game: Game, time: number) => void;
 }
 export interface FactionResult {
   race: RaceId; style: BotStyle; place: number; alive: boolean; kills: number; lost: number; level: number; walked: number;
@@ -98,6 +100,7 @@ export function runMatch(o: SimOptions): SimResult {
   while (!game.over) {
     for (const b of bots) b.tick(dt);
     game.tick(dt);
+    o.trace?.(game, state.time);
     game.fx.length = 0;
     game.events.length = 0;
     if ((clock += dt) >= 5) {

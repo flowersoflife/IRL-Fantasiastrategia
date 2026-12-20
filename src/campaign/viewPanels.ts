@@ -298,6 +298,14 @@ export class Panels {
         why: () => g.whyNotUpgradeRange(this.fid),
         on: () => this.report(g.upgradeRange(this.fid)),
       }),
+      this.tile({
+        key: 'trade', icon: '🏪', have: this.have,
+        cost: () => ({ gold: RULES.trade.gold }),
+        badge: () => `+${RULES.trade.hammers}🔨`,
+        tip: () => `Kauppa\n${RULES.trade.gold}💰 → ${RULES.trade.hammers}🔨`,
+        why: () => g.whyNotTrade(this.fid),
+        on: () => this.report(g.trade(this.fid)),
+      }),
     ];
   }
 

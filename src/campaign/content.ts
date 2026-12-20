@@ -127,7 +127,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   village: { name: 'Kylä', icon: '🏘️', info: 'vain komentaja paikan päällä: kerää ja laajentaa aluetta', cost: { gold: 60, hammers: 40 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, income: 0.5, gather: { radius: 50, kind: 'all', mult: 1 } },
   farm: { name: 'Maatila', icon: '🌾', info: 'ruokaa pelloilta ja vedestä', cost: { gold: 30, hammers: 20 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'food', mult: 1.5 } },
   lumber: { name: 'Puunhakkuu', icon: '🪓', info: 'hakkuja metsästä, kukkuloilta ja vuorilta', cost: { gold: 40, food: 10 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'hammers', mult: 1.5 } },
-  mine: { name: 'Kultakaivos', icon: '⛏️', info: 'kultaa: enemmän kukkulalla, vuorella ja kultasuonella', cost: { gold: 50, hammers: 60 }, hp: 10, time: 12, stats: { atk: 0, def: 2, armor: 1 }, income: 1, max: 3 },
+  mine: { name: 'Kultakaivos', icon: '⛏️', info: 'kultaa ja kiveä 🔨: enemmän kultaa kukkulalla, vuorella ja kultasuonella', cost: { gold: 50, hammers: 60 }, hp: 10, time: 12, stats: { atk: 0, def: 2, armor: 1 }, income: 1, max: 3 },
   barracks: { name: 'Kasarmi', icon: '⛺', info: 'keihäsmiehet ja miekkamiehet, tasolla 2 legioonalaiset', cost: { gold: 60, hammers: 50 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, units: [['spear', 'sword'], ['legion']], up: { gold: 80, hammers: 80 }, upCastle: 2 },
   range: { name: 'Ampumarata', icon: '🎯', info: 'jousimiehet', cost: { gold: 70, hammers: 60 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, units: [['archer']] },
   stable: { name: 'Ratsutalli', icon: '🐴', info: 'ratsumiehet, tasolla 2 ritarit', cost: { gold: 90, hammers: 70 }, hp: 15, time: 16, stats: { atk: 0, def: 1 }, units: [['rider'], ['knight']], up: { gold: 120, hammers: 100 }, upCastle: 2 },
@@ -209,7 +209,10 @@ export const FORMATION_RULES = { shieldShot: 2, shieldMelee: 1, coverRange: 16, 
 export const RULES = {
   start: { gold: 200, hammers: 120, food: 60, mana: 10 } as Record<Resource, number>,
   /** Linnan perustuotto sekunnissa maastosta riippumatta, jotta peli toimii myös avomaalla. */
-  base: { hammers: 0.4, food: 0.4, mana: 0.05 },
+  base: { hammers: 0.6, food: 0.4, mana: 0.05 },
+  mineHammers: 0.35,
+  /** Linnan kauppa: kultaa hakuiksi (huono kurssi, mutta kulta ei jää käyttämättä). */
+  trade: { gold: 50, hammers: 20 },
   spacing: 25, sight: 55,
   buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[],
   reviveRange: 35,
