@@ -1,0 +1,291 @@
+// Moottorin testit: valtakunnat, rakentaminen, talous, taistelu, muodostelmat, taiat, botit.
+import { assert, test } from 'vitest';
+import { Bot } from './ai';
+import { expectedDamage, swarmBonus } from './combat';
+import { classifyRelief, RELIEF } from './relief';
+import { BUILDINGS, Game, maxHp, newGame, RULES, SPELLS, UNITS, type FactionSetup } from './rules';
+import { runMatch, seeded } from './sim';
+import { Grid, T } from './terrain';
+
+const C = { lat: 61.8638, lon: 28.901 };
+const rnd = (s = 7) => () => (s = (s * 16807) % 2147483647) / 2147483647;
+/** Soolopeli: ihminen (0) ja passiivinen örkkivaltakunta (1, bottia ei ajeta). */
+const start = (cells = new Uint8Array(2500), relief?: Uint8Array, size = 500, setups?: FactionSetup[]) => new Game(newGame(C, size, cells, relief, 'mixed', setups), rnd());
+const run = (g: Game, sec: number, each?: () => void) => { for (let t = 0; t < sec; t += 0.25) { if (each) each(); g.tick(0.25); } };
+const rich = (g: Game, fid = 0) => Object.assign(g.f(fid), { gold: 9999, hammers: 9999, food: 9999, mana: 9999 });
+const found = (g: Game, p = { x: 0, y: 0 }) => { g.moveCommander(0, p); assert.equal(g.build(0, 'castle', p), null); run(g, 9); };
+
+test('rakentaminen vaatii linnan, kantaman ja vapaan paikan; botin linna asettuu kauas', () => {
+  const g = start();
+  assert.match(g.build(0, 'tower', { x: 0, y: 0 }) ?? '', /🏰/);
+  assert.match(g.build(0, 'castle', { x: 200, y: 0 }) ?? '', /📏/);
+  g.grid.cells[g.grid.index({ x: 30, y: 0 })] = T.WATER;
+  assert.match(g.build(0, 'castle', { x: 30, y: 0 }) ?? '', /vesi/);
+  found(g);
+  assert.equal(g.s.phase, 'play');
+  const enemy = g.castleOf(1)!;
+  assert.ok(Math.hypot(enemy.x, enemy.y) > 150, 'vihollisen linna kaukana');
+  rich(g);
+  assert.match(g.build(0, 'tower', { x: 0, y: 90 }) ?? '', /📏/);
+  assert.equal(g.upgradeRange(0), null);
+  assert.equal(g.build(0, 'tower', { x: 0, y: 85 }), null);
+  assert.match(g.build(0, 'workshop', { x: 40, y: 0 }) ?? '', /🔒🏰2/);
+});
+
+test('kylän voi perustaa vain komentaja paikan päällä, ja muut rakennukset vain alueelle', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  rich(g);
+  assert.ok((g.whyNotBuild(0, 'village', { x: 0, y: 50 }) ?? '').length > 0, 'liian lähellä linnaa');
+  assert.match(g.whyNotBuild(0, 'village', { x: 0, y: 130 }) ?? '', /🚶/);
+  g.upgradeRange(0); g.upgradeRange(0);
+  assert.match(g.whyNotBuild(0, 'farm', { x: 0, y: 130 }) ?? '', /🏘️📏/);
+  g.moveCommander(0, { x: 0, y: 125 });
+  assert.equal(g.build(0, 'village', { x: 0, y: 130 }), null);
+  run(g, 13);
+  assert.equal(g.build(0, 'farm', { x: 0, y: 180 }), null, 'kylä laajentaa aluetta');
+});
+
+test('kävely kerryttää kokemusta, manaa ja intoa, GPS-värinä ei', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  const f = g.f(0), into = f.into;
+  for (let k = 0; k < 200; k++) g.moveCommander(0, { x: (k % 2) * 3, y: 0 });
+  assert.equal(f.walked, 0, 'värinä');
+  for (let k = 0; k <= 90; k++) g.moveCommander(0, { x: 0, y: k * 10 - 450 });
+  assert.ok(f.walked > 500 && g.level(0) >= 2 && f.mana > RULES.start.mana + 20 && f.into > into);
+  const idle = f.into;
+  run(g, 120);
+  assert.ok(f.into < idle, 'paikallaan into laskee');
+});
+
+test('into vaikuttaa tuloihin: kävelevä valtakunta tienaa enemmän kuin paikallaan istuva', () => {
+  const g = start();
+  found(g);
+  g.f(0).into = 1;
+  const hi = g.intoMult(0);
+  g.f(0).into = 0;
+  assert.ok(hi > g.intoMult(0) * 1.6);
+});
+
+test('talous: metsä ja vuoret antavat hakkuja, pellot ja vesi ruokaa', () => {
+  const half = new Uint8Array(2500).map((_, i) => (i % 50 < 25 ? T.FOREST : T.FIELD));
+  const g = start(half);
+  found(g);
+  const mixed = g.gathering(0);
+  assert.ok(mixed.hammers > 0.5 && mixed.food > 0.5, JSON.stringify(mixed));
+  const bare = start();
+  found(bare);
+  assert.ok(bare.gathering(0).hammers < mixed.hammers / 2);
+  const peaks = start(new Uint8Array(2500), new Uint8Array(2500).fill(RELIEF.MOUNTAIN));
+  found(peaks);
+  assert.ok(peaks.gathering(0).hammers > mixed.hammers);
+  rich(g);
+  const before = g.gathering(0).hammers;
+  assert.equal(g.build(0, 'lumber', { x: -40, y: 0 }), null);
+  run(g, 11);
+  assert.ok(g.gathering(0).hammers > before);
+});
+
+test('rakennukset tuottavat valittua joukkoa, kasarmin taso 2 avaa legioonalaiset, koulutus odottaa ruokaa', () => {
+  const g = start();
+  found(g);
+  rich(g);
+  assert.equal(g.build(0, 'barracks', { x: 40, y: 0 }), null);
+  run(g, 13);
+  const b = g.s.buildings.find((x) => x.type === 'barracks')!;
+  assert.deepEqual(g.makes(b), ['spear', 'sword']);
+  assert.match(g.whyNotUpgradeBuilding(0, b) ?? '', /🔒🏰2/);
+  assert.equal(g.castleUp(0), null);
+  assert.equal(g.upgradeBuilding(0, b), null);
+  assert.equal(g.setMake(0, b, 'legion'), null);
+  g.f(0).food = 0;
+  run(g, 30, () => { g.f(0).food = 0; });
+  assert.equal(g.army(0).length, 0, 'ei ruokaa');
+  g.f(0).food = 100;
+  run(g, 1);
+  assert.equal(g.army(0)[0]?.type, 'legion');
+  assert.equal(figures(g.army(0)[0].hp, 'legion'), 6, 'kuusi miestä');
+});
+const figures = (hp: number, type: keyof typeof UNITS) => Math.ceil(hp / (UNITS[type].stats.hp ?? 1));
+
+test('komentajan kaatuminen pudottaa valtakunnan, ja viimeinen jäljelle jäänyt voittaa', () => {
+  const g = start();
+  found(g);
+  const c = g.f(0).commander;
+  c.hp = 0.1;
+  Object.assign(g.spawn('orc', 1, c), { x: c.x, y: c.y, hp: 1e6 });
+  run(g, 4);
+  assert.equal(g.s.phase, 'over');
+  assert.equal(g.outcome, 'lost');
+  assert.match(g.s.reason ?? '', /💀/);
+});
+
+test('linnan menetys pudottaa valtakunnan, ja sen joukot ja rakennukset katoavat', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000, [{ race: 'human', bot: false }, { race: 'orc', bot: true }, { race: 'elf', bot: true }]);
+  found(g);
+  const castle = g.castleOf(2)!;
+  g.spawn('sword', 2, castle);
+  castle.hp = 0.5;
+  g.f(2).commander.x += 300;   // komentaja muualla
+  Object.assign(g.spawn('catapult', 0, castle), { x: castle.x + 50, y: castle.y });
+  run(g, 20, () => { g.f(0).commander.hp = 99; });
+  assert.equal(g.f(2).alive, false);
+  assert.equal(g.s.units.filter((u) => u.side === 2).length, 0);
+  assert.equal(g.s.phase, 'play', 'kaksi jäljellä');
+});
+
+test('joukot kiertävät veden eivätkä koskaan mene siihen, lentäjät lentävät yli', () => {
+  const g = start();
+  for (let y = 0; y < 45; y++) g.grid.cells[y * 50 + 25] = T.WATER;
+  found(g, { x: -30, y: 0 });
+  g.s.units = [];
+  const u = g.spawn('sword', 0, { x: -30, y: 0 }), w = g.spawn('wasp', 0, { x: -30, y: 0 });
+  for (const b of g.s.buildings) if (b.side === 1) Object.assign(b, { x: -200, y: 200 });
+  Object.assign(g.f(1).commander, { x: -200, y: 200 });
+  g.command(0, { type: 'move', x: 150, y: -100 });
+  let wet = false;
+  run(g, 400, () => { g.f(0).commander.hp = 99; if (!g.grid.passable(g.grid.index(u))) assert.fail('jalkaväki vedessä'); if (!g.grid.passable(g.grid.index(w))) wet = true; });
+  assert.ok(Math.hypot(u.x - 150, u.y + 100) < 45, 'pääsi perille ');
+  assert.ok(wet || Math.hypot(w.x - 150, w.y + 100) < 45);
+});
+
+test('käsky koskee vain valittua ryhmää', () => {
+  const g = start();
+  found(g);
+  const sword = g.spawn('sword', 0, { x: 0, y: 0 }), archer = g.spawn('archer', 0, { x: 0, y: 0 });
+  const enemy = g.castleOf(1)!, away = { x: -Math.sign(enemy.x || 1) * 100, y: -Math.sign(enemy.y || 1) * 100 };
+  g.command(0, { type: 'move', ...away }, 'inf');
+  run(g, 120, () => { g.f(0).commander.hp = 99; });
+  assert.ok(Math.hypot(sword.x - away.x, sword.y - away.y) < 40);
+  assert.ok(Math.hypot(archer.x, archer.y) < 60);
+});
+
+test('muodostelmat: sotakoulu avaa, kilpimuuri suojaa nuolilta, legioona vahvistaa', () => {
+  const g = start();
+  found(g);
+  rich(g);
+  assert.match(g.setFormation(0, 'inf', 'shieldwall') ?? '', /🔒🏫/);
+  assert.equal(g.build(0, 'warschool', { x: 40, y: 0 }), null);
+  run(g, 17);
+  assert.equal(g.setFormation(0, 'inf', 'shieldwall'), null);
+  assert.match(g.setFormation(0, 'cav', 'wedge') ?? '', /🔒🏫2/);
+  assert.match(g.setFormation(0, 'ranged', 'legion') ?? '', /🚫/);
+  // Nuolisade kilpimuuria ja vapaata muodostelmaa vastaan.
+  const volley = (form: 'shieldwall' | 'loose') => {
+    const h = start(); found(h); rich(h); h.build(0, 'warschool', { x: 40, y: 0 }); run(h, 17);
+    h.f(0).formation.inf = form;
+    let lost = 0;
+    for (let k = 0; k < 40; k++) {
+      const t = Object.assign(h.spawn('spear', 0, { x: 0, y: -60 }), { x: 0, y: -60 });
+      const a = Object.assign(h.spawn('archer', 1, { x: 0, y: -100 }), { x: 0, y: -100 });
+      run(h, 3);
+      lost += maxHp('spear') - Math.max(0, t.hp);
+      t.hp = 0; a.hp = 0; run(h, 0.25);
+    }
+    return lost;
+  };
+  assert.ok(volley('shieldwall') < volley('loose') * 0.75, 'kilvet suojaavat');
+});
+
+test('katapultti tuhoaa rakennuksia ja roiske osuu viereisiin', () => {
+  const g = start();
+  found(g);
+  const enemy = g.castleOf(1)!, hp = enemy.hp;
+  Object.assign(g.spawn('catapult', 0, enemy), { x: enemy.x + 80, y: enemy.y });
+  run(g, 30, () => { g.f(0).commander.hp = 99; });
+  assert.ok(enemy.hp < hp - 6, `linna ${hp} → ${enemy.hp}`);
+});
+
+test('taiat: mana, lataus, kantama, taso ja kutsupiiri', () => {
+  const g = start();
+  found(g);
+  const foes = [0, 1, 2].map(() => Object.assign(g.spawn('orc', 1, { x: 40, y: 0 }), { x: 40, y: 0 }));
+  g.f(0).mana = 5;
+  assert.match(g.whyNotCast(0, 'fireball', { x: 40, y: 0 }) ?? '', /🔮❌/);
+  g.f(0).mana = 500;
+  assert.match(g.cast(0, 'fireball', { x: 200, y: 0 }) ?? '', /📏/);
+  assert.equal(g.cast(0, 'fireball', { x: 40, y: 0 }), null);
+  assert.equal(g.f(0).mana, 500 - SPELLS.fireball.mana);
+  assert.match(g.whyNotCast(0, 'fireball') ?? '', /⏳/);
+  assert.ok(foes.some((u) => u.hp < maxHp('orc')));
+  assert.match(g.whyNotCast(0, 'meteor') ?? '', /🔒⭐6/);
+  g.f(0).xp = 1000;
+  assert.match(g.whyNotCast(0, 'summon') ?? '', /🔒🌀/);
+  assert.equal(g.cast(0, 'heal'), null);
+  assert.equal(g.cast(0, 'chainLightning', { x: 40, y: 0 }), null);
+});
+
+test('kohteen valtaus tuottaa, aarteen noutaa komentaja, vartijat puolustavat', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  assert.ok(g.s.sites.length >= 3);
+  const guarded = g.s.sites.find((s) => s.guards > 0)!;
+  assert.equal(g.s.units.filter((u) => u.guard === guarded.id).length, guarded.guards);
+  const mana = g.s.sites.find((s) => s.kind === 'mana')!;
+  Object.assign(g.spawn('sword', 0, mana), { x: mana.x, y: mana.y });
+  g.command(0, { type: 'move', x: mana.x, y: mana.y }, 'inf');
+  run(g, 12, () => { g.f(0).commander.hp = 99; });
+  assert.equal(mana.owner, 0);
+  assert.ok(g.gathering(0).mana > 0.3);
+  const free = g.s.sites.find((s) => s.kind === 'treasure' && s.guards === 0);
+  if (free) {
+    const gold = g.f(0).gold;
+    g.moveCommander(0, free);
+    run(g, 2);
+    assert.ok(free.taken && g.f(0).gold > gold + 100);
+  }
+});
+
+test('voimasuhteet kuten Kingdomsissa ja swarm-bonus', () => {
+  assert.ok(expectedDamage(UNITS.ogre.stats, UNITS.orc.stats) > expectedDamage(UNITS.orc.stats, UNITS.ogre.stats) * 3);
+  assert.ok(expectedDamage(UNITS.sword.stats, UNITS.archer.stats) > expectedDamage(UNITS.archer.stats, UNITS.sword.stats));
+  assert.ok(expectedDamage(UNITS.spear.stats, UNITS.rider.stats) > expectedDamage({ ...UNITS.spear.stats, vsHorse: 0 }, UNITS.rider.stats), 'keihäs ratsuja vastaan');
+  assert.deepEqual(swarmBonus(UNITS.sword.stats, 6), { atk: 2, def: 2, armor: 0 });
+  assert.deepEqual(swarmBonus(UNITS.sword.stats, 2), { atk: 0, def: 0, armor: 0 });
+});
+
+test('korkeusmalli: kumpare on kukkula ja jyrkkä huippu vuori', () => {
+  const n = 60, h = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) h[y * n + x] = 20 + 6 * Math.exp(-((x - 15) ** 2 + (y - 15) ** 2) / 40) + 30 * Math.exp(-((x - 45) ** 2 + (y - 45) ** 2) / 30);
+  const r = classifyRelief(n, h);
+  assert.equal(r[15 * n + 15], RELIEF.HILL);
+  assert.equal(r[45 * n + 45], RELIEF.MOUNTAIN);
+  assert.equal(r[5 * n + 55], RELIEF.FLAT);
+});
+
+test('tallennettua peliä voi jatkaa', () => {
+  const g = start();
+  found(g);
+  rich(g);
+  g.build(0, 'barracks', { x: 40, y: 0 });
+  run(g, 60);
+  const h = new Game(JSON.parse(JSON.stringify(g.s)), rnd());
+  run(h, 10);
+  assert.ok(h.s.time > g.s.time && h.s.units.length > 0);
+});
+
+test('botti rakentaa, kouluttaa ja kävelee', () => {
+  const g = new Game(newGame(C, 1000, new Uint8Array(10000).map((_, i) => (i % 7 === 0 ? T.FOREST : i % 11 === 0 ? T.FIELD : T.OPEN)), undefined, 'mixed',
+    [{ race: 'human', bot: true, style: 'mobile' }, { race: 'orc', bot: true, style: 'balanced' }], 'bots'), seeded(3));
+  g.autoStart();
+  const bots = g.s.factions.map((f) => new Bot(g, f.id, seeded(f.id + 9)));
+  for (let t = 0; t < 400; t += 0.5) { for (const b of bots) b.tick(0.5); g.tick(0.5); }
+  for (const f of g.s.factions) {
+    assert.ok(g.s.buildings.filter((b) => b.side === f.id).length >= 4, `${f.style} rakensi`);
+    assert.ok(g.army(f.id).length > 0 || !f.alive, `${f.style} koulutti`);
+  }
+  assert.ok(g.f(0).walked > 100, 'liikkuva botti kävelee');
+});
+
+test('kolmen botin ottelu päättyy ja tuottaa tuloksen', () => {
+  const r = runMatch({ seed: 5, size: 800, maxTime: 900 });
+  assert.equal(r.factions.length, 3);
+  assert.ok(r.winner >= 0 && r.factions.some((f) => f.place === 1));
+  assert.ok(r.time <= 901);
+}, 60_000);
+
+test('ruudukko: koko ja rakennusten määrät', () => {
+  assert.equal(new Grid(1000).n, 100);
+  assert.equal(BUILDINGS.mine.max, 3);
+});

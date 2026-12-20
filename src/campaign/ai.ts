@@ -1,0 +1,473 @@
+// Botti: ohjaa yhtä valtakuntaa samoilla toiminnoilla kuin ihminen (rakennuta, taio, käske, päivitä, kävele).
+// Komentaja kävelee ihmisen vauhtia, joten botti ei huijaa: kylät perustetaan paikan päällä ja rakennukset
+// käskyn kantaman sisältä. Tyylit eroavat rakennusjärjestyksessä, hyökkäyshalussa ja liikkumisessa.
+import type { Vec2 } from '../core/geo';
+import {
+  BUILDINGS, CASTLE_LEVELS, RULES, SPELLS, UNITS, UPGRADES,
+  type Building, type BuildingType, type Cost, type Game, type Group, type SpellId, type Unit, type UnitType, type UpgradeId,
+} from './rules';
+
+export type BotStyle = 'balanced' | 'rush' | 'turtle' | 'mobile' | 'magic';
+export const BOT_STYLES: Record<BotStyle, { name: string; icon: string; info: string }> = {
+  balanced: { name: 'Tasapainoinen', icon: '⚖️', info: 'talous ensin, hyökkää kun on vahvempi' },
+  rush: { name: 'Ryntäävä', icon: '⚔️', info: 'joukot heti, hyökkää aikaisin' },
+  turtle: { name: 'Puolustava', icon: '🐢', info: 'tornit ja muurit, komentaja pysyy linnassa' },
+  mobile: { name: 'Liikkuva', icon: '🚶', info: 'kylät, kohteet ja aarteet, komentaja kävelee paljon' },
+  magic: { name: 'Taikuri', icon: '🧙', info: 'velhot, kutsupiiri ja taiat' },
+};
+export const BOT_STYLE_IDS = Object.keys(BOT_STYLES) as BotStyle[];
+
+/** Rakennusjärjestys: rakennus = vähintään niin monta kuin listassa tähän asti, castleUp = linnan taso, up:x = rakennuksen taso 2, upg:x = pajan päivitys, range+ = käskyn kantama. */
+const PLANS: Record<BotStyle, string[]> = {
+  balanced: ['farm', 'lumber', 'barracks', 'farm', 'range', 'village', 'mine', 'lumber', 'smithy', 'upg:blades', 'warschool', 'castleUp', 'stable', 'up:barracks', 'village', 'mages', 'upg:armor', 'workshop', 'hive', 'up:warschool', 'up:stable', 'circle', 'castleUp', 'tower', 'barracks', 'range', 'upg:longbow', 'upg:barding', 'upg:siegecraft', 'mine', 'village', 'range+'],
+  rush: ['barracks', 'farm', 'barracks', 'range', 'lumber', 'farm', 'mine', 'smithy', 'upg:blades', 'stable', 'village', 'castleUp', 'warschool', 'workshop', 'up:barracks', 'range', 'upg:armor', 'hive', 'up:stable', 'mine', 'village', 'barracks', 'up:warschool', 'mages', 'castleUp'],
+  turtle: ['farm', 'lumber', 'tower', 'barracks', 'range', 'tower', 'mine', 'farm', 'smithy', 'upg:armor', 'castleUp', 'tower', 'warschool', 'mages', 'up:barracks', 'range', 'workshop', 'upg:longbow', 'tower', 'castleUp', 'circle', 'mine', 'upg:blades', 'stable', 'tower'],
+  mobile: ['farm', 'village', 'lumber', 'barracks', 'village', 'range', 'mine', 'village', 'smithy', 'warschool', 'stable', 'upg:blades', 'castleUp', 'hive', 'village', 'up:barracks', 'mages', 'circle', 'up:warschool', 'workshop', 'upg:armor', 'up:stable', 'village', 'range+', 'castleUp', 'mine'],
+  magic: ['farm', 'lumber', 'mages', 'barracks', 'village', 'farm', 'circle', 'mages', 'castleUp', 'hive', 'range', 'smithy', 'upg:armor', 'warschool', 'mine', 'village', 'up:barracks', 'castleUp', 'mages', 'workshop', 'upg:blades', 'up:warschool', 'range'],
+};
+const TUNE: Record<BotStyle, { attackRatio: number; minArmy: number; minTime: number; walk: boolean; follow: boolean; sites: boolean }> = {
+  balanced: { attackRatio: 1.3, minArmy: 8, minTime: 240, walk: true, follow: true, sites: true },
+  rush: { attackRatio: 1.0, minArmy: 5, minTime: 120, walk: true, follow: true, sites: false },
+  turtle: { attackRatio: 2.2, minArmy: 14, minTime: 700, walk: false, follow: false, sites: false },
+  mobile: { attackRatio: 1.25, minArmy: 8, minTime: 260, walk: true, follow: true, sites: true },
+  magic: { attackRatio: 1.3, minArmy: 7, minTime: 300, walk: true, follow: true, sites: true },
+};
+
+interface Memory {
+  think: number; goal: Vec2 | null; mode: 'idle' | 'defend' | 'gather' | 'attack';
+  rally?: Vec2; since: number;
+  target: number; force: number; waves: number; waitFor: string; waited: number; patrol: number;
+  spot?: Vec2 | null; spotType?: BuildingType;
+}
+
+const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+const value = (u: Unit) => UNITS[u.type].reward * Math.max(0.2, u.hp / ((UNITS[u.type].stats.hp ?? 1) * UNITS[u.type].figs));
+
+export class Bot {
+  readonly style: BotStyle;
+  private readonly tune: (typeof TUNE)[BotStyle];
+
+  constructor(private readonly game: Game, readonly fid: number, private readonly random: () => number = Math.random) {
+    this.style = (game.f(fid).style as BotStyle) in PLANS ? (game.f(fid).style as BotStyle) : 'balanced';
+    this.tune = TUNE[this.style];
+  }
+
+  private get f() { return this.game.f(this.fid); }
+  private get mem(): Memory {
+    const f = this.f;
+    f.ai ??= { think: this.random() * 1.5, goal: null, mode: 'idle', target: -1, force: 0, waves: 0, waitFor: '', waited: 0, patrol: 0, since: 0 } satisfies Memory;
+    return f.ai as unknown as Memory;
+  }
+
+  tick(dt: number): void {
+    const g = this.game, f = this.f;
+    if (!f.alive || g.over || g.s.phase !== 'play') return;
+    const m = this.mem;
+    m.think -= dt;
+    if (m.think <= 0) {
+      m.think = 1.5;
+      this.think(m);
+    }
+    if (m.goal && !f.commander.down && dist(f.commander, m.goal) > 3) g.walkCommander(this.fid, m.goal, dt);
+  }
+
+  // ---------- Päätökset ----------
+
+  private think(m: Memory): void {
+    const g = this.game, f = this.f, castle = g.castleOf(this.fid);
+    if (!castle) return;
+    const c = f.commander, hurt = c.hp < g.commanderMaxHp(this.fid) * 0.45;
+    this.chooseProduction();
+    this.chooseFormations();
+    this.spells();
+    const threat = this.threat();
+    if (threat) {
+      if (m.mode !== 'defend') { g.command(this.fid, { type: 'move', x: threat.x, y: threat.y }); m.mode = 'defend'; }
+      else g.command(this.fid, { type: 'move', x: threat.x, y: threat.y });
+      m.goal = castle;
+      this.economy(m, true);
+      return;
+    }
+    if (m.mode === 'defend') { m.mode = 'idle'; g.command(this.fid, { type: 'guard' }); }
+    if (hurt) { m.goal = castle; this.economy(m, true); return; }
+    this.warfare(m, castle);
+    if (m.mode === 'attack' || m.mode === 'gather') { this.economy(m, true); return; }
+    if (this.economy(m, false)) return;
+    if (this.tune.sites && this.sites(m)) return;
+    this.idle(m, castle);
+  }
+
+  /** Vihollisia omien rakennusten lähellä: palauttaa niiden keskipisteen. */
+  private threat(): Vec2 | null {
+    const g = this.game, mine = g.s.buildings.filter((b) => b.side === this.fid);
+    let sx = 0, sy = 0, n = 0;
+    for (const u of g.s.units) {
+      if (u.side === this.fid || u.side < 0 && u.guard !== undefined) continue;
+      if (mine.some((b) => dist(b, u) < 110)) { sx += u.x; sy += u.y; n++; }
+    }
+    for (const o of g.s.factions) if (o.id !== this.fid && o.alive && !o.commander.down && mine.some((b) => dist(b, o.commander) < 80)) { sx += o.commander.x; sy += o.commander.y; n++; }
+    return n >= 1 ? { x: sx / n, y: sy / n } : null;
+  }
+
+  private behind(p: Vec2, home: Vec2, back: number): Vec2 {
+    const d = dist(p, home) || 1;
+    return { x: p.x + (home.x - p.x) / d * Math.min(back, d), y: p.y + (home.y - p.y) / d * Math.min(back, d) };
+  }
+
+  private power(fid: number, near?: Vec2, r = Infinity): number {
+    let v = 0;
+    for (const u of this.game.s.units) if (u.side === fid && u.guard === undefined && (!near || dist(u, near) < r)) v += value(u);
+    return v;
+  }
+
+  /** Hyökkäys, kun oma armeija on selvästi vahvempi kuin kohteen puolustus: ensin kokoontuminen, sitten yhdessä päälle. */
+  private warfare(m: Memory, castle: Building): void {
+    const g = this.game, mine = this.power(this.fid), army = g.army(this.fid).filter((u) => u.guard === undefined);
+    const centre = army.length ? { x: army.reduce((a, u) => a + u.x, 0) / army.length, y: army.reduce((a, u) => a + u.y, 0) / army.length } : castle;
+    if (m.mode === 'gather' || m.mode === 'attack') {
+      const t = g.f(m.target), tc = t?.alive ? g.castleOf(t.id) : null;
+      if (!tc || mine < m.force * 0.4) { this.retreat(m); return; }
+      if (m.mode === 'gather') {
+        const rally = m.rally!, near = army.filter((u) => dist(u, rally) < 45).length;
+        if (near >= army.length * 0.75 || g.s.time - m.since > 70) {
+          m.mode = 'attack';
+          m.force = Math.max(m.force, mine);
+          g.command(this.fid, { type: 'attack', fid: m.target });
+          if (this.style === 'turtle') g.command(this.fid, { type: 'home' }, 'ranged');
+        }
+      }
+      // Komentaja seuraa armeijaa auran reunalla sen takana, ja perääntyy, jos vihollisia tulee lähelle.
+      const c = this.f.commander, danger = g.s.units.some((u) => u.side !== this.fid && u.guard === undefined && dist(u, c) < 32);
+      m.goal = !this.tune.follow || danger ? castle : this.behind(centre, castle, 34);
+      return;
+    }
+    if (g.s.time < this.tune.minTime * (m.waves ? 0.6 : 1) || army.length < Math.min(this.tune.minArmy, g.s.time > 1200 ? 6 : 99)) return;
+    // Kohde: heikoin puolustus suhteessa matkaan.
+    let best = -1, bestScore = Infinity, bestDef = 0;
+    for (const o of g.alive()) {
+      if (o.id === this.fid) continue;
+      const oc = g.castleOf(o.id);
+      if (!oc || !g.reachable(castle, oc)) continue;
+      const towers = g.s.buildings.filter((b) => b.side === o.id && (b.type === 'tower' || b.type === 'castle') && dist(b, oc) < 160).length;
+      const def = this.power(o.id, oc, 170) + towers * 18 + 10;
+      const score = def * (1 + dist(castle, oc) / 1500) * (this.style === 'rush' ? 0.8 : 1);
+      if (score < bestScore) { bestScore = score; best = o.id; bestDef = def; }
+    }
+    // Myöhään pelissä kaikki botit käyvät rohkeammiksi, jotta ottelu ratkeaa.
+    const late = g.s.time > 1200 ? Math.max(0.55, 1 - (g.s.time - 1200) / 1200) : 1;
+    if (best < 0 || mine < bestDef * this.tune.attackRatio * late) return;
+    const tc = g.castleOf(best)!, d = dist(castle, tc);
+    m.mode = 'gather';
+    m.target = best;
+    m.force = mine;
+    m.waves++;
+    m.since = g.s.time;
+    m.rally = g.grid.center(g.grid.nearestPassable(g.grid.index({ x: castle.x + (tc.x - castle.x) * Math.min(0.4, 140 / d), y: castle.y + (tc.y - castle.y) * Math.min(0.4, 140 / d) })));
+    g.command(this.fid, { type: 'move', x: m.rally.x, y: m.rally.y });
+  }
+
+  private retreat(m: Memory): void {
+    m.mode = 'idle';
+    m.force = 0;
+    this.game.command(this.fid, { type: 'guard' });
+  }
+
+  /**
+   * Talous: käy rakennusjärjestystä läpi. Ensimmäiselle askeleelle, johon ei ole varaa, säästetään, mutta
+   * myöhempiä voi tehdä, jos varaa jää yli. Yksi kaukainen rakennuspaikka (kylä) kerrallaan, johon komentaja kävelee.
+   * Palauttaa true, jos komentaja on matkalla rakentamaan.
+   */
+  private economy(m: Memory, stayPut: boolean): boolean {
+    let walking = false, actions = 0, reserve: Cost | null = null;
+    if (m.spot && m.spotType && !stayPut) {
+      // Valittu kaukainen paikka (kylä): kävellään sinne jo ennen kuin varaa on, ja säästetään sitä varten.
+      walking = this.place(m, m.spotType, false, {}) === 'walk';
+      if (!walking && m.spot) {
+        m.goal = m.spotType === 'village' ? m.spot : this.approach(m.spot, this.game.buildRange(this.fid) * 0.7);
+        walking = true;
+        reserve = BUILDINGS[m.spotType].cost;
+      }
+    }
+    for (const step of this.pending()) {
+      if (actions >= 2) break;
+      const r = this.tryStep(m, step, reserve ?? {}, stayPut || walking);
+      if (r === 'done') actions++;
+      else if (r === 'walk') walking = true;
+      else if (r === 'poor' && !reserve) reserve = this.costOf(step);
+      else if (r === 'blocked') this.later(step);
+    }
+    if (!actions && !walking && !reserve) walking = this.extra(m, stayPut);
+    return walking;
+  }
+
+  private costOf(step: string): Cost {
+    const f = this.f;
+    if (step === 'castleUp') return CASTLE_LEVELS[f.castleLevel]?.cost ?? {};
+    if (step === 'range+') return RULES.rangeCost[f.rangeLevel] ?? {};
+    if (step.startsWith('upg:')) return UPGRADES[step.slice(4) as UpgradeId].cost;
+    if (step.startsWith('up:')) return BUILDINGS[step.slice(3) as BuildingType].up ?? {};
+    return BUILDINGS[step as BuildingType].cost;
+  }
+
+  private afford(c: Cost, reserve: Cost) {
+    const f = this.f;
+    return (['gold', 'hammers', 'food', 'mana'] as const).every((k) => f[k] >= (c[k] ?? 0) + (reserve[k] ?? 0));
+  }
+
+  /** Yksi askel: done = tehty, walk = komentaja lähti kävelemään, poor = ei varaa, blocked = ei voi nyt (edellytys puuttuu). */
+  private tryStep(m: Memory, step: string, reserve: Cost, noWalk: boolean): 'done' | 'walk' | 'poor' | 'blocked' {
+    const g = this.game, f = this.f, cost = this.costOf(step);
+    if (step === 'castleUp') return !this.afford(cost, reserve) ? 'poor' : g.castleUp(this.fid) ? 'blocked' : 'done';
+    if (step === 'range+') return !this.afford(cost, reserve) ? 'poor' : g.upgradeRange(this.fid) ? 'blocked' : 'done';
+    if (step.startsWith('upg:')) {
+      if (!g.has(this.fid, 'smithy')) return 'blocked';
+      return !this.afford(cost, reserve) ? 'poor' : g.upgradeTroops(this.fid, step.slice(4) as UpgradeId) ? 'blocked' : 'done';
+    }
+    if (step.startsWith('up:')) {
+      const type = step.slice(3) as BuildingType, d = BUILDINGS[type];
+      const b = g.s.buildings.find((x) => x.side === this.fid && x.type === type && x.lvl < 2 && x.left <= 0);
+      if (!b || (d.upCastle && f.castleLevel < d.upCastle)) return 'blocked';
+      return !this.afford(cost, reserve) ? 'poor' : g.upgradeBuilding(this.fid, b) ? 'blocked' : 'done';
+    }
+    const type = step as BuildingType, d = BUILDINGS[type];
+    if (d.castle && f.castleLevel < d.castle) return 'blocked';
+    if (type === 'village' && (noWalk || !this.tune.walk)) return 'blocked';
+    if (type === 'village' && !m.spot) {
+      // Kylän paikka valitaan heti, ja komentaja lähtee kävelemään; rakennetaan, kun varaa on.
+      const spot = this.site('village');
+      if (!spot) return 'blocked';
+      m.spot = spot;
+      m.spotType = 'village';
+      m.goal = spot;
+      return 'walk';
+    }
+    if (!this.afford(cost, reserve)) return 'poor';
+    const r = this.place(m, type, noWalk, reserve);
+    return r === 'built' ? 'done' : r === 'walk' ? 'walk' : 'blocked';
+  }
+
+  /** Rakennuttaa: valitsee paikan (muistaa sen) ja kävelee tarvittaessa käskyn kantaman sisälle. */
+  private place(m: Memory, type: BuildingType, noWalk: boolean, reserve: Cost): 'built' | 'walk' | 'none' {
+    const g = this.game;
+    if (!this.afford(BUILDINGS[type].cost, reserve)) return 'none';
+    const remembered = m.spotType === type && m.spot;
+    let spot = remembered ? m.spot! : this.site(type, noWalk);
+    if (!spot) return 'none';
+    const why = g.build(this.fid, type, spot);
+    if (!why) { if (remembered) m.spot = null; return 'built'; }
+    if (noWalk || (!why.startsWith('📏') && !why.startsWith('🚶'))) {
+      if (remembered) m.spot = null;
+      return 'none';
+    }
+    m.spot = spot;
+    m.spotType = type;
+    m.goal = type === 'village' ? spot : this.approach(spot, g.buildRange(this.fid) * 0.7);
+    return 'walk';
+  }
+
+  /** Kun suunnitelmassa ei ole tekemistä ja varaa on: lisää tuotantoa, maatiloja, torneja ja kyliä. */
+  private extra(m: Memory, stayPut: boolean): boolean {
+    const g = this.game, f = this.f;
+    if (f.gold < 160) return false;
+    const mine = g.s.buildings.filter((b) => b.side === this.fid);
+    const count = (t: BuildingType) => mine.filter((b) => b.type === t).length;
+    const producers = mine.filter((b) => BUILDINGS[b.type].units).length;
+    let type: BuildingType;
+    if (f.food < 80) type = 'farm';
+    // Hakut ovat usein pullonkaula: puunhakkuu maksaa vain kultaa ja ruokaa.
+    else if (f.hammers < 80 && count('lumber') < 2 + f.castleLevel) type = 'lumber';
+    else if (f.hammers < 60) return false;
+    else if (producers < 3 + f.castleLevel * 2) type = (['barracks', 'range', 'stable', 'barracks', 'hive'] as BuildingType[])[producers % 5];
+    else if (this.tune.walk && !stayPut && this.random() < 0.5) type = 'village';
+    else type = count('tower') < 2 + f.castleLevel ? 'tower' : count('mine') < 3 ? 'mine' : 'farm';
+    return this.place(m, type, stayPut, {}) === 'walk';
+  }
+
+  private approach(p: Vec2, within: number): Vec2 {
+    const c = this.f.commander, d = dist(c, p);
+    if (d <= within) return { x: c.x, y: c.y };
+    return { x: p.x + (c.x - p.x) / d * within, y: p.y + (c.y - p.y) / d * within };
+  }
+
+  private skipped = new Map<string, number>();
+  private later(step: string) { this.skipped.set(step, this.game.s.time + 30); }
+
+  /** Rakennusjärjestyksen tekemättömät askeleet järjestyksessä (enintään 6). */
+  private pending(): string[] {
+    const g = this.game, f = this.f, seen = new Map<string, number>(), out: string[] = [];
+    for (const step of PLANS[this.style]) {
+      if (out.length >= 6) break;
+      const k = (seen.get(step) ?? 0) + 1;
+      seen.set(step, k);
+      if ((this.skipped.get(step) ?? 0) > g.s.time || out.includes(step)) continue;
+      if (step === 'castleUp') { if (f.castleLevel < Math.min(CASTLE_LEVELS.length, k + 1)) out.push(step); continue; }
+      if (step === 'range+') { if (f.rangeLevel < Math.min(RULES.rangeCost.length, k)) out.push(step); continue; }
+      if (step.startsWith('upg:')) { if (!f.upgrades[step.slice(4) as UpgradeId]) out.push(step); continue; }
+      if (step.startsWith('up:')) { if (!g.s.buildings.some((b) => b.side === this.fid && b.type === step.slice(3) && b.lvl >= 2)) out.push(step); continue; }
+      const type = step as BuildingType;
+      const have = g.s.buildings.filter((b) => b.side === this.fid && b.type === type).length;
+      if (have < k && (!BUILDINGS[type].max || have < BUILDINGS[type].max!)) out.push(step);
+    }
+    return out;
+  }
+
+  // ---------- Paikat ----------
+
+  /** Hyvä paikka rakennukselle oman alueen sisältä (kylälle alueen reunalta). */
+  private site(type: BuildingType, noWalk = false): Vec2 | null {
+    const g = this.game, grid = g.grid, s = g.s, castle = g.castleOf(this.fid)!;
+    const homes = s.buildings.filter((b) => b.side === this.fid && (b.type === 'castle' || b.type === 'village'));
+    const enemies = s.buildings.filter((b) => b.side !== this.fid && b.type === 'castle');
+    const nearestEnemy = enemies.sort((a, b) => dist(a, castle) - dist(b, castle))[0];
+    let best: Vec2 | null = null, score = -Infinity;
+    for (let tries = 0; tries < 50; tries++) {
+      let p: Vec2;
+      if (type === 'village') {
+        const a = this.random() * Math.PI * 2, r = RULES.villageGap + 5 + this.random() * 90;
+        const from = homes[Math.floor(this.random() * homes.length)];
+        p = { x: from.x + Math.cos(a) * r, y: from.y + Math.sin(a) * r };
+      } else {
+        const from = homes[Math.floor(this.random() * homes.length)], a = this.random() * Math.PI * 2, r = 28 + this.random() * (RULES.territory - 30);
+        p = { x: from.x + Math.cos(a) * r, y: from.y + Math.sin(a) * r };
+      }
+      const i = grid.index(p);
+      if (!grid.inside(p) || !grid.passable(i)) continue;
+      p = grid.center(i);
+      if (s.buildings.some((b) => dist(b, p) < RULES.spacing)) continue;
+      if (type === 'village') {
+        if (homes.some((b) => dist(b, p) < RULES.villageGap)) continue;
+      } else if (!g.inTerritory(this.fid, p)) continue;
+      if (!g.reachable(castle, p)) continue;
+      if (noWalk && dist(p, g.f(this.fid).commander) > g.buildRange(this.fid) - 2) continue;
+      if (s.buildings.some((b) => b.side !== this.fid && dist(b, p) < 120)) continue;
+      let v = this.random() * 5;
+      const yieldNear = (kind: 'food' | 'hammers', r: number) => {
+        let sum = 0;
+        const rc = Math.ceil(r / 10), n = grid.n, ci = grid.index(p), cx = ci % n, cy = Math.floor(ci / n);
+        for (let y = Math.max(0, cy - rc); y <= Math.min(n - 1, cy + rc); y += 1) for (let x = Math.max(0, cx - rc); x <= Math.min(n - 1, cx + rc); x += 1) {
+          const q = grid.center(y * n + x);
+          if (dist(q, p) <= r) sum += g.cellYield(q)[kind];
+        }
+        return sum;
+      };
+      switch (type) {
+        case 'farm': v += yieldNear('food', 45) * 2; break;
+        case 'lumber': v += yieldNear('hammers', 45) * 2; break;
+        case 'village': {
+          v += yieldNear('food', 50) + yieldNear('hammers', 50);
+          for (const x of s.sites) if (x.kind !== 'treasure' && x.owner !== this.fid && dist(x, p) < RULES.captureRange) v += 40;
+          if (nearestEnemy) v -= Math.max(0, 260 - dist(p, nearestEnemy)) * 0.3;
+          v -= dist(p, castle) * 0.08;
+          break;
+        }
+        case 'mine': v += grid.level(p) * 30; for (const x of s.sites) if (x.kind === 'gold' && dist(x, p) < RULES.captureRange) v += 60; break;
+        case 'tower': v += nearestEnemy ? -dist(p, nearestEnemy) * 0.2 : 0; v += grid.level(p) * 15; break;
+        default: v -= dist(p, castle) * 0.3; if (nearestEnemy) v += (dist(castle, nearestEnemy) - dist(p, nearestEnemy)) * 0.05;
+      }
+      if (v > score) { score = v; best = p; }
+    }
+    return best;
+  }
+
+  // ---------- Joukot ----------
+
+  private chooseProduction(): void {
+    const g = this.game, enemyCav = this.enemyShare('cav'), enemyRanged = this.enemyShare('ranged');
+    const counts = new Map<UnitType, number>();
+    for (const u of g.army(this.fid)) counts.set(u.type, (counts.get(u.type) ?? 0) + 1);
+    for (const b of g.s.buildings) {
+      if (b.side !== this.fid || !BUILDINGS[b.type].units) continue;
+      const options = g.makes(b);
+      let pick = options[0];
+      if (b.type === 'barracks') {
+        if (options.includes('legion') && this.f.gold > 120 && enemyRanged > 0.25) pick = 'legion';
+        else if (enemyCav > 0.3) pick = 'spear';
+        else pick = (counts.get('sword') ?? 0) <= (counts.get('spear') ?? 0) * 2 ? 'sword' : 'spear';
+      } else if (b.type === 'stable') {
+        pick = options.includes('knight') && this.f.gold > 150 ? 'knight' : 'rider';
+      }
+      if (b.make !== pick) g.setMake(this.fid, b, pick);
+    }
+  }
+
+  private enemyShare(group: Group): number {
+    let all = 0, n = 0;
+    for (const u of this.game.s.units) if (u.side >= 0 && u.side !== this.fid) { all++; if (UNITS[u.type].group === group) n++; }
+    return all ? n / all : 0;
+  }
+
+  private chooseFormations(): void {
+    const g = this.game, school = g.school(this.fid), f = this.f;
+    if (school < 1) return;
+    const inf = g.army(this.fid, 'inf').length;
+    const want = inf >= 3 ? (this.enemyShare('ranged') > 0.35 ? 'shieldwall' : 'legion') : 'shieldwall';
+    if (f.formation.inf !== want) g.setFormation(this.fid, 'inf', want);
+    if (school >= 2 && f.formation.cav !== 'wedge') g.setFormation(this.fid, 'cav', 'wedge');
+  }
+
+  /** Kohteet: lähetetään ratsuväki (tai jalkaväki) valtaamaan, komentaja noutaa aarteet. */
+  private sites(m: Memory): boolean {
+    const g = this.game, f = this.f, s = g.s, castle = g.castleOf(this.fid)!;
+    const free = s.sites.filter((x) => x.kind !== 'treasure' && x.owner !== this.fid && g.reachable(castle, x));
+    const group: Group = g.army(this.fid, 'cav').length >= 2 ? 'cav' : 'inf';
+    if (free.length && g.army(this.fid, group).length >= 2) {
+      const target = free.sort((a, b) => dist(a, castle) - dist(b, castle))[0];
+      const guards = s.units.filter((u) => u.guard === target.id).reduce((a, u) => a + value(u), 0);
+      if (this.power(this.fid) > guards * 1.6 + 10) g.command(this.fid, { type: 'move', x: target.x, y: target.y }, group);
+    } else if (f.orders[group].type === 'move' && m.mode === 'idle') g.command(this.fid, { type: 'guard' }, group);
+    const chest = s.sites.find((x) => x.kind === 'treasure' && !x.taken && !s.units.some((u) => u.guard === x.id) && g.reachable(castle, x)
+      && !s.units.some((u) => u.side !== this.fid && dist(u, x) < 70));
+    if (chest && this.tune.walk) { m.goal = { x: chest.x, y: chest.y }; return true; }
+    return false;
+  }
+
+  /** Vapaa-aika: liikkuva kiertää kylien ja kohteiden välillä (kävely kerryttää kokemusta ja manaa). */
+  private idle(m: Memory, castle: Building): void {
+    const g = this.game, f = this.f;
+    if (!this.tune.walk) { m.goal = castle; return; }
+    const stops: Vec2[] = g.s.buildings.filter((b) => b.side === this.fid && (b.type === 'village' || b.type === 'castle' || b.type === 'tower'));
+    for (const x of g.s.sites) if (x.owner === this.fid) stops.push(x);
+    if (!m.goal || dist(f.commander, m.goal) < 6) {
+      m.patrol = (m.patrol + 1) % Math.max(1, stops.length);
+      const p = stops[m.patrol] ?? castle;
+      m.goal = this.style === 'mobile' || this.random() < 0.5 ? { x: p.x + (this.random() - 0.5) * 20, y: p.y + (this.random() - 0.5) * 20 } : castle;
+    }
+  }
+
+  // ---------- Taiat ----------
+
+  private spells(): void {
+    const g = this.game, f = this.f, c = f.commander, s = g.s;
+    if (c.down || f.mana < 12) return;
+    const foes = s.units.filter((u) => u.side !== this.fid && (u.side >= 0 || u.guard === undefined || dist(u, c) < 60) && dist(u, c) < 110);
+    const own = s.units.filter((u) => u.side === this.fid && dist(u, c) < 45);
+    const fighting = own.some((u) => s.time - (u.ft ?? -99) < 3);
+    const tryCast = (id: SpellId, p?: Vec2) => !g.cast(this.fid, id, p);
+    // Parannus: komentaja tai joukot haavoittuneita.
+    const wounded = own.reduce((a, u) => a + ((UNITS[u.type].stats.hp ?? 1) * UNITS[u.type].figs - u.hp), 0);
+    if ((c.hp < g.commanderMaxHp(this.fid) * 0.6 || wounded >= 6) && tryCast('heal')) return;
+    if (foes.length) {
+      // Tihein vihollisrypäs taian kantaman sisällä.
+      const best = (radius: number, range: number) => {
+        let p: Vec2 | null = null, n = 0;
+        for (const a of foes) {
+          if (dist(a, c) > range) continue;
+          const k = foes.filter((b) => dist(a, b) < radius).length;
+          if (k > n) { n = k; p = a; }
+        }
+        return { p, n };
+      };
+      for (const id of ['meteor', 'chainLightning', 'fireball', 'lightning'] as SpellId[]) {
+        const d = SPELLS[id];
+        if (g.whyNotCast(this.fid, id)) continue;
+        const { p, n } = best(d.radius, d.range);
+        if (p && n >= (id === 'lightning' ? 1 : 2) && tryCast(id, { x: p.x, y: p.y })) return;
+      }
+      if (fighting && own.length >= 3) {
+        const archers = foes.some((u) => UNITS[u.type].stats.ranged);
+        if (archers && tryCast('stormWall', { x: own[0].x, y: own[0].y })) return;
+        for (const id of ['summon', 'stoneSkin', 'flamingArrows', 'haste'] as SpellId[]) if (tryCast(id)) return;
+      }
+    }
+  }
+}

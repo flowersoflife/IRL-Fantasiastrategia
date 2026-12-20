@@ -1,0 +1,181 @@
+// Kartan kiinteät osat: rakennukset (valtakunnan värinen pohja, kunto- tai rakennuspalkki), kohteet,
+// alueet (territorio), käskyn kantama ja taian kantama. Joukot piirtää SquadLayer, efektit FxLayer.
+import L from 'leaflet';
+import type { Vec2 } from '../core/geo';
+import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type Game, type Order } from './rules';
+import { SITES } from './scenario';
+import { CELL, TERRAIN } from './terrain';
+import type { GameArea } from '../core/gameArea';
+
+interface Piece { m: L.Marker; key: string }
+
+export interface DrawOpts {
+  /** Kenen alue ja kantama näytetään (null = kaikkien alueet, ei kantamaa). */
+  fid: number | null;
+  /** Rakennuksen paikan valinta käynnissä: alue korostetaan. */
+  placing: boolean;
+  /** Taian kantama (m) komentajan ympärillä, tai 0. */
+  spellRange: number;
+  /** Näytetäänkö käskyn kantama. */
+  showRange: boolean;
+}
+
+export class MapPieces {
+  private readonly layer = L.layerGroup();
+  private readonly areas = L.layerGroup();
+  private readonly buildings = new Map<number, Piece>();
+  private readonly sites = new Map<number, Piece>();
+  private readonly flags = new Map<string, L.Marker>();
+  private areaKey = '';
+  private overlay: L.ImageOverlay | null = null;
+  private readonly range = L.circle([0, 0], { radius: 60, color: '#ffd91a', weight: 2, dashArray: '6 6', fill: false, interactive: false });
+  private readonly spell = L.circle([0, 0], { radius: 60, color: '#c77dff', weight: 2, dashArray: '2 6', fillColor: '#c77dff', fillOpacity: 0.08, interactive: false });
+
+  constructor(private readonly map: L.Map, private readonly ll: (p: Vec2) => L.LatLngTuple) {
+    this.areas.addTo(map);
+    this.layer.addTo(map);
+  }
+
+  clear(): void {
+    this.layer.clearLayers();
+    this.areas.clearLayers();
+    this.buildings.clear();
+    this.sites.clear();
+    this.flags.clear();
+    this.areaKey = '';
+    this.overlay?.remove();
+    this.overlay = null;
+  }
+
+  draw(g: Game, o: DrawOpts): void {
+    const s = g.s, seen = new Set<number>();
+    for (const b of s.buildings) {
+      seen.add(b.id);
+      this.building(g, b);
+    }
+    for (const [id, p] of this.buildings) if (!seen.has(id)) { p.m.remove(); this.buildings.delete(id); }
+    for (const site of s.sites) this.site(g, site);
+    this.drawAreas(g, o);
+    const f = o.fid !== null ? g.f(o.fid) : null;
+    if (f && o.showRange && !f.commander.down && s.phase !== 'over') {
+      this.range.setLatLng(this.ll(f.commander)).setRadius(g.buildRange(f.id));
+      if (!this.layer.hasLayer(this.range)) this.range.addTo(this.layer);
+    } else this.range.remove();
+    if (f && o.spellRange > 0) {
+      this.spell.setLatLng(this.ll(f.commander)).setRadius(o.spellRange);
+      if (!this.layer.hasLayer(this.spell)) this.spell.addTo(this.layer);
+    } else this.spell.remove();
+    this.drawFlags(g, f ? f.orders : null);
+  }
+
+  private building(g: Game, b: Building): void {
+    const d = BUILDINGS[b.type], color = b.side >= 0 ? g.f(b.side).color : MONSTER_COLOR;
+    const max = g.maxHpOf(b), hp = Math.max(0, b.hp / max), wip = b.left > 0;
+    const lvl = b.type === 'castle' ? g.f(b.side).castleLevel : b.lvl;
+    const prog = wip ? 1 - b.left / d.time : hp;
+    const key = `${Math.round(prog * 40)}|${wip ? 1 : 0}|${lvl}|${hp < 0.995 ? 1 : 0}`;
+    let p = this.buildings.get(b.id);
+    if (!p) {
+      const size = b.type === 'castle' ? 46 : b.type === 'village' ? 38 : 34;
+      const m = L.marker(this.ll(b), {
+        icon: L.divIcon({
+          className: `cvb${b.type === 'castle' ? ' castle' : ''}`,
+          html: `<div class="cvb-in" style="--c:${color}"><span>${d.icon}</span><i><b></b></i><sup></sup></div>`,
+          iconSize: [size, size],
+        }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(this.layer);
+      p = { m, key: '' };
+      this.buildings.set(b.id, p);
+    }
+    if (p.key === key) return;
+    p.key = key;
+    const el = p.m.getElement()?.firstElementChild as HTMLElement | null;
+    if (!el) return;
+    el.classList.toggle('wip', wip);
+    const bar = el.querySelector('i')!, fill = bar.firstElementChild as HTMLElement;
+    bar.style.visibility = wip || hp < 0.995 ? 'visible' : 'hidden';
+    fill.style.width = `${Math.round(Math.max(0, Math.min(1, prog)) * 100)}%`;
+    fill.style.background = wip ? '#ffd166' : hp > 0.5 ? '#43d15c' : hp > 0.25 ? '#ffb020' : '#ff4b3e';
+    el.querySelector('sup')!.textContent = lvl > 1 ? String(lvl) : '';
+  }
+
+  private site(g: Game, site: Game['s']['sites'][number]): void {
+    const owner = site.owner >= 0 ? g.f(site.owner).color : '';
+    const guards = g.s.units.reduce((n, u) => n + (u.guard === site.id ? 1 : 0), 0);
+    const cap = site.cap !== undefined && site.hold > 0 && site.cap !== site.owner ? g.f(site.cap).color : '';
+    const hold = cap ? Math.round((site.hold / RULES.captureTime) * 360) : 0;
+    const key = `${owner}|${guards}|${site.taken ? 1 : 0}|${cap}|${Math.round(hold / 30)}`;
+    let p = this.sites.get(site.id);
+    if (!p) {
+      const m = L.marker(this.ll(site), {
+        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in"><span>${SITES[site.kind].icon}</span><em></em></div>`, iconSize: [36, 36] }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(this.layer);
+      p = { m, key: '' };
+      this.sites.set(site.id, p);
+    }
+    if (p.key === key) return;
+    p.key = key;
+    const el = p.m.getElement()?.firstElementChild as HTMLElement | null;
+    if (!el) return;
+    el.style.setProperty('--c', owner || '#d8c59a');
+    el.classList.toggle('owned', !!owner);
+    el.classList.toggle('taken', !!site.taken);
+    el.style.setProperty('--cap', cap || 'transparent');
+    el.style.setProperty('--hold', `${hold}deg`);
+    el.querySelector('em')!.textContent = guards && !site.taken ? `⚔️${guards}` : '';
+  }
+
+  /** Alue: linnan ja kylien ympärillä, joiden lähelle saa rakentaa. Piirretään uudelleen vain, kun kylät muuttuvat. */
+  private drawAreas(g: Game, o: DrawOpts): void {
+    const list = g.s.buildings.filter((b) => (b.type === 'castle' || b.type === 'village') && (o.fid === null || b.side === o.fid));
+    const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',');
+    if (key === this.areaKey) return;
+    this.areaKey = key;
+    this.areas.clearLayers();
+    for (const b of list) {
+      const color = g.f(b.side).color;
+      L.circle(this.ll(b), {
+        radius: RULES.territory, color, weight: o.placing ? 2 : 1, opacity: o.placing ? 0.9 : 0.35,
+        fillColor: color, fillOpacity: o.placing ? 0.14 : 0.06, interactive: false, dashArray: o.placing ? undefined : '4 6',
+      }).addTo(this.areas);
+    }
+  }
+
+  /** 📍-käskyjen paikat. */
+  private drawFlags(g: Game, orders: Record<string, Order> | null): void {
+    const want = new Map<string, Vec2>();
+    if (orders) for (const o of Object.values(orders)) if (o.type === 'move') want.set(`${Math.round(o.x)},${Math.round(o.y)}`, o);
+    for (const [k, m] of this.flags) if (!want.has(k)) { m.remove(); this.flags.delete(k); }
+    for (const [k, p] of want) {
+      if (this.flags.has(k)) continue;
+      this.flags.set(k, L.marker(this.ll(p), { icon: L.divIcon({ className: 'cv-flag', html: '<span>📍</span>', iconSize: [28, 28], iconAnchor: [14, 26] }), interactive: false }).addTo(this.layer));
+    }
+    void g;
+  }
+
+  /** Maaston väritys (☰ → maasto). */
+  terrain(g: Game | null, area: GameArea | null, show: boolean): void {
+    this.overlay?.remove();
+    this.overlay = null;
+    const grid = g?.grid;
+    if (!show || !grid || !area) return;
+    const c = document.createElement('canvas');
+    c.width = c.height = grid.n;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const img = ctx.createImageData(grid.n, grid.n);
+    grid.cells.forEach((type, i) => {
+      const o = ((grid.n - 1 - Math.floor(i / grid.n)) * grid.n + (i % grid.n)) * 4;   // kuvassa pohjoinen on ylhäällä
+      const shade = [1, 0.78, 0.55][grid.relief[i]];   // kukkulat ja vuoret tummempina
+      img.data.set([...TERRAIN[type].color.map((v) => v * shade), 255], o);
+    });
+    ctx.putImageData(img, 0, 0);
+    const half = (grid.n * CELL) / 2;
+    const sw = area.toGeo({ x: -half, y: -half }), ne = area.toGeo({ x: half, y: half });
+    this.overlay = L.imageOverlay(c.toDataURL(), [[sw.lat, sw.lon], [ne.lat, ne.lon]], { opacity: 0.55, className: 'terrain' }).addTo(this.map);
+  }
+}

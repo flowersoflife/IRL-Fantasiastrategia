@@ -10,86 +10,133 @@ vi.mock('./vectorTiles', () => ({ fetchTerrain: async (_: unknown, size: number)
 vi.mock('./relief', async (orig) => ({ ...(await orig<typeof import('./relief')>()), fetchRelief: async (_: unknown, size: number) => new Uint8Array((size / 10) ** 2) }));
 
 const C = { lat: 61, lon: 24 }, area = new GameArea(C, 1000);
-let map: L.Map, view: CampaignView, toasts: string[], now = 0;
-const sheet = () => document.querySelector('.sheet')!;
-const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.sheet .menu-item')];
-const press = (text: string | RegExp) => {
-  const b = buttons().find((x) => (typeof text === 'string' ? x.textContent!.includes(text) : text.test(x.textContent!)));
-  assert.ok(b, `nappi puuttuu: ${text}; näkyvissä: ${buttons().map((x) => x.textContent).join(' | ')}`);
-  assert.ok(!b.disabled, `nappi ei käytössä: ${b.textContent}`);
-  b.click();
+let map: L.Map, view: CampaignView, now = 0;
+const toasts = () => [...document.querySelectorAll('.cv-toast')].map((t) => t.textContent!);
+const btn = (key: string) => {
+  const b = document.querySelector<HTMLElement>(`[data-k="${key}"]`);
+  assert.ok(b, `nappi puuttuu: ${key}; näkyvissä: ${[...document.querySelectorAll<HTMLElement>('[data-k]')].map((x) => x.dataset.k).join(' ')}`);
+  return b;
 };
+const press = (key: string) => btn(key).click();
 const tap = (x: number, y: number) => { const p = area.toGeo({ x, y }); map.fire('click', { latlng: L.latLng(p.lat, p.lon) }); };
-const pass = (seconds: number) => { for (let t = 0; t < seconds; t++) { now += 1000; view.update(C, 5); } };
+const pass = (seconds: number, step = 1) => { for (let t = 0; t < seconds; t += step) { now += step * 1000; view.update(C, 5); } };
 const saved = () => JSON.parse(localStorage.getItem('testi')!) as CampaignState;
 
-beforeEach(async () => {
+async function makeView(mode: 'solo' | 'bots' = 'solo') {
   document.body.innerHTML = '<div id="map"></div><div id="hud"></div>';
-  localStorage.clear();
-  toasts = [];
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
   map = L.map('map').setView([C.lat, C.lon], 17);
-  view = new CampaignView(map, document.getElementById('hud')!, (t) => void toasts.push(t), 'testi');
+  view = new CampaignView(map, document.getElementById('hud')!, 'testi', { mode });
   await view.setArea(area);
+  now += 1000;
   view.update(C, 5);
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
 });
 
-test('linnan perustaminen aukeaa heti, ja rakennusvalikosta saa kasarmin kartalle', () => {
-  assert.match(sheet().textContent!, /Perusta linnasi/);
-  press('missä seison');
+test('asetukset, linnan perustus, rakennusvalikko ja rakennuksen paikka kartalta', async () => {
+  await makeView();
+  assert.ok(document.querySelector('.cv-setup'), 'asetukset näkyvät ennen linnaa');
+  press('n:3');
+  assert.equal(document.querySelectorAll('[data-k^="rr:"]').length, 3, 'kolme vastustajaa');
+  press('found:here');
+  const g = view.game!;
+  assert.equal(g.s.phase, 'play');
+  assert.equal(g.s.factions.length, 4);
+  assert.ok(g.castleOf(0) && g.castleOf(1) && g.castleOf(3), 'kaikilla linna');
   pass(12);
-  assert.match(document.querySelector('.stats')!.textContent!, /🏰 60 /);
-  view.openBuild();
-  assert.equal(buttons().length, 9);
-  press('Kasarmi');
-  tap(0, 200);
-  assert.match(toasts.at(-1)!, /Liian kaukana/);
+  assert.match(document.querySelector('.cv-top')!.textContent!, /💰/);
+  press('a:build');
+  assert.ok(document.querySelector('.cv-build'));
+  assert.equal(document.querySelectorAll('.cv-build [data-k^="b:"]').length, 14);
+  press('b:farm');
+  assert.ok(document.querySelector('.cv-pick'), 'paikan valinta');
+  tap(0, 300);
+  assert.match(toasts().join(' '), /📏/, 'liian kaukana');
   tap(40, 0);
-  assert.match(toasts.at(-1)!, /Kasarmi: rakentaminen aloitettu/);
-  pass(60);
-  const s = saved();
-  assert.ok(s.buildings.some((b) => b.type === 'barracks'));
-  assert.ok(s.units.some((u) => u.type === 'sword'));
-  assert.ok(document.querySelector('.piece.warlord'), 'Gorak näkyy kartalla');
-  assert.match(document.querySelector('.piece.building em')!.textContent!, /Linna/);
+  assert.ok(g.s.buildings.some((b) => b.type === 'farm' && b.side === 0), 'maatila rakenteilla');
+  assert.notOk(document.querySelector('.cv-pick'));
+  pass(6);
+  assert.ok(saved().buildings.some((b) => b.type === 'farm'), 'tallentuu');
+  // Oman rakennuksen napautus avaa sen paneelin.
+  tap(40, 0);
+  assert.ok(document.querySelector('.cv-building'));
 });
 
-test('joukot saavat käskyn valikosta ja kartalta', () => {
-  press('missä seison');
+test('joukoille käsky ja muodostelma, taika', async () => {
+  await makeView();
+  press('n:1');
+  press('found:here');
+  const g = view.game!;
   pass(10);
-  view.openBuild();
-  press('Kasarmi');
-  press('missä seison');
-  pass(40);
-  view.openArmy();
-  press('Puolustakaa linnaa');
-  pass(6);
-  assert.equal(saved().orders.sword.type, 'home');
-  view.openArmy();
-  [...document.querySelectorAll<HTMLButtonElement>('.chip')][1].click();
-  press('Menkää paikkaan');
-  tap(-100, -50);
-  pass(6);
-  const { sword, archer } = saved().orders;
-  assert.ok(sword.type === 'move' && Math.abs(sword.x + 100) < 1 && Math.abs(sword.y + 50) < 1);
-  assert.equal(archer.type, 'home');
-  assert.ok(document.querySelector('.piece.flag'));
-  tap(40, -200);
-  press('Joukot tänne');
-  pass(6);
-  assert.equal(saved().orders.archer.type, 'move');
+  const castle = g.castleOf(0)!;
+  for (let k = 0; k < 3; k++) g.spawn('sword', 0, castle);
+  g.spawn('archer', 0, castle);
+  press('a:army');
+  press('o:attack');
+  assert.equal(g.f(0).orders.inf.type, 'attack');
+  press('g:inf');
+  press('o:home');
+  assert.equal(g.f(0).orders.inf.type, 'home');
+  assert.equal(g.f(0).orders.ranged.type, 'attack');
+  press('f:legion');
+  assert.equal(g.f(0).formation.inf, 'loose', 'legioona lukittu ilman sotakoulua');
+  assert.match(toasts().join(' '), /🔒🏫/);
+  press('o:move');
+  tap(30, 30);
+  const o = g.f(0).orders.inf;
+  assert.ok(o.type === 'move' && Math.abs(o.x - 30) < 1 && Math.abs(o.y - 30) < 1, 'paikka kartalta');
+  assert.equal(g.f(0).orders.ranged.type, 'attack', 'muut ryhmät ennallaan');
+  // Parannus komentajan ympärille.
+  g.f(0).mana = 50;
+  press('a:spells');
+  press('s:heal');
+  assert.ok((g.f(0).spellCd.heal ?? 0) > 0, 'parannus taiottu');
+  // Tulipallo vaatii kohteen kartalta.
+  press('s:fireball');
+  assert.ok(document.querySelector('.cv-pick'));
+  tap(20, 0);
+  assert.ok((g.f(0).spellCd.fireball ?? 0) > 0, 'tulipallo taiottu');
 });
 
-test('uusi peli palaa alkuun ja skenaarion voi valita uudelleen', () => {
-  press('missä seison');
-  pass(12);
-  assert.equal(saved().phase, 'play');
-  view.newGame();
-  assert.match(sheet().textContent!, /Perusta linnasi/);
-  [...document.querySelectorAll<HTMLButtonElement>('.chip')].find((c) => c.textContent === 'Aarteenetsintä')!.click();
-  press('missä seison');
-  pass(6);
-  const s = saved();
-  assert.equal(s.scenario, 'treasure');
-  assert.equal(s.buildings.filter((b) => b.type === 'castle').length, 1);
+test('bottiottelu: kolme bottia, nopeus 16× ja peli etenee', async () => {
+  await makeView('bots');
+  assert.ok(document.querySelector('.cv-bots'), 'ottelun asetukset');
+  assert.equal(document.querySelectorAll('[data-k^="rr:"]').length, 3);
+  press('bots:start');
+  const g = view.game!;
+  assert.equal(g.s.mode, 'bots');
+  assert.equal(g.s.phase, 'play');
+  assert.equal(document.querySelectorAll('.cv-king').length, 3);
+  press('sp:16');
+  const buildings = g.s.buildings.length;
+  for (let k = 0; k < 400 && g.s.time < 120; k++) { now += 100; view.update(null, Infinity); }
+  assert.ok(g.s.time >= 120, `aikaa kului ${g.s.time}`);
+  assert.ok(g.s.buildings.length > buildings + 2, 'botit rakentavat');
+  press('follow');
+  assert.match(btn('follow').textContent!, /👁./u);
+  assert.equal(localStorage.getItem('testi'), null, 'bottiottelua ei tallenneta oman pelin paikalle');
+});
+
+test('vanhan moottorin tallennus ei kaada: uusi peli samalla maastolla', async () => {
+  const n = 100, cells = '4'.repeat(n * n);
+  localStorage.setItem('testi', JSON.stringify({ v: 2, center: C, size: 1000, cells, relief: '0'.repeat(n * n), phase: 'play', commander: { x: 0, y: 0 } }));
+  await makeView();
+  const g = view.game!;
+  assert.equal(g.s.v, 3);
+  assert.equal(g.s.phase, 'setup');
+  assert.equal(g.grid.cells[0], 4, 'maasto säilyi');
+  assert.ok(document.querySelector('.cv-setup'));
+});
+
+test('tallennettu peli jatkuu', async () => {
+  await makeView();
+  press('found:here');
+  pass(5);
+  const id = view.game!.castleOf(0)!.id;
+  await makeView();
+  assert.equal(view.game!.s.phase, 'play');
+  assert.equal(view.game!.castleOf(0)!.id, id);
 });

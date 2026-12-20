@@ -27,7 +27,8 @@ import { Hud } from './ui/hud';
  *   ?peli=koodi  pelikoodi (puuttuessa jatketaan edellistä peliä tai luodaan uusi)
  *   ?sim=1       simulaatio (myös valikosta)
  *   ?verkko=0    ei palvelinta: tornit vain tällä laitteella (kehitys)
- *   ?tila=yksin | moni  strategiapeli örkkejä vastaan (oletus) tai vanha tornimoninpeli (kutsulinkissä aina tila=moni)
+ *   ?tila=yksin | botit | moni  strategiapeli bottivaltakuntia vastaan (oletus), bottiottelu katsottavana
+ *                (botit keskenään saman alueen maastossa) tai vanha tornimoninpeli (kutsulinkissä aina tila=moni)
  */
 const DEFAULT_SIM_START = { lat: 60.4518, lon: 22.2666 }; // simulaation oletus, jos pelialuetta ei ole asetettu
 
@@ -38,6 +39,7 @@ const urlCode = normalizeGameCode(params.get('peli'));
 const mode = params.get('tila');
 // Vanha pelikoodi osoitteessa ei saa viedä huomaamatta tornimoninpeliin, josta strategiapelin rakennukset puuttuvat.
 const solo = mode !== 'moni';
+const bots = mode === 'botit';
 const GAME_ID = solo ? (simulated ? 'yksinpeli-sim' : 'yksinpeli') : urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
 if (!solo) Storage.saveLastGame(GAME_ID);
 if (!solo && urlCode !== GAME_ID) {
@@ -76,10 +78,11 @@ if (tileIndex > 0) mapView.setTileSource(TILE_SOURCES[tileIndex]);
 const needsCompassPermission =
   !simulated && typeof (DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission === 'function';
 
-const hud = new Hud(document.getElementById('hud')!, {
-  build: () => (campaign ? campaign.openBuild() : void buildTower()),
-  army: () => campaign?.openArmy(),
-  recenter: () => mapView.recenter(),
+const hudRoot = document.getElementById('hud')!;
+const hud = new Hud(hudRoot, {
+  build: () => void buildTower(),
+  army: () => undefined,
+  recenter: () => (bots ? fitArea() : mapView.recenter()),
   setAreaHere,
   toggleTeam: () => {
     player.team = player.team === 'red' ? 'blue' : 'red';
@@ -119,8 +122,22 @@ const hud = new Hud(document.getElementById('hud')!, {
     url.searchParams.set('tila', solo ? 'moni' : 'yksin');
     location.href = url.toString();
   },
-}, solo);
-const campaign = solo ? new CampaignView(mapView.map, document.getElementById('hud')!, (t, ms) => hud.showToast(t, ms), `irl-strategia.${GAME_ID}`) : null;
+  toggleBots: () => {
+    const url = new URL(location.href);
+    url.searchParams.set('tila', bots ? 'yksin' : 'botit');
+    location.href = url.toString();
+  },
+}, solo, bots);
+const campaign = solo
+  ? new CampaignView(mapView.map, hudRoot, `irl-strategia.${GAME_ID}`, { mode: bots ? 'bots' : 'solo', bar: hud.slot, fitArea })
+  : null;
+
+// Kehitysversiossa näkymä konsoliin (window.__cv) testausta varten.
+if (import.meta.env.DEV && campaign) (window as unknown as { __cv: CampaignView }).__cv = campaign;
+
+function fitArea() {
+  if (area) mapView.fitArea(area);
+}
 
 async function shareGame() {
   const url = gameLink(GAME_ID);
@@ -140,10 +157,11 @@ function refreshMenu() {
   hud.setMenuLabels(TEAM_NAMES[player.team], TILE_SOURCES[tileIndex].name, simulated, needsCompassPermission && !heading.available);
 }
 
-function applyArea(a: GameArea) {
+function applyArea(a: GameArea, store = true) {
   area = a;
-  Storage.saveArea(GAME_ID, a);
+  if (store) Storage.saveArea(GAME_ID, a);
   mapView.setArea(a);
+  if (bots) mapView.fitArea(a);
   void campaign?.setArea(a);
 }
 
@@ -201,6 +219,8 @@ async function buildTower() {
 
 // --- Kytkennät ---
 if (area) applyArea(area);
+// Bottiottelu ilman tallennettua pelialuetta eikä sijaintia: käytetään oletusaluetta (ei tallenneta oman pelin alueeksi).
+if (bots) setTimeout(() => { if (!area) applyArea(new GameArea(loc.current?.coord ?? DEFAULT_SIM_START, 1000), false); }, 4000);
 towersRepo.subscribe(keys.roomId, (list) => {
   towers = list;
   mapView.setTowers(list, player.id);
@@ -237,7 +257,7 @@ setInterval(() => {
   if (loc.hasFix && cur && net.state === 'online') sync.publishPresence(player.team, cur.coord);
 }, 5000);
 
-if (sim) {
+if (sim && !bots) {
   hud.bindDpad(sim.uiInput);
   mapView.onLongPress((c) => {
     sim!.teleport(c);
@@ -253,13 +273,15 @@ refreshMenu();
 // Näytön päivitys ~10 kertaa sekunnissa: nuoli, tilarivi ja debug.
 setInterval(() => {
   const cur = loc.current;
-  if (cur) mapView.setPlayer(cur.coord, heading.available ? heading.heading : null, cur.accuracy);
+  // Bottiottelussa oma sijainti ei näy eikä kamera seuraa pelaajaa.
+  if (cur && !bots) mapView.setPlayer(cur.coord, heading.available ? heading.heading : null, cur.accuracy);
   campaign?.update(loc.hasFix && cur ? cur.coord : null, cur?.accuracy ?? Infinity);
   const others = sync.otherPlayers();
   mapView.setOtherPlayers(others);
 
   let status: string | null = null;
-  if (!loc.hasFix) status = loc.statusText;
+  if (bots) status = null;
+  else if (!loc.hasFix) status = loc.statusText;
   else if (area && cur && !area.contains(cur.coord)) status = solo ? 'Olet pelialueen ulkopuolella. Uusi alue: ☰ → Aseta pelialue tähän' : 'Olet pelialueen ulkopuolella';
   hud.setStatus(status);
 
