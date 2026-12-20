@@ -1,7 +1,7 @@
 import { assert, test, vi } from 'vitest';
 import { fromLocalMeters } from '../core/geo';
 import { buildGrid, fetchFromOverpass, Grid, joinRings, overpassQuery, T, type OsmElement } from './terrain';
-import { Game, newGame, UNITS } from './rules';
+import { Game, newGame, PLAYER_UNITS, UNITS } from './rules';
 import { Cover, coverOfColor } from '../map/landCover';
 import { tilesFor } from './vectorTiles';
 
@@ -88,8 +88,10 @@ test('joukot kiertävät veden eivätkä koskaan mene siihen', () => {
   run(g, 11);
   const u = g.spawn('sword', 0, { x: -30, y: 0 });
   g.s.buildings = g.s.buildings.map(b => b.type === 'fortress' ? { ...b, x: -240, y: -240 } : b);
+  Object.assign(g.s.warlord, { x: -240, y: -240, goal: { x: -240, y: -240 } });
   g.command({ type: 'move', x: 150, y: -100 });
-  run(g, 500, () => { g.s.nextWave = 1e9; for (const q of g.s.units) assert.ok(g.grid.passable(g.grid.index(q))); });
+  g.s.warlord.gold = -1e9;
+  run(g, 500, () => { for (const q of g.s.units) assert.ok(g.grid.passable(g.grid.index(q))); });
   assert.ok(Math.hypot(u.x - 150, u.y + 100) < 40, 'pääsi perille');
 });
 
@@ -100,27 +102,68 @@ test('puolustamaton linna häviää lopulta', () => {
   assert.equal(g.s.phase, 'lost');
 });
 
-test('armeija voittaa linnakkeen, ja komentaja toipuu linnassa', () => {
+test('rakennukset tuottavat joukkoja itsestään, ja armeija voittaa linnakkeen', () => {
   const g = start();
   g.build('castle', { x: 0, y: 0 });
   g.s.gold = 5000;
-  run(g, 11);
-  assert.equal(g.build('barracks', { x: 40, y: 0 }), null);
-  run(g, 21);
-  for (let i = 0; i < 20; i++) assert.equal(g.train(i % 2 ? 'archer' : 'sword'), null);
-  g.s.commander.hp = 0;
-  g.s.commander.down = true;
+  run(g, 9);
+  for (const [type, x, y] of [['barracks', 40, 0], ['range', -40, 0], ['stable', 0, 40], ['mages', 0, -40], ['barracks', 40, 40]] as const) assert.equal(g.build(type, { x, y }), null);
+  run(g, 110);
+  assert.ok(PLAYER_UNITS.every((t) => g.army(t).length > 0), 'jokaista lajia syntyi');
+  assert.ok(g.army('sword').length <= 12, 'katto pitää');
+  g.command({ type: 'attack' });
+  run(g, 1500);
+  assert.equal(g.s.phase, 'won');
+});
+
+test('käsky koskee vain valittua joukkolajia', () => {
+  const g = start();
+  g.build('castle', { x: 0, y: 0 });
+  g.s.warlord.gold = -1e9;
+  run(g, 9);
+  const sword = g.spawn('sword', 0, { x: 0, y: 0 }), archer = g.spawn('archer', 0, { x: 0, y: 0 });
+  const away = { x: -Math.sign(g.fortress!.x || 1) * 100, y: -Math.sign(g.fortress!.y || 1) * 100 };
+  g.command({ type: 'move', ...away }, 'sword');
+  run(g, 120);
+  assert.ok(Math.hypot(sword.x - away.x, sword.y - away.y) < 40);
+  assert.ok(Math.hypot(archer.x, archer.y) < 60);
+});
+
+test('kaatunut komentaja toipuu vain linnassa', () => {
+  const g = start();
+  g.build('castle', { x: 0, y: 0 });
+  run(g, 9);
+  Object.assign(g.s.commander, { hp: 0, down: true });
   g.moveCommander({ x: 200, y: 200 });
   run(g, 1);
   assert.equal(g.s.commander.down, true);
-  assert.match(g.train('sword') ?? '', /kaatunut/);
+  assert.match(g.build('barracks', { x: 200, y: 180 }) ?? '', /kaatunut/);
   g.moveCommander({ x: 5, y: 0 });
   run(g, 1);
   assert.equal(g.s.commander.down, false);
-  run(g, 160);
-  g.command({ type: 'move', x: g.fortress!.x, y: g.fortress!.y });
-  run(g, 900);
-  assert.equal(g.s.phase, 'won');
+});
+
+test('Gorak liikkuu, rakennuttaa, hyökkää, kaatuu ja palaa', () => {
+  const g = start(), seen: string[] = [];
+  g.build('castle', { x: 0, y: 0 });
+  run(g, 9);
+  g.castle!.hp = 1e9;
+  const w = g.s.warlord, from = { x: w.x, y: w.y };
+  let moved = 0;
+  run(g, 260, () => { moved = Math.max(moved, Math.hypot(w.x - from.x, w.y - from.y)); seen.push(...g.events.splice(0)); assert.ok(g.grid.passable(g.grid.index(w))); });
+  assert.ok(moved > 25);
+  assert.ok(g.s.buildings.filter((b) => b.side === 1).length >= 3);
+  assert.ok(seen.some((e) => /Gorak hyökkää/.test(e)));
+  g.s.units = [];
+  w.hp = 0.1;
+  const archer = g.spawn('archer', 0, w);
+  Object.assign(archer, { x: w.x, y: w.y, hp: 1e6 });
+  g.spawn('archer', 0, w);
+  run(g, 2);
+  assert.equal(w.down, true);
+  g.s.units = [];
+  run(g, 62);
+  assert.equal(w.down, false);
 });
 
 test('tallennettua peliä voi jatkaa', () => {

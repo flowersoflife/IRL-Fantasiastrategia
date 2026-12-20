@@ -2,6 +2,7 @@ import { h } from './dom';
 
 export interface HudActions {
   build(): void;
+  army(): void;
   recenter(): void;
   setAreaHere(): void;
   toggleTeam(): void;
@@ -38,10 +39,11 @@ export class Hud {
   readonly dpad: HTMLElement;
 
   constructor(root: HTMLElement, actions: HudActions, solo: boolean) {
-    const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, solo ? '⚔️ Joukot' : 'Rakenna torni');
+    const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, solo ? '🔨 Rakenna' : 'Rakenna torni');
+    const armyBtn = h('button', { class: 'btn primary army', onclick: () => actions.army() }, '⚔️ Joukot');
     const centerBtn = h('button', { class: 'btn icon', title: 'Keskitä', onclick: () => actions.recenter() }, '◎');
     const menuBtn = h('button', { class: 'btn icon', title: 'Valikko', onclick: () => this.menu.classList.toggle('hidden') }, '☰');
-    const bar = h('div', { class: 'bar' }, centerBtn, buildBtn, menuBtn);
+    const bar = h('div', { class: 'bar' }, centerBtn, buildBtn, ...(solo ? [armyBtn] : []), menuBtn);
 
     this.areaBtn.onclick = () => {
       if (Date.now() < this.areaConfirmUntil) {

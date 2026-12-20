@@ -2,11 +2,12 @@ import L from 'leaflet';
 import { GameArea } from '../core/gameArea';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
-import { BUILDINGS, Game, newGame, RULES, TERRAIN_VERSION, UNITS, type BuildingType, type CampaignState, type UnitType } from './rules';
+import { BUILDINGS, Game, newGame, PLAYER_BUILDINGS, PLAYER_UNITS, RULES, TERRAIN_VERSION, UNITS, WARLORD, type Building, type BuildingType, type CampaignState, type Order, type PlayerUnit } from './rules';
 import { CELL, Grid, TERRAIN } from './terrain';
 import { fetchTerrain } from './vectorTiles';
 
 const STEP = 0.25;
+const ORDER_TEXT: Record<Order['type'], string> = { guard: 'suojaavat sinua', home: 'puolustavat linnaa', attack: 'hyökkäävät örkkien kimppuun', move: 'pitävät valittua paikkaa' };
 
 /**
  * Yksinpeli: yhdistää säännöt (rules.ts) karttaan ja nappeihin.
@@ -22,7 +23,10 @@ export class CampaignView {
   private owed = 0;
   private sinceSave = 0;
   private sinceDraw = 1;
-  private panel: 'none' | 'spot' | 'army' | 'end' | 'error' = 'none';
+  private panel: 'none' | 'spot' | 'army' | 'build' | 'pick' | 'end' | 'error' = 'none';
+  /** Odottaa napautusta kartalle: rakennuksen tai joukkojen paikka. */
+  private pick: ((p: Vec2) => void) | null = null;
+  private who: PlayerUnit | 'all' = 'all';
   private endShown = false;
   private showTerrain = false;
 
@@ -32,7 +36,7 @@ export class CampaignView {
   private readonly markers = new Map<number, L.Marker>();
   private readonly range = L.circle([0, 0], { radius: 60, color: '#ffd91a', weight: 2, dashArray: '6 6', fill: false, interactive: false });
   private readonly spot = L.circleMarker([0, 0], { radius: 11, color: '#fff', weight: 3, fillColor: '#ffd91a', fillOpacity: 0.6, interactive: false });
-  private readonly rally = L.marker([0, 0], { icon: L.divIcon({ className: 'piece', html: '<span>🚩</span>', iconSize: [30, 30] }), interactive: false });
+  private readonly flags = new Map<string, L.Marker>();
   private overlay: L.ImageOverlay | null = null;
 
   private readonly stats = h('div', { class: 'stats hidden' });
@@ -86,7 +90,7 @@ export class CampaignView {
       if (ticket !== this.loading) return;
       this.begin(new Game(newGame(area.center, area.sizeMeters, grid.cells)));
       const top = grid.shares().slice(0, 4).map((s) => `${s.name} ${Math.round(s.share * 100)} %`).join(', ');
-      this.toast(`Maasto: ${top}. Napauta karttaa läheltäsi ja perusta linna.`, 8000);
+      this.toast(`Maasto: ${top}. Aloita perustamalla linna.`, 7000);
     } catch (e) {
       if (ticket !== this.loading) return;
       console.warn('Maaston haku epäonnistui', e);
@@ -110,6 +114,7 @@ export class CampaignView {
     this.close();
     this.drawTerrain();
     this.save();
+    if (game.s.phase === 'setup') this.openBuild();
   }
 
   private clearGame(): void {
@@ -117,7 +122,8 @@ export class CampaignView {
     for (const m of this.markers.values()) m.remove();
     this.markers.clear();
     this.shotLayer.clearLayers();
-    this.rally.remove();
+    for (const m of this.flags.values()) m.remove();
+    this.flags.clear();
     this.overlay?.remove();
     this.overlay = null;
     this.stats.classList.add('hidden');
@@ -130,7 +136,7 @@ export class CampaignView {
     const { center, size } = g.s, cells = g.grid.cells;
     this.clearGame();
     this.begin(new Game(newGame(center, size, cells)));
-    this.toast('Uusi taistelu! Napauta karttaa läheltäsi ja perusta linna.', 5000);
+    this.toast('Uusi taistelu!', 3000);
   }
 
   toggleTerrain(): void {
@@ -218,12 +224,16 @@ export class CampaignView {
     const s = g.s, seen = new Set<number>();
     for (const b of s.buildings) {
       const d = BUILDINGS[b.type];
-      this.piece(b.id, b, b.left > 0 ? '🏗️' : d.icon, b.hp / d.hp, `building side${b.side}`, 44);
+      this.piece(b.id, b, b.left > 0 ? '🏗️' : d.icon, b.hp / d.hp, `building side${b.side}`, 46, d.name);
       seen.add(b.id);
     }
     for (const u of s.units) {
       this.piece(u.id, u, UNITS[u.type].icon, u.hp / UNITS[u.type].hp, `unit side${u.side}`, 26);
       seen.add(u.id);
+    }
+    if (!s.warlord.down) {
+      this.piece(-1, s.warlord, WARLORD.icon, s.warlord.hp / WARLORD.hp, 'warlord side1', 42, WARLORD.name);
+      seen.add(-1);
     }
     for (const [id, m] of this.markers) {
       if (seen.has(id)) continue;
@@ -232,21 +242,33 @@ export class CampaignView {
     }
     this.range.setLatLng(this.ll(s.commander)).setRadius(g.buildRange);
     this.range.setStyle({ opacity: this.hasFix && !s.commander.down && !g.over ? 0.9 : 0 });
-    if (s.order.type === 'move') this.rally.setLatLng(this.ll(s.order)).addTo(this.layer);
-    else this.rally.remove();
+    const spots = new Map<string, { p: Vec2; icons: string }>();
+    for (const type of PLAYER_UNITS) {
+      const o = s.orders[type];
+      if (o.type !== 'move' || !g.army(type).length) continue;
+      const key = `${Math.round(o.x)},${Math.round(o.y)}`, flag = spots.get(key) ?? { p: o, icons: '' };
+      flag.icons += UNITS[type].icon;
+      spots.set(key, flag);
+    }
+    for (const [key, m] of this.flags) if (!spots.has(key)) { m.remove(); this.flags.delete(key); }
+    for (const [key, { p }] of spots) {
+      if (this.flags.has(key)) continue;
+      this.flags.set(key, L.marker(this.ll(p), { icon: L.divIcon({ className: 'piece flag', html: '<span>🚩</span>', iconSize: [30, 30] }), interactive: false }).addTo(this.layer));
+    }
 
-    const wave = s.phase === 'play' ? ` · 👹 ${s.wave + 1}. aalto ${clock(s.nextWave - s.time)}` : '';
+    const w = s.warlord, alarm = s.phase !== 'play' ? '' : w.down ? ` · ${WARLORD.icon} poissa ${clock(w.back - s.time)}` : w.force > 0 ? ` · ${WARLORD.icon} hyökkää!` : '';
     const castle = g.castle ? `🏰 ${Math.ceil(g.castle.hp)} · ` : '';
-    this.stats.textContent = `💰 ${Math.floor(s.gold)} · ${castle}${s.commander.down ? '☠️ linnaan!' : `❤️ ${Math.ceil(s.commander.hp)}`} · ⚔️ ${g.army().length}${wave}`;
+    this.stats.textContent = `💰 ${Math.floor(s.gold)}${s.phase === 'play' ? ` (+${g.income}/s)` : ''} · ${castle}${s.commander.down ? '☠️ linnaan!' : `❤️ ${Math.ceil(s.commander.hp)}`} · ⚔️ ${g.army().length}${alarm}`;
+    this.stats.classList.toggle('alarm', s.phase === 'play' && w.force > 0);
     this.stats.classList.remove('hidden');
     for (const r of this.refreshers) r();
   }
 
-  private piece(id: number, p: Vec2, icon: string, hp: number, cls: string, size: number): void {
+  private piece(id: number, p: Vec2, icon: string, hp: number, cls: string, size: number, name = ''): void {
     let m = this.markers.get(id);
     if (!m) {
       m = L.marker(this.ll(p), {
-        icon: L.divIcon({ className: `piece ${cls}`, html: '<span></span><i><b></b></i>', iconSize: [size, size] }),
+        icon: L.divIcon({ className: `piece ${cls}`, html: `<span></span><i><b></b></i>${name ? `<em>${name}</em>` : ''}`, iconSize: [size, size] }),
         interactive: false,
       }).addTo(this.layer);
       this.markers.set(id, m);
@@ -282,6 +304,7 @@ export class CampaignView {
 
   private close(): void {
     this.panel = 'none';
+    this.pick = null;
     this.refreshers = [];
     this.spot.remove();
     this.sheet.classList.add('hidden');
@@ -315,43 +338,132 @@ export class CampaignView {
     const g = this.game;
     if (!g || !this.area || this.panel === 'end' || this.panel === 'error') return;
     const p = this.area.toLocal(c);
+    if (!g.grid.inside(p)) return this.pick ? this.toast('Paikka on pelialueen ulkopuolella', 2500) : this.close();
+    if (this.pick) return this.pick(p);
     this.close();
-    if (!g.grid.inside(p)) return;
+    const hit = g.s.buildings.filter((b) => Math.hypot(b.x - p.x, b.y - p.y) < 18).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
     this.panel = 'spot';
-    this.spot.setLatLng([c.lat, c.lon]).addTo(this.layer);
-
-    const info = g.grid.info(p);
-    const pace = info.speed === 0 ? 'ei pääse läpi' : info.speed > 1 ? 'joukot kulkevat nopeasti' : info.speed < 1 ? 'joukot kulkevat hitaasti' : 'joukot kulkevat normaalisti';
-    const title = h('b', {}, '');
+    this.mark(hit ?? p);
+    const title = h('b', {}, ''), text = h('p', {}, '');
     this.refreshers.push(() => {
-      title.textContent = `${info.name[0].toUpperCase()}${info.name.slice(1)} · ${Math.round(Math.hypot(p.x - g.s.commander.x, p.y - g.s.commander.y))} m sinusta`;
+      if (hit) [title.textContent, text.textContent] = this.describe(g, hit);
+      else {
+        const info = g.grid.info(p);
+        title.textContent = `${info.name[0].toUpperCase()}${info.name.slice(1)} · ${Math.round(Math.hypot(p.x - g.s.commander.x, p.y - g.s.commander.y))} m sinusta`;
+        text.textContent = info.speed === 0 ? 'Joukot eivät pääse tästä' : `Joukot kulkevat tässä ${info.speed > 1 ? 'nopeasti' : info.speed < 1 ? 'hitaasti' : 'normaalisti'}`;
+      }
     });
-    const build = (type: BuildingType, text: string) => {
-      const d = BUILDINGS[type];
-      return this.button(`${d.icon} ${d.name}${d.cost ? ` · ${d.cost} 💰` : ''} – ${text}`, () => this.gpsProblem() ?? g.whyNotBuild(type, p), () => {
-        const error = g.build(type, p);
-        if (!error) this.close();
-        this.report(error, `${d.name}: rakentaminen aloitettu`);
-      }, true);
-    };
-    const items = g.castle
-      ? [
-          build('tower', 'ampuu lähestyviä'),
-          build('barracks', 'kouluttaa joukkoja'),
-          this.button('🚩 Joukot tänne', () => (g.army().length ? null : 'Sinulla ei ole vielä joukkoja'), () => {
-            g.command({ type: 'move', ...p });
-            this.close();
-            this.toast('Joukot lähtevät matkaan', 2000);
-          }),
-        ]
-      : [build('castle', 'tuottaa kultaa, ja taistelu alkaa')];
-    this.fill(this.closeButton(), title, h('p', {}, pace), ...items);
+    const here = { x: (hit ?? p).x, y: (hit ?? p).y };
+    const items: HTMLElement[] = [];
+    if (g.castle) {
+      items.push(this.button(hit?.side === 1 ? '⚔️ Hyökätkää tähän' : '🚩 Joukot tänne', () => this.noArmy(g), () => this.order(g, { type: 'move', ...here }, 'all'), true));
+    }
+    if (!hit) items.push(this.button(g.castle ? '🔨 Rakenna tähän…' : '🏰 Perusta linna tähän', null, () => (g.castle ? this.openBuild(p) : this.place(g, 'castle', p)), !g.castle));
+    this.fill(this.closeButton(), title, text, ...items);
     for (const r of this.refreshers) r();
+  }
+
+  private describe(g: Game, b: Building): [string, string] {
+    const d = BUILDINGS[b.type], title = `${d.icon} ${d.name} · kunto ${Math.max(0, Math.ceil(b.hp))}/${d.hp}`;
+    if (!g.s.buildings.includes(b)) return [`${d.icon} ${d.name}`, 'Tuhoutunut'];
+    if (b.left > 0) return [title, `Valmistuu ${clock(b.left)} päästä`];
+    if (!d.unit) return [title, d.info[0].toUpperCase() + d.info.slice(1)];
+    const n = g.producedBy(b);
+    return [title, `${UNITS[d.unit].plural} ${n}/${d.cap}${n < d.cap! ? `, seuraava ${clock(d.every! - b.train)} päästä` : ', täynnä: uusi syntyy, kun joku kaatuu'}`];
+  }
+
+  private mark(p: Vec2): void {
+    this.spot.setLatLng(this.ll(p)).addTo(this.layer);
+  }
+
+  private noArmy(g: Game): string | null {
+    return g.army().length ? null : 'Sinulla ei ole vielä joukkoja. Rakenna ensin esimerkiksi kasarmi.';
+  }
+
+  // ---------- Rakentaminen ----------
+
+  /** Rakennusvalikko. Jos paikka on jo valittu, valinta rakentaa heti, muuten paikka kysytään kartalta. */
+  openBuild(at?: Vec2): void {
+    const g = this.game;
+    if (!g) return this.toast('Peli ei ole vielä alkanut');
+    if (this.panel === 'end') return;
+    if (this.panel === 'build' && !at && g.castle) return this.close();
+    this.close();
+    this.panel = 'build';
+    if (at) this.mark(at);
+    const choose = (type: BuildingType) => (at ? this.place(g, type, at) : this.askPlace(g, type));
+    if (!g.castle) {
+      this.fill(
+        h('b', {}, '🏰 Perusta linnasi'),
+        h('p', {}, 'Linna tuottaa kultaa, jolla rakennat kasarmeja ja muita rakennuksia. Ne tuottavat joukkoja itsestään, ja sinä käsket joukkoja. Voitat, kun örkkilinnake on tuhottu.'),
+        this.button('Perusta linna tähän, missä seison', () => this.gpsProblem(), () => this.placeHere(g, 'castle'), true),
+        this.button('Valitse paikka kartalta', () => this.gpsProblem(), () => this.askPlace(g, 'castle'))
+      );
+      for (const r of this.refreshers) r();
+      return;
+    }
+    const items = PLAYER_BUILDINGS.map((type) => {
+      const d = BUILDINGS[type];
+      const note = d.unit ? ` (${d.every} s välein, enintään ${d.cap})` : '';
+      return this.button(`${d.icon} ${d.name} · ${d.cost} 💰 – ${d.info}${note}`, () => {
+        if (at) return this.gpsProblem() ?? g.whyNotBuild(type, at);
+        return g.s.commander.down ? 'Komentaja on kaatunut. Kävele linnaan toipumaan.' : g.s.gold < d.cost ? `Kulta ei riitä (${d.cost})` : null;
+      }, () => choose(type), true);
+    });
+    const upgrade = this.button('', () => g.whyNotUpgrade(), () => this.report(g.upgradeRange(), `Käskysi kantaa nyt ${g.buildRange} m`));
+    const label = upgrade.firstChild!;
+    this.refreshers.push(() => {
+      const cost = RULES.rangeCost[g.s.rangeLevel];
+      label.textContent = cost === undefined ? `📯 Käskyn kantama ${g.buildRange} m` : `📯 Rakenna kauempaa: ${g.buildRange} → ${RULES.buildRange[g.s.rangeLevel + 1]} m · ${cost} 💰`;
+    });
+    this.fill(this.closeButton(), h('b', {}, '🔨 Mitä rakennetaan?'), ...items, upgrade);
+    for (const r of this.refreshers) r();
+  }
+
+  private askPlace(g: Game, type: BuildingType): void {
+    const d = BUILDINGS[type];
+    this.close();
+    this.panel = 'pick';
+    this.pick = (p) => this.place(g, type, p);
+    this.fill(
+      this.closeButton(),
+      h('b', {}, `${d.icon} ${d.name}`),
+      h('p', {}, 'Napauta karttaa keltaisen ympyrän sisältä.'),
+      this.button('Rakenna tähän, missä seison', () => this.gpsProblem(), () => this.placeHere(g, type), true)
+    );
+  }
+
+  private place(g: Game, type: BuildingType, p: Vec2): void {
+    const error = this.gpsProblem() ?? g.build(type, p);
+    if (error) return this.toast(error, 3000);
+    this.close();
+    this.toast(`${BUILDINGS[type].name}: rakentaminen aloitettu`, 2500);
+  }
+
+  /** Komentajan kohdalle tai lähimpään vapaaseen kohtaan sen vieressä. */
+  private placeHere(g: Game, type: BuildingType): void {
+    const c = g.s.commander;
+    for (const d of [0, 12, 25, 38, 50]) {
+      for (let k = 0; k < (d ? 12 : 1); k++) {
+        const p = { x: c.x + Math.cos((k * Math.PI) / 6) * d, y: c.y + Math.sin((k * Math.PI) / 6) * d };
+        if (!g.whyNotBuild(type, p)) return this.place(g, type, p);
+      }
+    }
+    this.place(g, type, { x: c.x, y: c.y });
   }
 
   private gpsProblem(): string | null {
     if (!this.hasFix) return 'Sijaintia ei ole vielä';
     return this.accuracy > 50 ? `Sijainti liian epätarkka (±${Math.round(this.accuracy)} m)` : null;
+  }
+
+  // ---------- Joukkojen käskyt ----------
+
+  private order(g: Game, order: Order, who: PlayerUnit | 'all'): void {
+    g.command(order, who);
+    this.close();
+    const name = who === 'all' ? 'Joukot' : UNITS[who].plural;
+    this.toast(`${name}: ${order.type === 'move' ? 'matkalla valittuun paikkaan' : ORDER_TEXT[order.type]}`, 2500);
   }
 
   openArmy(): void {
@@ -361,33 +473,40 @@ export class CampaignView {
     if (this.panel === 'end') return;
     this.close();
     this.panel = 'army';
-    const title = h('b', {}, '');
+    const chips = h('div', { class: 'chips' });
+    for (const who of ['all', ...PLAYER_UNITS] as const) {
+      const chip = h('button', { class: 'chip', onclick: () => { this.who = who; for (const r of this.refreshers) r(); } });
+      this.refreshers.push(() => {
+        const n = who === 'all' ? g.army().length : g.army(who).length;
+        chip.textContent = who === 'all' ? `Kaikki ${n}` : `${UNITS[who].icon} ${n}`;
+        chip.classList.toggle('on', this.who === who);
+      });
+      chips.append(chip);
+    }
+    const title = h('b', {}, ''), now = h('p', {}, '');
     this.refreshers.push(() => {
-      const queue = g.s.buildings.reduce((n, b) => n + b.queue.length, 0);
-      title.textContent = `Joukot ${g.army().length}/${RULES.maxUnits}${queue ? ` · koulutuksessa ${queue}` : ''}`;
+      title.textContent = this.who === 'all' ? '⚔️ Käske kaikkia joukkoja' : `${UNITS[this.who].icon} Käske: ${UNITS[this.who].plural.toLowerCase()}`;
+      const kinds = this.who === 'all' ? PLAYER_UNITS.filter((t) => g.army(t).length) : [this.who];
+      now.textContent = kinds.map((t) => `${UNITS[t].plural} ${ORDER_TEXT[g.s.orders[t].type]}`).join(', ');
     });
-    const train = (type: UnitType, text: string) => this.button(`${UNITS[type].icon} ${UNITS[type].name} · ${UNITS[type].cost} 💰 – ${text}`, () => g.whyNotTrain(type), () => {
-      const error = g.train(type);
-      if (error) this.toast(error);
-    }, true);
-    const upgrade = this.button('', () => g.whyNotUpgrade(), () => this.report(g.upgradeRange(), `Käskysi kantaa nyt ${g.buildRange} m`));
-    const label = upgrade.firstChild!;
-    this.refreshers.push(() => {
-      const cost = RULES.rangeCost[g.s.rangeLevel];
-      label.textContent = cost === undefined ? `📯 Käskyn kantama ${g.buildRange} m` : `📯 Käskyn kantama ${g.buildRange} → ${RULES.buildRange[g.s.rangeLevel + 1]} m · ${cost} 💰`;
-    });
+    const none = () => (this.who === 'all' || g.army(this.who).length ? this.noArmy(g) : `${UNITS[this.who].plural} puuttuvat vielä`);
+    const give = (text: string, order: Order, primary = false) => this.button(text, none, () => this.order(g, order, this.who), primary);
     this.fill(
-      this.closeButton(), title,
-      train('sword', 'kestävä, lähitaistelu'), train('archer', 'ampuu kaukaa'),
-      this.button('🛡️ Suojatkaa minua', () => (g.army().length ? null : 'Sinulla ei ole vielä joukkoja'), () => {
-        g.command({ type: 'guard' });
-        this.close();
-        this.toast('Joukot seuraavat sinua', 2000);
-      }),
-      upgrade,
-      h('p', {}, 'Lähetä joukot muualle napauttamalla karttaa.')
+      this.closeButton(), title, chips, now,
+      give('⚔️ Hyökätkää örkkien rakennuksiin', { type: 'attack' }, true),
+      this.button('🚩 Menkää paikkaan… (napauta karttaa)', none, () => this.askTarget(g), true),
+      give('🛡️ Seuratkaa ja suojatkaa minua', { type: 'guard' }),
+      give('🏰 Puolustakaa linnaa', { type: 'home' })
     );
     for (const r of this.refreshers) r();
+  }
+
+  private askTarget(g: Game): void {
+    const who = this.who;
+    this.close();
+    this.panel = 'pick';
+    this.pick = (p) => this.order(g, { type: 'move', ...p }, who);
+    this.fill(this.closeButton(), h('b', {}, `🚩 ${who === 'all' ? 'Kaikki joukot' : UNITS[who].plural}`), h('p', {}, 'Napauta karttaa siitä, minne haluat ne.'));
   }
 
   private showEnd(g: Game): void {
@@ -396,7 +515,7 @@ export class CampaignView {
     const won = g.s.phase === 'won';
     this.fill(
       h('b', {}, won ? '🏆 Voitto! Örkkilinnake on tuhottu.' : '💀 Linnasi tuhoutui.'),
-      h('p', {}, `Aika ${clock(g.s.time)}, hyökkäysaaltoja ${g.s.wave}, kaadettuja vihollisia ${g.s.kills}.`),
+      h('p', {}, `Aika ${clock(g.s.time)}, Gorakin hyökkäyksiä ${g.s.warlord.attacks}, kaadettuja vihollisia ${g.s.kills}.`),
       this.button('Uusi taistelu samalla alueella', null, () => this.restart(), true)
     );
   }
@@ -411,7 +530,7 @@ function load(key: string): CampaignState | null {
   try {
     const s = JSON.parse(localStorage.getItem(key) ?? 'null') as CampaignState | null;
     const n = s ? Math.round(s.size / CELL) : 0;
-    return s && s.v === 1 && typeof s.cells === 'string' && s.cells.length === n * n ? s : null;
+    return s && s.v === 2 && typeof s.cells === 'string' && s.cells.length === n * n ? s : null;
   } catch {
     return null;
   }

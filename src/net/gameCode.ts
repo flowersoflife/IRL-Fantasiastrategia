@@ -19,6 +19,7 @@ export function gameLink(code: string, href = location.href): string {
   const url = new URL(href);
   url.search = '';
   url.hash = '';
+  url.searchParams.set('tila', 'moni');
   url.searchParams.set('peli', code);
   return url.toString();
 }

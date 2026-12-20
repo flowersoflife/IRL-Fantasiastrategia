@@ -7,7 +7,6 @@ const KEYS = {
   player: 'tornipeli.player',
   sim: 'tornipeli.sim',
   lastGame: 'tornipeli.lastGame',
-  solo: 'irl-strategia.solo',
 };
 
 function read<T>(key: string): T | null {
@@ -43,9 +42,6 @@ export const Storage = {
 
   loadLastGame: () => read<string>(KEYS.lastGame),
   saveLastGame: (code: string) => write(KEYS.lastGame, code),
-
-  loadSolo: () => read<boolean>(KEYS.solo),
-  saveSolo: (v: boolean) => write(KEYS.solo, v),
 
   loadSim: () => read<boolean>(KEYS.sim) ?? false,
   saveSim: (v: boolean) => write(KEYS.sim, v),

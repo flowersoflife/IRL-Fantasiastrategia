@@ -27,7 +27,7 @@ import { Hud } from './ui/hud';
  *   ?peli=koodi  pelikoodi (puuttuessa jatketaan edellistä peliä tai luodaan uusi)
  *   ?sim=1       simulaatio (myös valikosta)
  *   ?verkko=0    ei palvelinta: tornit vain tällä laitteella (kehitys)
- *   ?tila=yksin | moni  yksinpeli örkkejä vastaan tai moninpeli; muuten viimeksi valittu (kutsulinkki = moninpeli)
+ *   ?tila=yksin | moni  strategiapeli örkkejä vastaan (oletus) tai vanha tornimoninpeli (kutsulinkissä aina tila=moni)
  */
 const DEFAULT_SIM_START = { lat: 60.4518, lon: 22.2666 }; // simulaation oletus, jos pelialuetta ei ole asetettu
 
@@ -36,8 +36,8 @@ const simulated = params.has('sim') ? params.get('sim') !== '0' : Storage.loadSi
 
 const urlCode = normalizeGameCode(params.get('peli'));
 const mode = params.get('tila');
-const solo = mode === 'yksin' || (mode !== 'moni' && !urlCode && (Storage.loadSolo() ?? true));
-Storage.saveSolo(solo);
+// Vanha pelikoodi osoitteessa ei saa viedä huomaamatta tornimoninpeliin, josta strategiapelin rakennukset puuttuvat.
+const solo = mode !== 'moni';
 const GAME_ID = solo ? (simulated ? 'yksinpeli-sim' : 'yksinpeli') : urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
 if (!solo) Storage.saveLastGame(GAME_ID);
 if (!solo && urlCode !== GAME_ID) {
@@ -77,7 +77,8 @@ const needsCompassPermission =
   !simulated && typeof (DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission === 'function';
 
 const hud = new Hud(document.getElementById('hud')!, {
-  build: () => (campaign ? campaign.openArmy() : void buildTower()),
+  build: () => (campaign ? campaign.openBuild() : void buildTower()),
+  army: () => campaign?.openArmy(),
   recenter: () => mapView.recenter(),
   setAreaHere,
   toggleTeam: () => {

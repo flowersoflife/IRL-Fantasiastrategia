@@ -107,7 +107,7 @@ describe('pelikoodi', () => {
     expect(normalizeGameCode(' AbC-12 ')).toBe('abc-12');
     expect(normalizeGameCode('a/#')).toBeNull();
     expect(normalizeGameCode(null)).toBeNull();
-    expect(gameLink('abc123', 'https://x.fi/peli/?sim=1#k')).toBe('https://x.fi/peli/?peli=abc123');
+    expect(gameLink('abc123', 'https://x.fi/peli/?sim=1#k')).toBe('https://x.fi/peli/?tila=moni&peli=abc123');
   });
 });
 

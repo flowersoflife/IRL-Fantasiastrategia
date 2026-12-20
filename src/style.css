@@ -83,3 +83,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
   background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(70,40,10,.38) 100%);
   mix-blend-mode: multiply;
 }
+
+/* Rakennukset ja päällikkö: oma pohja ja nimi, jotta ne erottuvat kartan taloista */
+.piece.building { border-radius: 12px; border: 3px solid var(--hp); box-sizing: border-box; background: #f6e7c1; box-shadow: 0 2px 6px rgba(0,0,0,.45); }
+.piece.building span { font-size: 26px; }
+.piece.building.side1, .piece.warlord { background: #4b1f1a; }
+.piece.warlord { border-radius: 50%; border: 3px solid #ffb020; box-sizing: border-box; box-shadow: 0 0 10px rgba(255, 90, 30, .9); z-index: 5; }
+.piece.warlord span { font-size: 25px; }
+.piece em { position: absolute; top: calc(100% + 5px); left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
+  font: bold 11px Georgia, "Noto Serif", serif; color: #fff4d6; background: rgba(35, 24, 14, .82); padding: 1px 6px; border-radius: 6px; }
+.stats.alarm { border-color: #ff4b3e; background: rgba(95, 20, 12, .92); }
+.btn.primary.army { background: #8a4b22; }
+.solo .bar { gap: 8px; }
+.solo .btn.primary { font-size: 16px; padding: 0 4px; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid #b98a3c; border-radius: 999px; padding: 8px 12px; background: none; color: #ffe9b8; font-size: 15px; }
+.chip.on { background: #b98a3c; color: #23180e; font-weight: 700; }
