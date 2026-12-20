@@ -33,6 +33,19 @@ src/
 public/      manifest, service worker (tiilet välimuistiin), ikoni
 ```
 
+## Yksinpeli (örkkejä vastaan)
+
+Oletustila. Vaihto valikosta tai osoitteella `?tila=yksin` / `?tila=moni`. Kutsulinkki (`?peli=`) avaa aina moninpelin.
+
+- Pelialueen maasto haetaan OpenStreetMapin tiedoista (OpenFreeMapin vektoritiilet, varalla Overpass) ja muutetaan 10 m ruudukoksi: tie ja polku nopeuttavat joukkoja,
+  pelto, metsä, suo ja oja hidastavat, metsä suojaa, ja vesi ja talot estävät kulun. Korkeuseroja ei vielä huomioida.
+- Pelaaja on komentaja. Linna, kasarmi ja torni rakennetaan käskyn kantaman sisälle, ja kantamaa voi kehittää.
+- Joukot suojaavat komentajaa tai menevät käskettyyn paikkaan. Kaatunut komentaja toipuu kävelemällä linnaan.
+- Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Voitto: örkkilinnake tuhottu. Tappio: linna tuhoutuu.
+- Sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
+
+`src/campaign/`: `terrain.ts` (maasto, reitinhaku), `vectorTiles.ts` (maaston haku), `rules.ts` (säännöt, tila pelkkää JSONia), `campaignView.ts` (kartta ja napit).
+
 ## Moninpeli
 
 Pelit erotetaan linkin pelikoodilla: `...?peli=abc123`. Ilman koodia jatketaan edellistä peliä tai luodaan

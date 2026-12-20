@@ -1,4 +1,5 @@
 import './style.css';
+import { CampaignView } from './campaign/campaignView';
 import { GameArea } from './core/gameArea';
 import { bearingDegrees, distanceMeters } from './core/geo';
 import { Player } from './game/player';
@@ -26,6 +27,7 @@ import { Hud } from './ui/hud';
  *   ?peli=koodi  pelikoodi (puuttuessa jatketaan edellistä peliä tai luodaan uusi)
  *   ?sim=1       simulaatio (myös valikosta)
  *   ?verkko=0    ei palvelinta: tornit vain tällä laitteella (kehitys)
+ *   ?tila=yksin | moni  yksinpeli örkkejä vastaan tai moninpeli; muuten viimeksi valittu (kutsulinkki = moninpeli)
  */
 const DEFAULT_SIM_START = { lat: 60.4518, lon: 22.2666 }; // simulaation oletus, jos pelialuetta ei ole asetettu
 
@@ -33,9 +35,12 @@ const params = new URLSearchParams(location.search);
 const simulated = params.has('sim') ? params.get('sim') !== '0' : Storage.loadSim();
 
 const urlCode = normalizeGameCode(params.get('peli'));
-const GAME_ID = urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
-Storage.saveLastGame(GAME_ID);
-if (urlCode !== GAME_ID) {
+const mode = params.get('tila');
+const solo = mode === 'yksin' || (mode !== 'moni' && !urlCode && (Storage.loadSolo() ?? true));
+Storage.saveSolo(solo);
+const GAME_ID = solo ? (simulated ? 'yksinpeli-sim' : 'yksinpeli') : urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
+if (!solo) Storage.saveLastGame(GAME_ID);
+if (!solo && urlCode !== GAME_ID) {
   const u = new URL(location.href);
   u.searchParams.set('peli', GAME_ID);
   history.replaceState(null, '', u);
@@ -43,7 +48,8 @@ if (urlCode !== GAME_ID) {
 
 let area: GameArea | null = Storage.loadArea(GAME_ID);
 const player = Player.loadOrCreate();
-const offline = params.get('verkko') === '0';
+// Yksinpelissä sijaintia ei lähetetä pelipalvelimelle.
+const offline = solo || params.get('verkko') === '0';
 // Palvelimella peli näkyy vain pelikoodista johdettuna tunnisteena, ja viestit ovat salattuja.
 const keys = await deriveGameKeys(GAME_ID);
 const net: PubSub = offline ? new MemoryBroker().client() : new EncryptedPubSub(new MqttPubSub(), keys.key);
@@ -69,7 +75,7 @@ const needsCompassPermission =
   !simulated && typeof (DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission === 'function';
 
 const hud = new Hud(document.getElementById('hud')!, {
-  build: buildTower,
+  build: () => (campaign ? campaign.openArmy() : void buildTower()),
   recenter: () => mapView.recenter(),
   setAreaHere,
   toggleTeam: () => {
@@ -101,13 +107,21 @@ const hud = new Hud(document.getElementById('hud')!, {
   newGame: () => {
     location.href = gameLink(newGameCode());
   },
-});
+  toggleTerrain: () => campaign?.toggleTerrain(),
+  toggleMode: () => {
+    const url = new URL(location.href);
+    url.searchParams.delete('peli');
+    url.searchParams.set('tila', solo ? 'moni' : 'yksin');
+    location.href = url.toString();
+  },
+}, solo);
+const campaign = solo ? new CampaignView(mapView.map, document.getElementById('hud')!, (t, ms) => hud.showToast(t, ms), `irl-strategia.${GAME_ID}`) : null;
 
 async function shareGame() {
   const url = gameLink(GAME_ID);
   try {
     if (navigator.share) {
-      await navigator.share({ title: 'IRL-tornipeli', text: `Liity peliin ${GAME_ID}`, url });
+      await navigator.share({ title: 'IRL-Fantasiastrategia', text: `Liity peliin ${GAME_ID}`, url });
       return;
     }
     await navigator.clipboard.writeText(url);
@@ -125,6 +139,7 @@ function applyArea(a: GameArea) {
   area = a;
   Storage.saveArea(GAME_ID, a);
   mapView.setArea(a);
+  void campaign?.setArea(a);
 }
 
 /** Asettaa pelialueen ja jakaa sen kaikille saman pelin pelaajille. */
@@ -139,7 +154,7 @@ function setAreaHere() {
   if (!loc.hasFix || !cur) return hud.showToast('Ei sijaintia vielä');
   if (cur.accuracy > 50) return hud.showToast(`Sijainti liian epätarkka (±${Math.round(cur.accuracy)} m). Odota hetki.`);
   createArea(cur.coord);
-  hud.showToast('Pelialue asetettu kaikille: 1 km × 1 km ympärilläsi');
+  if (!solo) hud.showToast('Pelialue asetettu kaikille: 1 km × 1 km ympärilläsi');
 }
 
 /** Uudessa pelissä alue luodaan ensimmäisen pelaajan ympärille, kun palvelimelta on varmistettu, ettei aluetta vielä ole. */
@@ -147,7 +162,7 @@ function maybeAutoArea() {
   const cur = loc.current;
   if (area || !sync.areaSynced || !loc.hasFix || !cur || cur.accuracy > 50) return;
   createArea(cur.coord);
-  hud.showToast('Uusi peli: pelialue luotiin ympärillesi (1 km × 1 km). Jaa linkki muille ☰-valikosta.', 6000);
+  if (!solo) hud.showToast('Uusi peli: pelialue luotiin ympärillesi (1 km × 1 km). Jaa linkki muille ☰-valikosta.', 6000);
 }
 
 async function buildTower() {
@@ -234,12 +249,13 @@ refreshMenu();
 setInterval(() => {
   const cur = loc.current;
   if (cur) mapView.setPlayer(cur.coord, heading.available ? heading.heading : null, cur.accuracy);
+  campaign?.update(loc.hasFix && cur ? cur.coord : null, cur?.accuracy ?? Infinity);
   const others = sync.otherPlayers();
   mapView.setOtherPlayers(others);
 
   let status: string | null = null;
   if (!loc.hasFix) status = loc.statusText;
-  else if (area && cur && !area.contains(cur.coord)) status = 'Olet pelialueen ulkopuolella';
+  else if (area && cur && !area.contains(cur.coord)) status = solo ? 'Olet pelialueen ulkopuolella. Uusi alue: ☰ → Aseta pelialue tähän' : 'Olet pelialueen ulkopuolella';
   hud.setStatus(status);
 
   const lines = [

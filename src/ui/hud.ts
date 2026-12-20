@@ -11,6 +11,8 @@ export interface HudActions {
   calibrate(delta: number | null): void;
   shareGame(): void;
   newGame(): void;
+  toggleTerrain(): void;
+  toggleMode(): void;
 }
 
 /**
@@ -35,8 +37,8 @@ export class Hud {
   private areaConfirmUntil = 0;
   readonly dpad: HTMLElement;
 
-  constructor(root: HTMLElement, actions: HudActions) {
-    const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, 'Rakenna torni');
+  constructor(root: HTMLElement, actions: HudActions, solo: boolean) {
+    const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, solo ? '⚔️ Joukot' : 'Rakenna torni');
     const centerBtn = h('button', { class: 'btn icon', title: 'Keskitä', onclick: () => actions.recenter() }, '◎');
     const menuBtn = h('button', { class: 'btn icon', title: 'Valikko', onclick: () => this.menu.classList.toggle('hidden') }, '☰');
     const bar = h('div', { class: 'bar' }, centerBtn, buildBtn, menuBtn);
@@ -76,8 +78,16 @@ export class Hud {
       h('button', { onclick: () => actions.calibrate(null) }, '0')
     );
     const debugBtn = h('button', { class: 'menu-item', onclick: () => this.debug.classList.toggle('hidden') }, 'Debug-tiedot');
-    this.menu.append(this.shareBtn, this.areaBtn, this.teamBtn, this.tilesBtn, this.compassBtn, this.simBtn, debugBtn, this.newGameBtn, calib);
+    const modeBtn = h('button', { class: 'menu-item', onclick: () => actions.toggleMode() }, solo ? 'Vaihda moninpeliin (tornit)' : 'Vaihda yksinpeliin (örkit)');
+    const terrainBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleTerrain(); } }, 'Näytä tai piilota maasto');
+    this.menu.append(
+      ...(solo ? [terrainBtn] : [this.shareBtn, this.teamBtn]),
+      this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, debugBtn, modeBtn,
+      ...(solo ? [] : [this.newGameBtn]), calib
+    );
+    this.netBadge.classList.toggle('hidden', solo);
 
+    root.classList.toggle('solo', solo);
     this.dpad = this.buildDpad();
     root.append(this.netBadge, this.status, this.toast, this.debug, this.menu, this.dpad, bar);
   }
@@ -130,7 +140,7 @@ export class Hud {
 
   /** Yhteyden tila vasemmassa yläkulmassa: vihreä = yhteys, keltainen = yhdistetään, punainen = poikki. */
   setNet(state: 'connecting' | 'online' | 'offline', text: string): void {
-    this.netBadge.className = `net ${state}`;
+    this.netBadge.className = `net ${state}${this.netBadge.classList.contains('hidden') ? ' hidden' : ''}`;
     this.netBadge.textContent = text;
   }
 
