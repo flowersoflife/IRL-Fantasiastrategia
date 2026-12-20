@@ -1,0 +1,238 @@
+// Pelin sisältö: rodut, rakennukset, joukot, taiat, päivitykset, muodostelmat ja tasapainoluvut.
+// Tilastot Kingdoms of Magicin data.js- ja spells.js-tiedostoista, muunnettuna reaaliaikaan:
+// yksi joukko = figs hahmoa, hp on osumapisteet hahmoa kohden, range ja speed metreinä ja m/s.
+// Kaikki tasapainoon liittyvät luvut ovat tässä tiedostossa, jotta niitä on helppo säätää simulaattorin avulla.
+import type { Stats } from './combat';
+import type { FigureKind, FormationId } from './visualTypes';
+
+export type Resource = 'gold' | 'hammers' | 'food' | 'mana';
+export type Cost = Partial<Record<Resource, number>>;
+export const RESOURCES: Record<Resource, { icon: string; name: string }> = {
+  gold: { icon: '💰', name: 'kulta' }, hammers: { icon: '🔨', name: 'hakut' }, food: { icon: '🌾', name: 'ruoka' }, mana: { icon: '🔮', name: 'mana' },
+};
+export const RESOURCE_IDS = Object.keys(RESOURCES) as Resource[];
+/** Hinta symboleina: "60💰 40🔨". */
+export const costText = (c: Cost) => RESOURCE_IDS.filter((k) => c[k]).map((k) => `${Math.round(c[k]!)}${RESOURCES[k].icon}`).join(' ');
+
+// ---------- Rodut ----------
+
+export type RaceId = 'human' | 'orc' | 'elf';
+export interface RaceDef {
+  name: string; leader: string; leaderIcon: string; color: string; info: string;
+  /** Kullan tulon kerroin. */
+  gold: number;
+  /** Joukkojen koulutusajan kerroin. */
+  train: number;
+  /** Ampuvien kantaman kerroin. */
+  range: number;
+  /** Metsä ei hidasta. */
+  forest: boolean;
+  /** Joukkojen kuvakkeet ja hahmot rodun mukaan. */
+  look: Partial<Record<UnitType, { icon: string; name: string; kind?: FigureKind }>>;
+}
+export const RACES: Record<RaceId, RaceDef> = {
+  human: {
+    name: 'Ihmiset', leader: 'Aldric', leaderIcon: '🤴', color: '#2563eb', info: '+15 % kultaa', gold: 1.15, train: 1, range: 1, forest: false, look: {},
+  },
+  orc: {
+    name: 'Örkit', leader: 'Gorak', leaderIcon: '👺', color: '#dc2626', info: 'joukot valmistuvat 15 % nopeammin', gold: 1, train: 0.85, range: 1, forest: false,
+    look: {
+      spear: { icon: '👹', name: 'Örkkikeihäs', kind: 'orc' }, sword: { icon: '👹', name: 'Örkkisoturi', kind: 'orc' }, legion: { icon: '🛡️', name: 'Örkkikilpi', kind: 'orc' },
+      rider: { icon: '🐺', name: 'Susiratsastaja', kind: 'wolf' }, knight: { icon: '🐗', name: 'Karjuratsastaja', kind: 'wolf' }, archer: { icon: '🏹', name: 'Örkkijousi' },
+    },
+  },
+  elf: {
+    name: 'Haltiat', leader: 'Sylvaria', leaderIcon: '🧝‍♀️', color: '#16a34a', info: 'jouset kantavat 15 % kauemmas, metsä ei hidasta', gold: 1, train: 1, range: 1.15, forest: true,
+    look: { sword: { icon: '🧝', name: 'Haltiasoturi' }, archer: { icon: '🏹', name: 'Haltiajousi' }, rider: { icon: '🦌', name: 'Hirviratsastaja' } },
+  },
+};
+export const RACE_IDS = Object.keys(RACES) as RaceId[];
+
+// ---------- Joukot ----------
+
+export type UnitType =
+  | 'spear' | 'sword' | 'legion' | 'archer' | 'rider' | 'knight' | 'mage' | 'catapult' | 'wasp' | 'elemental'
+  | 'goblin' | 'orc' | 'wolf' | 'ogre' | 'rainbow' | 'dragon';
+/** Käskyryhmät: joukot käsketään ryhmittäin. */
+export type Group = 'inf' | 'ranged' | 'cav' | 'magic' | 'siege' | 'air';
+export const GROUPS: Record<Group, { icon: string; name: string }> = {
+  inf: { icon: '🛡️', name: 'Jalkaväki' }, ranged: { icon: '🏹', name: 'Jouset' }, cav: { icon: '🐎', name: 'Ratsuväki' },
+  magic: { icon: '🧙', name: 'Maagit' }, siege: { icon: '🪨', name: 'Piiritys' }, air: { icon: '🐝', name: 'Lentäjät' },
+};
+export const GROUP_IDS = Object.keys(GROUPS) as Group[];
+
+export interface UnitDef {
+  name: string; icon: string; kom: string; kind: FigureKind; group: Group;
+  stats: Stats; figs: number;
+  /** Kantama (m): lähitaistelijoilla iskuetäisyys. */
+  range: number; speed: number; cost: Cost;
+  /** Koulutusaika (s) ja montako rakennus pitää elossa. */
+  every: number; cap: number;
+  /** Tappopalkkio kultana ja kokemuksena. */
+  reward: number;
+  shield?: boolean; fly?: boolean;
+  /** Katapultti: roiskesäde (m), kerroin rakennuksiin ja pienin kantama. */
+  splash?: number; siege?: number; minRange?: number;
+  /** Hyökkäysväli kerrottuna (katapultti lataa hitaasti). */
+  reload?: number;
+  /** Iskee ensin: lähitaistelun ensimmäinen isku +1 hyökkäys. */
+  firstStrike?: boolean;
+  /** Myrkky: panssari ei auta. */
+  venom?: boolean;
+}
+const U = (d: UnitDef) => d;
+export const UNITS: Record<UnitType, UnitDef> = {
+  spear: U({ name: 'Keihäsmies', icon: '🔱', kom: 'Spearman', kind: 'spear', group: 'inf', stats: { atk: 1, def: 2, hits: 1, hp: 1, vsHorse: 2, sb: { per: 3, def: 1 } }, figs: 6, range: 9, speed: 2.6, cost: { food: 8, gold: 4 }, every: 12, cap: 6, reward: 6, shield: true }),
+  sword: U({ name: 'Miekkamies', icon: '🗡️', kom: 'Heavy Infantry', kind: 'sword', group: 'inf', stats: { atk: 2, def: 2, armor: 1, hits: 1, hp: 1, sb: { per: 3, atk: 1, def: 1 } }, figs: 6, range: 9, speed: 2.5, cost: { food: 10, gold: 8 }, every: 14, cap: 6, reward: 9, shield: true }),
+  legion: U({ name: 'Legioonalainen', icon: '🦅', kom: 'Legioneer', kind: 'legion', group: 'inf', stats: { atk: 1, def: 3, armor: 1, hits: 1, hp: 1, sb: { per: 3, def: 1, armor: 1 } }, figs: 6, range: 9, speed: 2.4, cost: { food: 12, gold: 12, hammers: 4 }, every: 16, cap: 6, reward: 11, shield: true, firstStrike: true }),
+  archer: U({ name: 'Jousimies', icon: '🏹', kom: 'Archer', kind: 'archer', group: 'ranged', stats: { atk: 1, def: 0, ranged: 1, hits: 1, hp: 1 }, figs: 6, range: 45, speed: 2.6, cost: { food: 8, gold: 6 }, every: 15, cap: 5, reward: 7 }),
+  rider: U({ name: 'Ratsumies', icon: '🐎', kom: 'Horseman', kind: 'rider', group: 'cav', stats: { atk: 1, def: 1, hits: 1, hp: 2, horse: true, sb: { per: 3, atk: 1 } }, figs: 3, range: 10, speed: 5, cost: { food: 12, gold: 10 }, every: 18, cap: 4, reward: 10 }),
+  knight: U({ name: 'Ritari', icon: '🏇', kom: 'Knight', kind: 'knight', group: 'cav', stats: { atk: 3, def: 3, armor: 3, hits: 1, hp: 2, horse: true, sb: { per: 2, atk: 1, def: 1, armor: 1 } }, figs: 3, range: 10, speed: 4.4, cost: { food: 16, gold: 28, hammers: 10 }, every: 26, cap: 3, reward: 25 }),
+  mage: U({ name: 'Taistelumaagi', icon: '🧙', kom: 'Battlemage', kind: 'mage', group: 'magic', stats: { atk: 0, def: 0, sp: 1, hits: 2, hp: 1, resist: 1 }, figs: 2, range: 40, speed: 2.3, cost: { food: 6, mana: 8 }, every: 25, cap: 3, reward: 15 }),
+  catapult: U({ name: 'Katapultti', icon: '🪨', kom: 'Catapult', kind: 'catapult', group: 'siege', stats: { atk: 0, def: 0, ranged: 2, hits: 1, hp: 4, dmg: 2 }, figs: 1, range: 110, speed: 1.5, cost: { gold: 40, hammers: 60, food: 5 }, every: 35, cap: 2, reward: 20, splash: 9, siege: 3, minRange: 20, reload: 2.2 }),
+  wasp: U({ name: 'Jättiampiainen', icon: '🐝', kom: 'Giant Wasp', kind: 'wasp', group: 'air', stats: { atk: 1, def: 1, hits: 1, hp: 1 }, figs: 6, range: 8, speed: 6, cost: { food: 6, mana: 2, gold: 3 }, every: 14, cap: 4, reward: 6, fly: true, venom: true }),
+  elemental: U({ name: 'Maaelementaali', icon: '🗿', kom: 'Earth Elemental', kind: 'elemental', group: 'inf', stats: { atk: 2, def: 5, armor: 2, hits: 1, hp: 2 }, figs: 3, range: 10, speed: 2.2, cost: {}, every: 0, cap: 0, reward: 0 }),
+  // Hirviöt (Kingdomsin MONSTER_UNITS): vartioivat kohteita, kuuluvat kaikkien vihollisiin.
+  goblin: U({ name: 'Goblin', icon: '👺', kom: 'Goblin', kind: 'goblin', group: 'inf', stats: { atk: 1, def: 1, hits: 1, hp: 1, sb: { per: 3, atk: 1 } }, figs: 6, range: 9, speed: 2.6, cost: {}, every: 0, cap: 0, reward: 5 }),
+  orc: U({ name: 'Örkkisoturi', icon: '👹', kom: 'Orc Warrior', kind: 'orc', group: 'inf', stats: { atk: 2, def: 1, armor: 1, hits: 1, hp: 1, sb: { per: 3, atk: 1, def: 1 } }, figs: 6, range: 9, speed: 2.4, cost: {}, every: 0, cap: 0, reward: 8 }),
+  wolf: U({ name: 'Susiratsastaja', icon: '🐺', kom: 'Wolf Rider', kind: 'wolf', group: 'cav', stats: { atk: 3, def: 1, hits: 2, hp: 1, horse: true }, figs: 3, range: 9, speed: 4.6, cost: {}, every: 0, cap: 0, reward: 8 }),
+  ogre: U({ name: 'Ogre', icon: '🧌', kom: 'Ogre', kind: 'ogre', group: 'inf', stats: { atk: 5, def: 2, armor: 2, hits: 2, dmg: 2, hp: 4 }, figs: 1, range: 11, speed: 1.8, cost: {}, every: 0, cap: 0, reward: 30 }),
+  rainbow: U({ name: 'Sateenkaariratsastaja', icon: '🌈', kom: 'Rainbow Rider', kind: 'rainbow', group: 'air', stats: { atk: 2, def: 2, armor: 2, hits: 1, hp: 1, horse: true }, figs: 3, range: 10, speed: 5, cost: {}, every: 0, cap: 0, reward: 20, fly: true }),
+  dragon: U({ name: 'Lohikäärme', icon: '🐉', kom: 'Dragon', kind: 'dragon', group: 'air', stats: { atk: 8, def: 5, armor: 3, resist: 6, hits: 1, dmg: 2, hp: 12 }, figs: 1, range: 14, speed: 3, cost: {}, every: 0, cap: 0, reward: 120, fly: true, splash: 10 }),
+};
+export const MONSTERS: UnitType[] = ['goblin', 'orc', 'wolf', 'ogre', 'rainbow', 'dragon'];
+
+// ---------- Rakennukset ----------
+
+export type BuildingType =
+  | 'castle' | 'village' | 'farm' | 'lumber' | 'mine' | 'barracks' | 'range' | 'stable' | 'mages'
+  | 'workshop' | 'hive' | 'smithy' | 'warschool' | 'circle' | 'tower';
+/** Keruu: rakennus kerää ruutujen tuoton säteeltään (all = ruoka ja hakut). */
+export interface Gather { radius: number; kind: 'all' | 'food' | 'hammers'; mult: number }
+export interface BuildingDef {
+  name: string; icon: string; info: string; cost: Cost; hp: number; time: number; stats: Stats; range?: number;
+  /** Tuotettavat joukot tason mukaan: units[0] tasolla 1, units[1] lisäksi tasolla 2. */
+  units?: UnitType[][];
+  income?: number; gather?: Gather;
+  /** Tason 2 hinta ja vaadittu linnan taso. */
+  up?: Cost; upCastle?: number;
+  /** Vaadittu linnan taso rakentamiseen. */
+  castle?: number;
+  /** Enintään näin monta. */
+  max?: number;
+}
+const shooter = (ranged: number, hits: number, def: number, armor: number): Stats => ({ atk: 0, def, armor, ranged, hits });
+export const BUILDINGS: Record<BuildingType, BuildingDef> = {
+  castle: { name: 'Linna', icon: '🏰', info: 'päämaja: kerää, tuottaa kultaa ja ampuu. Menetys = häviö', cost: {}, hp: 60, time: 8, stats: shooter(1, 3, 3, 2), range: 60, income: 1.5, gather: { radius: 60, kind: 'all', mult: 1 }, max: 1 },
+  village: { name: 'Kylä', icon: '🏘️', info: 'vain komentaja paikan päällä: kerää ja laajentaa aluetta', cost: { gold: 60, hammers: 40 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, income: 0.5, gather: { radius: 50, kind: 'all', mult: 1 } },
+  farm: { name: 'Maatila', icon: '🌾', info: 'ruokaa pelloilta ja vedestä', cost: { gold: 30, hammers: 20 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'food', mult: 1.5 } },
+  lumber: { name: 'Puunhakkuu', icon: '🪓', info: 'hakkuja metsästä, kukkuloilta ja vuorilta', cost: { gold: 40, food: 10 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'hammers', mult: 1.5 } },
+  mine: { name: 'Kultakaivos', icon: '⛏️', info: 'kultaa: enemmän kukkulalla, vuorella ja kultasuonella', cost: { gold: 50, hammers: 60 }, hp: 10, time: 12, stats: { atk: 0, def: 2, armor: 1 }, income: 1, max: 3 },
+  barracks: { name: 'Kasarmi', icon: '⛺', info: 'keihäsmiehet ja miekkamiehet, tasolla 2 legioonalaiset', cost: { gold: 60, hammers: 50 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, units: [['spear', 'sword'], ['legion']], up: { gold: 80, hammers: 80 }, upCastle: 2 },
+  range: { name: 'Ampumarata', icon: '🎯', info: 'jousimiehet', cost: { gold: 70, hammers: 60 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, units: [['archer']] },
+  stable: { name: 'Ratsutalli', icon: '🐴', info: 'ratsumiehet, tasolla 2 ritarit', cost: { gold: 90, hammers: 70 }, hp: 15, time: 16, stats: { atk: 0, def: 1 }, units: [['rider'], ['knight']], up: { gold: 120, hammers: 100 }, upCastle: 2 },
+  mages: { name: 'Velhotorni', icon: '🔮', info: 'taistelumaagit (tarvitsevat manaa)', cost: { gold: 110, hammers: 90 }, hp: 12, time: 20, stats: { atk: 0, def: 1, resist: 2 }, units: [['mage']] },
+  workshop: { name: 'Piirityspaja', icon: '⚙️', info: 'katapultit: kauas, roiske, tuhoavat rakennuksia', cost: { gold: 120, hammers: 140 }, hp: 14, time: 20, stats: { atk: 0, def: 1 }, units: [['catapult']], castle: 2 },
+  hive: { name: 'Hyönteispesä', icon: '🪺', info: 'jättiampiaiset: lentävät veden ja metsän yli, myrkky ohittaa panssarin', cost: { gold: 80, hammers: 40, mana: 10 }, hp: 10, time: 16, stats: { atk: 0, def: 1 }, units: [['wasp']] },
+  smithy: { name: 'Paja', icon: '⚒️', info: 'joukkojen päivitykset', cost: { gold: 80, hammers: 80 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, max: 1 },
+  warschool: { name: 'Sotakoulu', icon: '🏫', info: 'muodostelmat: kilpimuuri ja legioona, tasolla 2 kiila', cost: { gold: 90, hammers: 90 }, hp: 12, time: 16, stats: { atk: 0, def: 1 }, up: { gold: 100, hammers: 80 }, upCastle: 2, max: 1 },
+  circle: { name: 'Kutsupiiri', icon: '🌀', info: 'kutsutaiat, taiat latautuvat 25 % nopeammin', cost: { gold: 90, hammers: 60, mana: 20 }, hp: 10, time: 18, stats: { atk: 0, def: 1, resist: 2 }, max: 1 },
+  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas kukkulalta', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
+};
+/** Rakennukset, jotka komentaja voi rakennuttaa linnan jälkeen, valikon järjestyksessä. */
+export const BUILD_MENU: BuildingType[] = ['village', 'farm', 'lumber', 'mine', 'barracks', 'range', 'stable', 'mages', 'hive', 'workshop', 'smithy', 'warschool', 'circle', 'tower'];
+
+/** Linnan tasot: hinta seuraavaan tasoon, kestävyyskerroin, lisätulo ja keruusäteen kasvu. */
+export const CASTLE_LEVELS = [
+  { name: 'Linna', cost: {} as Cost, hp: 1, income: 0, radius: 0 },
+  { name: 'Linnoitus', cost: { gold: 150, hammers: 150 } as Cost, hp: 1.5, income: 1, radius: 15 },
+  { name: 'Kuninkaanlinna', cost: { gold: 250, hammers: 250, mana: 20 } as Cost, hp: 2, income: 2, radius: 30 },
+];
+
+// ---------- Komentaja, tasot ja taiat ----------
+
+export const COMMANDER: Stats & { hp: number; range: number; regen: number; speed: number } = { atk: 2, def: 2, armor: 1, hits: 2, hp: 12, range: 10, regen: 1 / 15, speed: 1.4 };
+/** Kokemusrajat tasoille 1–6. Kävely 10 m = 1 kokemus. */
+export const XP_LEVELS = [0, 60, 160, 320, 550, 850];
+/** Komentajan läsnäolo: omat joukot tämän säteen sisällä saavat +1 hyökkäys ja +1 puolustus. */
+export const AURA = { range: 35, atk: 1, def: 1 };
+
+export type SpellId = 'fireball' | 'heal' | 'stoneSkin' | 'lightning' | 'flamingArrows' | 'haste' | 'stormWall' | 'summon' | 'chainLightning' | 'meteor';
+/**
+ * level = komentajan taso, jolla taika aukeaa. range = kantama komentajasta (0 = komentajan ympärille),
+ * radius = vaikutusalue, time = kesto. circle = vaatii kutsupiirin.
+ */
+export interface SpellDef { name: string; icon: string; school: string; info: string; level: number; mana: number; cooldown: number; range: number; radius: number; time?: number; circle?: boolean; kind: 'damage' | 'buff' | 'zone' | 'summon' }
+export const SPELLS: Record<SpellId, SpellDef> = {
+  fireball: { name: 'Tulipallo', icon: '☄️', school: 'Tuli', info: 'taikaisku jokaiseen viholliseen alueella', level: 1, mana: 20, cooldown: 20, range: 70, radius: 22, kind: 'damage' },
+  heal: { name: 'Parannus', icon: '💚', school: 'Vesi', info: 'parantaa omat joukot ja komentajan alueella', level: 1, mana: 15, cooldown: 30, range: 0, radius: 40, kind: 'buff' },
+  stoneSkin: { name: 'Kivinahka', icon: '🪨', school: 'Maa', info: '+1 panssari omille joukoille 30 s', level: 2, mana: 15, cooldown: 40, range: 0, radius: 40, time: 30, kind: 'buff' },
+  lightning: { name: 'Salama', icon: '⚡', school: 'Ilma', info: 'iskee kahteen viholliseen, panssari ei auta', level: 2, mana: 12, cooldown: 12, range: 80, radius: 18, kind: 'damage' },
+  flamingArrows: { name: 'Liekkinuolet', icon: '🔥', school: 'Tuli', info: 'omat ampujat osuvat helpommin 30 s', level: 3, mana: 12, cooldown: 40, range: 0, radius: 50, time: 30, kind: 'buff' },
+  haste: { name: 'Kiire', icon: '💨', school: 'Ilma', info: 'omat joukot liikkuvat 50 % nopeammin 20 s', level: 3, mana: 15, cooldown: 45, range: 0, radius: 40, time: 20, kind: 'buff' },
+  stormWall: { name: 'Myrskymuuri', icon: '🌪️', school: 'Ilma', info: 'nuolet eivät juuri osu alueella oleviin omiin 30 s', level: 4, mana: 20, cooldown: 60, range: 60, radius: 35, time: 30, kind: 'zone' },
+  summon: { name: 'Maaelementaali', icon: '🗿', school: 'Maa', info: 'kutsuu maaelementaalin 90 s (kutsupiiri: kaksi)', level: 3, mana: 30, cooldown: 90, range: 0, radius: 0, time: 90, circle: true, kind: 'summon' },
+  chainLightning: { name: 'Ketjusalama', icon: '🌩️', school: 'Ilma', info: 'salama enintään viiteen viholliseen', level: 5, mana: 25, cooldown: 25, range: 90, radius: 30, kind: 'damage' },
+  meteor: { name: 'Meteori', icon: '🌠', school: 'Maa', info: 'kuusi iskua kaikkeen alueella, myös rakennuksiin', level: 6, mana: 40, cooldown: 60, range: 100, radius: 16, kind: 'damage' },
+};
+export const SPELL_IDS = Object.keys(SPELLS) as SpellId[];
+
+// ---------- Päivitykset ja muodostelmat ----------
+
+export type UpgradeId = 'blades' | 'armor' | 'longbow' | 'barding' | 'siegecraft';
+export const UPGRADES: Record<UpgradeId, { name: string; icon: string; info: string; cost: Cost }> = {
+  blades: { name: 'Taotut terät', icon: '⚔️', info: '+1 hyökkäys jalkaväelle ja ratsuväelle', cost: { gold: 100, hammers: 120 } },
+  armor: { name: 'Haarniskat', icon: '🛡️', info: '+1 panssari kaikille joukoille', cost: { gold: 120, hammers: 150 } },
+  longbow: { name: 'Pitkäjouset', icon: '🎯', info: 'jouset osuvat helpommin ja kantavat 30 % kauemmas', cost: { gold: 100, hammers: 100 } },
+  barding: { name: 'Ratsujen panssarit', icon: '🐴', info: '+1 puolustus ja +1 panssari ratsuväelle', cost: { gold: 120, hammers: 100 } },
+  siegecraft: { name: 'Piiritystaito', icon: '🎯', info: 'katapultit kantavat kauemmas ja osuvat helpommin', cost: { gold: 120, hammers: 120 } },
+};
+export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[];
+
+/**
+ * Taistelumuodostelmat (Sotakoulu). speed = liikkeen kerroin.
+ * shieldwall: kilpijoukoille nuolet osuvat 2 huonommin, lähitaistelussa +1 puolustus; viereiset omat saavat suojaa (+1).
+ * legion: vähintään 3 tiivistä jalkaväkijoukkoa: +1 hyökkäys, +1 puolustus, +1 panssari, 5 joukolla +2 hyökkäys.
+ * wedge: ratsuväen rynnäkkö: ensimmäinen isku +2 hyökkäys ja kaksinkertaiset iskut.
+ */
+export const FORMATIONS: Record<FormationId, { name: string; icon: string; info: string; speed: number; school: number; groups: Group[] }> = {
+  loose: { name: 'Vapaa', icon: '〰️', info: 'nopein liike, ei bonuksia', speed: 1, school: 0, groups: ['inf', 'ranged', 'cav', 'magic', 'siege', 'air'] },
+  shieldwall: { name: 'Kilpimuuri', icon: '🧱', info: 'nuolet eivät juuri osu, suojaa takana olevia', speed: 0.6, school: 1, groups: ['inf'] },
+  legion: { name: 'Legioona', icon: '🦅', info: 'tiivis joukkio: +1 hyökkäys, puolustus ja panssari', speed: 0.8, school: 1, groups: ['inf'] },
+  wedge: { name: 'Kiila', icon: '🔺', info: 'ratsuväen rynnäkkö: ensimmäinen isku kaksinkertainen', speed: 1, school: 2, groups: ['cav'] },
+};
+export const FORMATION_IDS = Object.keys(FORMATIONS) as FormationId[];
+export const FORMATION_RULES = { shieldShot: 2, shieldMelee: 1, coverRange: 16, coverShot: 1, legionRange: 18, legionMin: 3, legionBig: 5, wedgeAtk: 2, chargeRun: 15, slot: 9, row: 8 };
+
+// ---------- Yleiset säännöt ----------
+
+export const RULES = {
+  start: { gold: 200, hammers: 120, food: 60, mana: 10 } as Record<Resource, number>,
+  /** Linnan perustuotto sekunnissa maastosta riippumatta, jotta peli toimii myös avomaalla. */
+  base: { hammers: 0.4, food: 0.4, mana: 0.05 },
+  spacing: 25, sight: 55,
+  buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[],
+  reviveRange: 35,
+  captureTime: 8, captureRange: 30, treasureRange: 15,
+  treasure: { gold: 120, hammers: 60, mana: 25 } as Cost,
+  siteIncome: { mana: 0.4, gold: 1, mineOnVein: 2 },
+  /** Kylä: komentajan on oltava näin lähellä, ja kylät vähintään näin kaukana omista linnasta ja kylistä. */
+  villageAt: 20, villageGap: 110,
+  /** Muut rakennukset vain linnan tai kylän lähelle. */
+  territory: 90,
+  /** Kävely: matka lasketaan vasta, kun komentaja on siirtynyt näin paljon (GPS-värinä), ja hyppyjä ei lasketa. */
+  trailStep: 8, trailJump: 60,
+  /** Kävely kerryttää manaa: 1 mana / näin monta metriä. */
+  manaPerMeters: 20,
+  /** Kokemus: tappo (palkkion osuus), kylä, valtaus, aarre. */
+  xp: { kill: 0.5, village: 25, capture: 20, treasure: 30, building: 10 },
+  /**
+   * Into 🔥 (0–1): komentajan liikkuminen innostaa valtakuntaa. Kävely nostaa (1 / walk metriä), aika laskee (1 / decay s).
+   * Tulo ja keruu kerrotaan (low + span · into). Yli high: joukoille +1 hyökkäys, alle low: −1 puolustus.
+   * Näin paikallaan istuminen ei ole koskaan voittava taktiikka (Veikon toive).
+   */
+  into: { start: 0.5, walk: 400, decay: 600, low: 0.7, span: 0.6, high: 0.75, bad: 0.25 },
+};
+/** Valtakunnan värit järjestyksessä, kun rotuja on sama useampi. */
+export const EXTRA_COLORS = ['#9333ea', '#ea580c', '#0891b2', '#ca8a04', '#db2777'];
+export const MONSTER_COLOR = '#6b7280';

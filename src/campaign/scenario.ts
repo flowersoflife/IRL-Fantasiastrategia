@@ -9,10 +9,11 @@ export type SiteKind = 'mana' | 'gold' | 'treasure';
 export interface Site extends Vec2 {
   id: number;
   kind: SiteKind;
-  /** -1 = ei kenenkään, 0 = pelaaja, 1 = örkit */
-  owner: -1 | 0 | 1;
-  /** Valtauksen eteneminen sekunteina: positiivinen pelaajalle, negatiivinen örkeille. */
+  /** -1 = ei kenenkään, muuten valtakunnan indeksi. */
+  owner: number;
+  /** Valtauksen eteneminen sekunteina valtakunnalle cap. */
   hold: number;
+  cap?: number;
   /** Aarre on jo noudettu. */
   taken?: boolean;
   /** Vartijoiden määrä aloituksessa (hirviöleiri kohteen vieressä). */
@@ -49,7 +50,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDef> = {
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Kuinka hyvin ruutu sopii kohteelle (suurempi on parempi). */
-function fit(g: Grid, i: number, kind: SiteKind): number {
+export function siteFit(g: Grid, i: number, kind: SiteKind): number {
   const p = g.center(i), r = 3;
   let water = 0, forest = 0;
   const cx = i % g.n, cy = Math.floor(i / g.n);
@@ -88,7 +89,7 @@ export function placeSites(g: Grid, scenario: ScenarioId, a: Vec2, b: Vec2, reac
       // Ensimmäinen kohde keskelle, muut sivuille. Tasapuolisuus: etäisyydet pelaajiin lähes samat.
       const fair = -Math.abs(dist(p, a) - dist(p, b)) * 0.6;
       const place = k === 0 ? -dist(p, mid) * 0.8 : -Math.abs(dist(p, mid) - span * 0.22) * 0.4;
-      const v = fit(g, i, want.kind) + fair + place + random() * 15;
+      const v = siteFit(g, i, want.kind) + fair + place + random() * 15;
       if (v > score) { score = v; best = i; }
     }
     if (best < 0) return;
