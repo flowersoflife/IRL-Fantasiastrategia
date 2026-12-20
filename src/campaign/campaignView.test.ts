@@ -79,3 +79,17 @@ test('joukot saavat käskyn valikosta ja kartalta', () => {
   pass(6);
   assert.equal(saved().orders.archer.type, 'move');
 });
+
+test('uusi peli palaa alkuun ja skenaarion voi valita uudelleen', () => {
+  press('missä seison');
+  pass(12);
+  assert.equal(saved().phase, 'play');
+  view.newGame();
+  assert.match(sheet().textContent!, /Perusta linnasi/);
+  [...document.querySelectorAll<HTMLButtonElement>('.chip')].find((c) => c.textContent === 'Aarteenetsintä')!.click();
+  press('missä seison');
+  pass(6);
+  const s = saved();
+  assert.equal(s.scenario, 'treasure');
+  assert.equal(s.buildings.filter((b) => b.type === 'castle').length, 1);
+});

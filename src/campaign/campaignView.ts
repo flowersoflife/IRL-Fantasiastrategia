@@ -140,13 +140,19 @@ export class CampaignView {
     this.close();
   }
 
+  /** Uusi peli samalla alueella: maasto säilyy, skenaario valitaan uudelleen ennen linnan perustamista. */
+  newGame(): void {
+    if (!this.game) return this.toast('Peli ei ole vielä alkanut');
+    this.restart();
+  }
+
   private restart(): void {
     const g = this.game;
     if (!g) return;
     const { center, size } = g.s, cells = g.grid.cells;
     this.clearGame();
     this.begin(new Game(newGame(center, size, cells, g.grid.relief, this.scenario)));
-    this.toast('Uusi taistelu!', 3000);
+    this.toast('Uusi peli: valitse skenaario ja perusta linna', 4000);
   }
 
   toggleTerrain(): void {

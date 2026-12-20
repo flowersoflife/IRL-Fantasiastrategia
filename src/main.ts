@@ -109,6 +109,7 @@ const hud = new Hud(document.getElementById('hud')!, {
   },
   shareGame,
   newGame: () => {
+    if (campaign) return campaign.newGame();
     location.href = gameLink(newGameCode());
   },
   toggleTerrain: () => campaign?.toggleTerrain(),

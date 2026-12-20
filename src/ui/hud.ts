@@ -65,9 +65,9 @@ export class Hud {
     this.compassBtn.onclick = () => actions.enableCompass();
     this.shareBtn.onclick = () => actions.shareGame();
     this.newGameBtn.onclick = () => {
-      if (Date.now() < this.newGameConfirmUntil) return actions.newGame();
+      if (Date.now() < this.newGameConfirmUntil) { this.menu.classList.add('hidden'); return actions.newGame(); }
       this.newGameConfirmUntil = Date.now() + 4000;
-      this.newGameBtn.textContent = 'Paina uudelleen: uusi tyhjä peli';
+      this.newGameBtn.textContent = solo ? 'Paina uudelleen: nykyinen peli päättyy' : 'Paina uudelleen: uusi tyhjä peli';
       setTimeout(() => (this.newGameBtn.textContent = 'Aloita uusi peli'), 4100);
     };
 
@@ -83,7 +83,7 @@ export class Hud {
     const modeBtn = h('button', { class: 'menu-item', onclick: () => actions.toggleMode() }, solo ? 'Vaihda moninpeliin (tornit)' : 'Vaihda yksinpeliin (örkit)');
     const terrainBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleTerrain(); } }, 'Näytä tai piilota maasto');
     this.menu.append(
-      ...(solo ? [terrainBtn] : [this.shareBtn, this.teamBtn]),
+      ...(solo ? [this.newGameBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
       this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, debugBtn, modeBtn,
       ...(solo ? [] : [this.newGameBtn]), calib
     );
