@@ -5,14 +5,48 @@ export interface TileSource {
   url: string;
   attribution: string;
   maxNativeZoom: number;
+  /** Ulkoasu: CSS-luokka, joka sävyttää tiilet (ks. style.css, .style-*). */
+  style?: 'parchment' | 'oldmap' | 'relief';
+  subdomains?: string;
 }
 
+/*
+ * Fantasiatyylit tehdään sävyttämällä ilmaisia, avaimettomia karttatiiliä CSS-suotimilla
+ * ja lisäämällä reunoille pergamentin tummuus. Ensimmäinen on oletus.
+ */
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+
 export const TILE_SOURCES: TileSource[] = [
+  {
+    id: 'fantasy-topo',
+    name: 'Fantasiakartta',
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    subdomains: 'abc',
+    attribution: `${OSM_ATTR}, SRTM | <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`,
+    maxNativeZoom: 17,
+    style: 'parchment',
+  },
+  {
+    id: 'fantasy-relief',
+    name: 'Kohokuvakartta',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri',
+    maxNativeZoom: 19,
+    style: 'relief',
+  },
+  {
+    id: 'fantasy-old',
+    name: 'Vanha kartta',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: OSM_ATTR,
+    maxNativeZoom: 19,
+    style: 'oldmap',
+  },
   {
     id: 'osm',
     name: 'Katukartta (OSM)',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    attribution: OSM_ATTR,
     maxNativeZoom: 19,
   },
 ];

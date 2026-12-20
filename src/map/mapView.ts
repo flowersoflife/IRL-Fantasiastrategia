@@ -39,7 +39,11 @@ export class MapView {
 
   setTileSource(src: TileSource): void {
     this.tileLayer?.remove();
+    const el = this.map.getContainer();
+    el.classList.remove('style-parchment', 'style-oldmap', 'style-relief');
+    if (src.style) el.classList.add(`style-${src.style}`);
     this.tileLayer = L.tileLayer(src.url, {
+      subdomains: src.subdomains ?? 'abc',
       attribution: src.attribution,
       maxNativeZoom: src.maxNativeZoom,
       maxZoom: 20,

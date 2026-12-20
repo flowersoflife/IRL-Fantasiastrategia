@@ -56,7 +56,8 @@ const net: PubSub = offline ? new MemoryBroker().client() : new EncryptedPubSub(
 const towersRepo: TowerRepository = offline ? new LocalTowerRepository() : new MqttTowerRepository(net);
 const sync = new GameSync(net, keys.roomId, player.id);
 let towers: Tower[] = [];
-let tileIndex = 0;
+const savedTiles = localStorage.getItem('tornipeli.tiles');
+let tileIndex = Math.max(0, TILE_SOURCES.findIndex((t) => t.id === savedTiles));
 
 let loc: LocationProvider;
 let heading: HeadingProvider;
@@ -71,6 +72,7 @@ if (simulated) {
 }
 
 const mapView = new MapView(document.getElementById('map')!);
+if (tileIndex > 0) mapView.setTileSource(TILE_SOURCES[tileIndex]);
 const needsCompassPermission =
   !simulated && typeof (DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission === 'function';
 
@@ -86,6 +88,7 @@ const hud = new Hud(document.getElementById('hud')!, {
   cycleTiles: () => {
     tileIndex = (tileIndex + 1) % TILE_SOURCES.length;
     mapView.setTileSource(TILE_SOURCES[tileIndex]);
+    try { localStorage.setItem('tornipeli.tiles', TILE_SOURCES[tileIndex].id); } catch { /* ei tallennusta */ }
     refreshMenu();
   },
   toggleSim: () => {

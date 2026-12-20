@@ -17,7 +17,7 @@ self.addEventListener('activate', (e) => {
 });
 
 function isTile(url) {
-  return /tile\.openstreetmap\.org|maanmittauslaitos\.fi/.test(url.hostname);
+  return /tile\.openstreetmap\.org|tile\.opentopomap\.org|arcgisonline\.com|maanmittauslaitos\.fi/.test(url.hostname);
 }
 
 self.addEventListener('fetch', (e) => {
