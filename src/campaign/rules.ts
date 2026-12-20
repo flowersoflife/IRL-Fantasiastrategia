@@ -672,7 +672,7 @@ export class Game {
     if (s.phase !== 'play') return;
     s.time += dt;
     this.spatial.rebuild(s.units);
-    this.formationPass();
+    this.formationPass(dt);
     for (const f of s.factions) {
       if (!f.alive) continue;
       for (const k of Object.keys(f.spellCd) as SpellId[]) f.spellCd[k] = Math.max(0, f.spellCd[k]! - dt);
@@ -775,7 +775,8 @@ export class Game {
     // Tuotanto: joukot maksavat ruokaa (ja kultaa, hakkuja tai manaa); koulutus odottaa, kunnes varaa on.
     if (b.make && this.makes(b).includes(b.make)) {
       const u = UNITS[b.make], f = this.f(b.side), every = u.every * RACES[f.race].train;
-      if (this.producedBy(b) < u.cap) {
+      // Rakennuksen ja linnan taso nostavat, kuinka monta joukkoa yksi rakennus pitää kentällä.
+      if (this.producedBy(b) < u.cap + ((b.lvl ?? 1) - 1) * 2 + (f.castleLevel - 1)) {
         if (b.train < every) b.train += dt;
         if (b.train >= every && this.canAfford(b.side, u.cost) && this.army(b.side).length < 60) {
           b.train = 0;
@@ -910,6 +911,8 @@ export class Game {
         sit.atkBonus = (sit.atkBonus ?? 0) + FORMATION_RULES.wedgeAtk;
       }
       if (d!.firstStrike && fresh) sit.atkBonus = (sit.atkBonus ?? 0) + 1;
+      // Iso joukko heittää enemmän noppia: yksi noppa jokaista alkavaa kolmen hahmon ryhmää kohden.
+      if (d!.figs >= 3) st = { ...st, hits: (st.hits ?? 1) * Math.max(1, Math.ceil(figuresAlive(fu) / 3)) };
       fu.ft = this.s.time;
       fu.run = 0;
     }
@@ -1002,7 +1005,7 @@ export class Game {
    * toiseksi, jouset ja maagit taakse, ratsuväki ja katapultit viimeiseksi. Tiiviissä muodostelmassa (ei vapaa)
    * marssipiste etenee vain, kun joukot pysyvät riveissä, joten armeija liikkuu yhtenä massana.
    */
-  private formationPass(): void {
+  private formationPass(dt: number): void {
     const s = this.s, R = FORMATION_RULES;
     this.slots.clear();
     this.legion.clear();
@@ -1016,7 +1019,8 @@ export class Game {
         const d = UNITS[u.type];
         if (d.fly) continue;
         const o = f.orders[d.group];
-        const key = o.type === 'move' ? `m${Math.round(o.x)},${Math.round(o.y)}` : o.type === 'attack' ? `a${o.fid ?? ''}` : o.type;
+        // Katapultit kulkevat omana joukkonaan, jotta ne eivät hidasta koko armeijaa.
+        const key = (o.type === 'move' ? `m${Math.round(o.x)},${Math.round(o.y)}` : o.type === 'attack' ? `a${o.fid ?? ''}` : o.type) + (d.group === 'siege' ? 's' : '');
         (blocks.get(key) ?? blocks.set(key, []).get(key)!).push(u);
       }
       for (const [key, units] of blocks) {
@@ -1057,8 +1061,8 @@ export class Game {
         if (tight && (order.type === 'move' || order.type === 'attack')) {
           const left = dist(m, anchor);
           if (left > 1 && ok >= units.length * 0.7) {
-            const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * 0.85 * 0.25;
-            const step = Math.min(left, v * 1.0);
+            const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * 0.85;
+            const step = Math.min(left, v * dt);
             m = { x: m.x + (anchor.x - m.x) / left * step, y: m.y + (anchor.y - m.y) / left * step };
           }
         }

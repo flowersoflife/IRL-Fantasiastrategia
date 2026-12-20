@@ -2,7 +2,7 @@
 import { test } from 'vitest';
 import { BOT_STYLE_IDS, type BotStyle } from './ai';
 import { RACE_IDS, type RaceId } from './rules';
-import { MAP_KINDS, runMatch, summarize, type SimResult } from './sim';
+import { MAP_KINDS, runMatch, seeded, summarize, type SimResult } from './sim';
 
 const enabled = !!process.env.SIM;
 test.runIf(enabled)('bottiottelut', () => {
@@ -13,7 +13,7 @@ test.runIf(enabled)('bottiottelut', () => {
     if (mode === 'races') factions = RACE_IDS.map((race) => ({ race, style: 'balanced' as BotStyle }));
     else if (mode === 'fixed') factions = (process.env.SIM_STYLES ?? 'balanced,balanced,balanced').split(',').map((s, i) => ({ race: RACE_IDS[i % 3], style: s as BotStyle }));
     else {
-      const pick = [...BOT_STYLE_IDS].sort(() => Math.sin(seed * 7.1 + BOT_STYLE_IDS.length) - 0.5 + (Math.random() - 0.5)).slice(0, 3);
+      const r = seeded(seed * 31), pick = BOT_STYLE_IDS.map((x) => [r(), x] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, 3);
       factions = pick.map((style, i) => ({ race: RACE_IDS[(i + k) % 3], style }));
     }
     const r = runMatch({ seed, map: MAP_KINDS[k % MAP_KINDS.length], factions, maxTime: Number(process.env.SIM_MAX ?? 2400) });

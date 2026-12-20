@@ -84,7 +84,7 @@ export class Bot {
     if (threat) {
       if (m.mode !== 'defend') { g.command(this.fid, { type: 'move', x: threat.x, y: threat.y }); m.mode = 'defend'; }
       else g.command(this.fid, { type: 'move', x: threat.x, y: threat.y });
-      m.goal = hurt || !this.tune.follow ? castle : this.behind(threat, castle, 30);
+      m.goal = castle;
       this.economy(m, true);
       return;
     }
@@ -141,7 +141,7 @@ export class Bot {
       m.goal = !this.tune.follow || danger ? castle : this.behind(centre, castle, 34);
       return;
     }
-    if (g.s.time < this.tune.minTime * (m.waves ? 0.6 : 1) || army.length < this.tune.minArmy) return;
+    if (g.s.time < this.tune.minTime * (m.waves ? 0.6 : 1) || army.length < Math.min(this.tune.minArmy, g.s.time > 1200 ? 6 : 99)) return;
     // Kohde: heikoin puolustus suhteessa matkaan.
     let best = -1, bestScore = Infinity, bestDef = 0;
     for (const o of g.alive()) {
@@ -153,7 +153,9 @@ export class Bot {
       const score = def * (1 + dist(castle, oc) / 1500) * (this.style === 'rush' ? 0.8 : 1);
       if (score < bestScore) { bestScore = score; best = o.id; bestDef = def; }
     }
-    if (best < 0 || mine < bestDef * this.tune.attackRatio) return;
+    // Myöhään pelissä kaikki botit käyvät rohkeammiksi, jotta ottelu ratkeaa.
+    const late = g.s.time > 1200 ? Math.max(0.55, 1 - (g.s.time - 1200) / 1200) : 1;
+    if (best < 0 || mine < bestDef * this.tune.attackRatio * late) return;
     const tc = g.castleOf(best)!, d = dist(castle, tc);
     m.mode = 'gather';
     m.target = best;
@@ -177,7 +179,15 @@ export class Bot {
    */
   private economy(m: Memory, stayPut: boolean): boolean {
     let walking = false, actions = 0, reserve: Cost | null = null;
-    if (m.spot && m.spotType && !stayPut) walking = this.place(m, m.spotType, stayPut, {}) === 'walk';
+    if (m.spot && m.spotType && !stayPut) {
+      // Valittu kaukainen paikka (kylä): kävellään sinne jo ennen kuin varaa on, ja säästetään sitä varten.
+      walking = this.place(m, m.spotType, false, {}) === 'walk';
+      if (!walking && m.spot) {
+        m.goal = m.spotType === 'village' ? m.spot : this.approach(m.spot, this.game.buildRange(this.fid) * 0.7);
+        walking = true;
+        reserve = BUILDINGS[m.spotType].cost;
+      }
+    }
     for (const step of this.pending()) {
       if (actions >= 2) break;
       const r = this.tryStep(m, step, reserve ?? {}, stayPut || walking);
@@ -222,6 +232,15 @@ export class Bot {
     const type = step as BuildingType, d = BUILDINGS[type];
     if (d.castle && f.castleLevel < d.castle) return 'blocked';
     if (type === 'village' && (noWalk || !this.tune.walk)) return 'blocked';
+    if (type === 'village' && !m.spot) {
+      // Kylän paikka valitaan heti, ja komentaja lähtee kävelemään; rakennetaan, kun varaa on.
+      const spot = this.site('village');
+      if (!spot) return 'blocked';
+      m.spot = spot;
+      m.spotType = 'village';
+      m.goal = spot;
+      return 'walk';
+    }
     if (!this.afford(cost, reserve)) return 'poor';
     const r = this.place(m, type, noWalk, reserve);
     return r === 'built' ? 'done' : r === 'walk' ? 'walk' : 'blocked';
@@ -249,12 +268,15 @@ export class Bot {
   /** Kun suunnitelmassa ei ole tekemistä ja varaa on: lisää tuotantoa, maatiloja, torneja ja kyliä. */
   private extra(m: Memory, stayPut: boolean): boolean {
     const g = this.game, f = this.f;
-    if (f.gold < 160 || f.hammers < 120) return false;
+    if (f.gold < 160) return false;
     const mine = g.s.buildings.filter((b) => b.side === this.fid);
     const count = (t: BuildingType) => mine.filter((b) => b.type === t).length;
     const producers = mine.filter((b) => BUILDINGS[b.type].units).length;
     let type: BuildingType;
     if (f.food < 80) type = 'farm';
+    // Hakut ovat usein pullonkaula: puunhakkuu maksaa vain kultaa ja ruokaa.
+    else if (f.hammers < 80 && count('lumber') < 2 + f.castleLevel) type = 'lumber';
+    else if (f.hammers < 60) return false;
     else if (producers < 3 + f.castleLevel * 2) type = (['barracks', 'range', 'stable', 'barracks', 'hive'] as BuildingType[])[producers % 5];
     else if (this.tune.walk && !stayPut && this.random() < 0.5) type = 'village';
     else type = count('tower') < 2 + f.castleLevel ? 'tower' : count('mine') < 3 ? 'mine' : 'farm';
