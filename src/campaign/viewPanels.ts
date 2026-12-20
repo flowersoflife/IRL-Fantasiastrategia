@@ -133,8 +133,7 @@ export class Panels {
   terrainError(): void {
     this.start();
     const retry = this.tile({ key: 'retry', icon: '🔁', tip: () => 'Yritä hakea maasto uudelleen', on: () => this.host.retry() });
-    const flat = h('button', { class: 'cv-wide', onclick: () => this.host.playFlat() }, '🌾 Pelaa ilman maastoa');
-    flat.dataset.k = 'flat';
+    const flat = this.tile({ key: 'flat', icon: '🌾▶️', tip: () => 'Pelaa ilman maastoa (tasainen kenttä)', on: () => this.host.playFlat() });
     this.message('📡❌🗺️', retry, flat);
   }
 
