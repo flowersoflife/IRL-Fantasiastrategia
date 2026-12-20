@@ -108,7 +108,15 @@ export class Panels {
   }
 
   refresh(): void {
-    if (this.id !== 'none') this.live.run();
+    if (this.id === 'none') return;
+    // Valtakuntapaneelin päivitettävien rakennusten lista muuttuu pelin aikana: piirretään uudelleen.
+    if (this.id === 'kingdom' && this.kingdomKey() !== this.shownKingdom) { this.kingdom(); return; }
+    this.live.run();
+  }
+
+  private shownKingdom = '';
+  private kingdomKey(): string {
+    return this.g.s.buildings.filter((b) => b.side === this.fid && BUILDINGS[b.type].up && b.lvl < 2).map((b) => b.id).join(',');
   }
 
   // ---------- Viestit ----------
@@ -322,6 +330,7 @@ export class Panels {
     const children = [row('🏰', 'Linna ja käskyn kantama', this.host.tips, ...this.castleTiles()), row('⚒️', 'Pajan päivitykset joukoille', this.host.tips, ...ups)];
     const upgradable = g.s.buildings.filter((b) => b.side === this.fid && BUILDINGS[b.type].up && b.lvl < 2);
     if (upgradable.length) children.push(row('⬆️', 'Rakennusten taso 2', this.host.tips, ...upgradable.map((b) => this.upgradeTile(b))));
+    this.shownKingdom = this.kingdomKey();
     this.open('kingdom', ...children);
   }
 

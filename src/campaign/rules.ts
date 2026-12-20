@@ -435,7 +435,7 @@ export class Game {
       if (enemy) this.facing.set(`${f.id}/home`, Math.atan2(enemy.y - c.y, enemy.x - c.x));
     }
     this.placeScenario();
-    const names = this.s.factions.filter((f) => f.bot).map((f) => `${f.icon} ${f.name}`).join(', ');
+    const names = this.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ');
     if (names) this.say(-1, `⚔️ ${names}`);
   }
 
@@ -984,7 +984,7 @@ export class Game {
     for (const u of s.units) if (u.side === fid) { u.hp = 0; this.fx.push({ kind: 'die', x: u.x, y: u.y, side: fid }); }
     for (const b of s.buildings) if (b.side === fid) b.hp = 0;
     for (const x of s.sites) if (x.owner === fid) x.owner = -1;
-    this.say(-1, `${reason} ${f.name}`);
+    this.say(-1, reason);
     const left = this.alive();
     if (s.mode === 'solo' && this.human && !this.human.alive) this.finish(left.length === 1 ? left[0].id : -1, reason);
     else if (left.length <= 1) this.finish(left[0]?.id ?? -1, reason);
@@ -997,7 +997,7 @@ export class Game {
     s.winner = winner;
     s.reason = reason;
     if (winner >= 0) this.f(winner).place = 1;
-    this.say(-1, winner >= 0 ? `🏆 ${this.f(winner).icon} ${this.f(winner).name}` : '🏁');
+    this.say(-1, winner >= 0 ? `🏆 ${this.f(winner).icon}` : '🏁');
   }
 
   /** Pisteet (simulaation aikaraja): armeija, rakennukset, kohteet ja kokemus. */
