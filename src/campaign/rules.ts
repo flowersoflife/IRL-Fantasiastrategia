@@ -13,7 +13,10 @@ export interface Commander extends Vec2 { hp: number; down: boolean }
 export interface Building extends Vec2 { id: number; type: BuildingType; side: Side; hp: number; left: number; queue: UnitType[]; train: number }
 export interface Unit extends Vec2 { id: number; type: UnitType; side: Side; hp: number }
 export type Order = { type: 'guard' } | ({ type: 'move' } & Vec2);
+/** Kasvaa, kun maaston luku paranee: vanhempien tallennusten maasto luetaan uudelleen. */
+export const TERRAIN_VERSION = 2;
 export interface CampaignState {
+  terrain?: number;
   v: 1; center: GeoCoordinate; size: number; cells: string; time: number; phase: 'setup' | 'play' | 'won' | 'lost';
   gold: number; rangeLevel: number; commander: Commander; buildings: Building[]; units: Unit[]; order: Order;
   wave: number; nextWave: number; nextId: number; kills: number;
@@ -44,7 +47,7 @@ const isBuilding = (t: Target): t is Building => 'type' in t && t.type in BUILDI
 
 export function newGame(center: GeoCoordinate, size: number, cells: Uint8Array): CampaignState {
   return {
-    v: 1, center, size, cells: cells.join(''), time: 0, phase: 'setup', gold: RULES.startGold, rangeLevel: 0,
+    v: 1, terrain: TERRAIN_VERSION, center, size, cells: cells.join(''), time: 0, phase: 'setup', gold: RULES.startGold, rangeLevel: 0,
     commander: { x: 0, y: 0, hp: RULES.commanderHp, down: false }, buildings: [], units: [],
     order: { type: 'guard' }, wave: 0, nextWave: 0, nextId: 1, kills: 0,
   };

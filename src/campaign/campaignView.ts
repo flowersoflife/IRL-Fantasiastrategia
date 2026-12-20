@@ -2,7 +2,7 @@ import L from 'leaflet';
 import { GameArea } from '../core/gameArea';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
-import { BUILDINGS, Game, newGame, RULES, UNITS, type BuildingType, type CampaignState, type UnitType } from './rules';
+import { BUILDINGS, Game, newGame, RULES, TERRAIN_VERSION, UNITS, type BuildingType, type CampaignState, type UnitType } from './rules';
 import { CELL, Grid, TERRAIN } from './terrain';
 import { fetchTerrain } from './vectorTiles';
 
@@ -66,6 +66,16 @@ export class CampaignView {
     this.clearGame();
     const saved = load(this.saveKey);
     if (saved && saved.center.lat === area.center.lat && saved.center.lon === area.center.lon && saved.size === area.sizeMeters) {
+      if (saved.terrain !== TERRAIN_VERSION) {
+        this.showText('Päivitetään maastoa…');
+        try {
+          saved.cells = (await fetchTerrain(area.center, area.sizeMeters)).cells.join('');
+          saved.terrain = TERRAIN_VERSION;
+        } catch (e) {
+          console.warn('Maaston päivitys epäonnistui, jatketaan vanhalla', e);
+        }
+        if (ticket !== this.loading) return;
+      }
       this.begin(new Game(saved));
       if (saved.phase === 'play') this.toast('Peli jatkuu siitä, mihin jäit');
       return;

@@ -142,7 +142,7 @@ export function overpassQuery(center: GeoCoordinate, size: number): string {
  * Julkiset palvelimet ovat usein ruuhkaisia, joten kokeillaan niitä limittäin: seuraava otetaan mukaan,
  * kun edellinen epäonnistuu tai viipyy. Ensimmäinen kelvollinen vastaus voittaa ja muut perutaan.
  */
-export async function fetchFromOverpass(center: GeoCoordinate, size: number, wait = 6000): Promise<Grid> {
+export async function fetchFromOverpass(center: GeoCoordinate, size: number, wait = 6000, base?: BaseTerrain): Promise<Grid> {
   const abort = new AbortController(), body = overpassQuery(center, size), tries = [...SERVERS, ...SERVERS];
   const ask = async (url: string): Promise<OsmElement[]> => {
     const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal: abort.signal });
@@ -165,15 +165,19 @@ export async function fetchFromOverpass(center: GeoCoordinate, size: number, wai
         Promise.any(running).then(() => { done = true; clearTimeout(timer); next(); }, () => {});
       });
     }
-    return buildGrid(center, size, await Promise.any(running));
+    return buildGrid(center, size, await Promise.any(running), base);
   } finally {
     clearTimeout(limit);
     abort.abort();
   }
 }
 
-export function buildGrid(center: GeoCoordinate, size: number, elements: OsmElement[]): Grid {
+/** Maasto, jonka päälle OpenStreetMapin kohteet piirretään (esim. maanpeitekartan metsät). */
+export type BaseTerrain = (p: GeoCoordinate) => number;
+
+export function buildGrid(center: GeoCoordinate, size: number, elements: OsmElement[], base?: BaseTerrain): Grid {
   const g = new Grid(size);
+  if (base) g.cells.forEach((_, i) => { g.cells[i] = base(fromLocalMeters(center, g.center(i))); });
   const pts = (geom?: Geometry): Line => (geom ?? []).flatMap(p => (p ? [toLocalMeters(center, p)] : []));
   const rings = (el: OsmElement): Line[] => el.type === 'relation'
     ? joinRings((el.members ?? []).filter(m => m.type === 'way').map(m => pts(m.geometry)))

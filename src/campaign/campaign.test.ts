@@ -2,6 +2,7 @@ import { assert, test, vi } from 'vitest';
 import { fromLocalMeters } from '../core/geo';
 import { buildGrid, fetchFromOverpass, Grid, joinRings, overpassQuery, T, type OsmElement } from './terrain';
 import { Game, newGame, UNITS } from './rules';
+import { Cover, coverOfColor } from '../map/landCover';
 import { tilesFor } from './vectorTiles';
 
 const C = { lat: 61.8638, lon: 28.901 };
@@ -154,4 +155,12 @@ test('vektoritiilet: 1 km alue osuu muutamaan tiileen', () => {
   const tiles = tilesFor({ lat: 60.4518, lon: 22.2666 }, 1000);
   assert.ok(tiles.length >= 1 && tiles.length <= 4);
   assert.deepEqual(tilesFor({ lat: 0.001, lon: 0.001 }, 10), [{ x: 8192, y: 8191 }]);
+});
+
+test('maanpeite: metsä tulee pohjalle ja tie sen päälle', () => {
+  const g = buildGrid(C, 1000, [way({ highway: 'residential' }, [-400, 0], [400, 0])], () => T.FOREST);
+  assert.equal(at(g, 0, 0), T.ROAD);
+  assert.equal(at(g, 0, 200), T.FOREST);
+  assert.equal(coverOfColor(0x00, 0xa5, 0x00), Cover.FOREST);
+  assert.equal(coverOfColor(0xe4, 0xf1, 0xfd), Cover.NONE);
 });

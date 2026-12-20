@@ -75,5 +75,6 @@ Siirto: ☰ → Aseta pelialue tähän (kaksi painallusta); muutos näkyy kaikil
 
 ## Karttalähteet
 
-Oletus on pergamenttikartta, joka piirretään OpenStreetMapin vektoritiedoista (`src/map/fantasyLayer.ts`). Tavallisen katukartan saa valikosta. MML:n ilmakuva ja maastokartta saa käyttöön asettamalla `VITE_MML_API_KEY`
+Oletus on pergamenttikartta, joka piirretään OpenStreetMapin vektoritiedoista (`src/map/fantasyLayer.ts`).
+Metsät, pellot ja kosteikot tulevat Suomessa SYKEn CORINE-maanpeitekartasta 2024 (20 m, CC BY 4.0, `src/map/landCover.ts`), koska OpenStreetMapista ne puuttuvat monin paikoin. Tavallisen katukartan saa valikosta. MML:n ilmakuva ja maastokartta saa käyttöön asettamalla `VITE_MML_API_KEY`
 tiedostoon `.env.local` (ei versionhallintaan).

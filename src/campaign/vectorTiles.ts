@@ -1,8 +1,9 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import { GameArea } from '../core/gameArea';
 import type { GeoCoordinate } from '../core/geo';
+import { Cover, loadCover } from '../map/landCover';
 import { loadTile } from '../map/vectorSource';
-import { buildGrid, fetchFromOverpass, type Grid, type OsmElement } from './terrain';
+import { buildGrid, fetchFromOverpass, T, type BaseTerrain, type Grid, type OsmElement } from './terrain';
 
 /**
  * OpenStreetMapin tiedot vektoritiilinä OpenFreeMapista (maksuton, ei avainta, OpenMapTiles-rakenne).
@@ -67,16 +68,33 @@ export function tileElements(tile: VectorTile, x: number, y: number): OsmElement
   return out;
 }
 
+const COVER_TERRAIN: Record<number, number> = { [Cover.FOREST]: T.FOREST, [Cover.FIELD]: T.FIELD, [Cover.WETLAND]: T.WETLAND };
+
+/** Maanpeitekartan metsät, pellot ja kosteikot. Ilman sitä käytetään pelkkää OpenStreetMapia. */
+async function coverTerrain(center: GeoCoordinate, size: number): Promise<BaseTerrain | undefined> {
+  try {
+    const tiles = new Map(await Promise.all(tilesFor(center, size).map(async ({ x, y }) => [`${x}/${y}`, await loadCover(Z, x, y)] as const)));
+    return (p) => {
+      const tx = tileX(p.lon), ty = tileY(p.lat), x = Math.floor(tx), y = Math.floor(ty);
+      return COVER_TERRAIN[tiles.get(`${x}/${y}`)?.at(tx - x, ty - y) ?? Cover.NONE] ?? T.OPEN;
+    };
+  } catch (e) {
+    console.warn('Maanpeitekartta ei toiminut, metsiä voi puuttua', e);
+    return undefined;
+  }
+}
+
 export async function fetchTerrain(center: GeoCoordinate, size: number): Promise<Grid> {
+  const cover = coverTerrain(center, size);
   try {
     const parts = await Promise.all(
       tilesFor(center, size).map(async ({ x, y }) => tileElements(await loadTile(Z, x, y), x, y))
     );
     const elements = parts.flat();
     if (!elements.length) throw new Error('Tiilissä ei ollut maastoa');
-    return buildGrid(center, size, elements);
+    return buildGrid(center, size, elements, await cover);
   } catch (e) {
     console.warn('Vektoritiilet eivät toimineet, kokeillaan Overpassia', e);
-    return fetchFromOverpass(center, size);
+    return fetchFromOverpass(center, size, undefined, await cover);
   }
 }

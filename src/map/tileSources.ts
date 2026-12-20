@@ -21,7 +21,7 @@ export const TILE_SOURCES: TileSource[] = [
     id: 'fantasia',
     name: 'Pergamentti',
     url: '',
-    attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://www.syke.fi/avointieto">SYKE</a>',
     maxNativeZoom: 14,
     style: 'drawn',
   },

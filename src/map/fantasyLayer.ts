@@ -1,5 +1,6 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import L from 'leaflet';
+import { Cover, CoverTile, loadCover } from './landCover';
 import { loadTile } from './vectorSource';
 
 /**
@@ -15,11 +16,13 @@ interface Sheet {
   extent: number;
   fill: Record<string, Path2D>;
   line: Record<string, Path2D>;
+  cover: CoverTile | null;
+  coverTint: HTMLCanvasElement | null;
   labels: { text: string; x: number; y: number; big: boolean; water: boolean }[];
 }
 
-function prepare(tile: VectorTile): Sheet {
-  const s: Sheet = { extent: 4096, fill: {}, line: {}, labels: [] };
+function prepare(tile: VectorTile, cover: CoverTile | null): Sheet {
+  const s: Sheet = { extent: 4096, fill: {}, line: {}, cover, coverTint: cover && tint(cover), labels: [] };
   for (const [name, layer] of Object.entries(tile.layers)) {
     s.extent = layer.extent;
     for (let i = 0; i < layer.length; i++) {
@@ -60,6 +63,20 @@ function kindOf(layer: string, cls: string, tunnel: boolean): string | null {
     default:
       return null;
   }
+}
+
+const COVER_TINTS: Record<number, number[]> = {
+  [Cover.FOREST]: [96, 122, 58, 107], [Cover.SPARSE]: [140, 150, 80, 75], [Cover.FIELD]: [222, 178, 74, 97],
+  [Cover.WETLAND]: [110, 140, 120, 100], [Cover.ROCK]: [130, 120, 105, 95],
+};
+/** Maanpeite pienenä värikuvana. Suurennettuna sen reunat pehmenevät vesivärimäisiksi. */
+function tint(cover: CoverTile): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = CoverTile.full;
+  const c = canvas.getContext('2d')!, img = c.createImageData(CoverTile.full, CoverTile.full);
+  cover.cells.forEach((type, i) => { if (COVER_TINTS[type]) img.data.set(COVER_TINTS[type], i * 4); });
+  c.putImageData(img, 0, 0);
+  return canvas;
 }
 
 /** Toistettava satunnaisluku 0..1 ruudukon solulle. */
@@ -118,15 +135,19 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
     c.fillStyle = color;
     c.fill(p);
   };
+  const drawn = ['grass', 'farmland', 'wood', 'wetland', 'water'].flatMap((name) => s.fill[name] ?? []);
   /** Symbolit ruudukkoon niihin kohtiin, jotka osuvat alueeseen. */
-  const scatter = (area: Path2D | undefined, cell: number, salt: number, draw: (x: number, y: number, r: number) => void) => {
-    if (!area) return;
+  const scatter = (area: Path2D | undefined, types: number[], cell: number, salt: number, draw: (x: number, y: number, r: number) => void) => {
+    if (!area && !s.cover) return;
     const gx = coords.x * SIZE, gy = coords.y * SIZE, spots: [number, number, number][] = [];
     for (let row = Math.floor(gy / cell) - 1; row <= Math.floor((gy + SIZE) / cell) + 1; row++) {
       for (let col = Math.floor(gx / cell) - 1; col <= Math.floor((gx + SIZE) / cell) + 1; col++) {
         const x = (col + 0.15 + rnd(col, row, salt) * 0.7) * cell - gx, y = (row + 0.15 + rnd(col, row, salt + 1) * 0.7) * cell - gy;
         c.setTransform(1, 0, 0, 1, 0, 0);
-        if (c.isPointInPath(area, (x + ox) / k, (y + oy) / k)) spots.push([x, y, rnd(col, row, salt + 2)]);
+        const ux = (x + ox) / k, uy = (y + oy) / k;
+        // OpenStreetMapiin piirretty alue voittaa maanpeitekartan, kuten pelin säännöissäkin
+        const inCover = types.includes(s.cover?.at(ux / s.extent, uy / s.extent) ?? Cover.NONE) && !drawn.some((p) => p !== area && c.isPointInPath(p, ux, uy));
+        if (inCover || (area && c.isPointInPath(area, ux, uy))) spots.push([x, y, rnd(col, row, salt + 2)]);
       }
     }
     px();
@@ -137,6 +158,11 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
   px();
   c.drawImage(paperTexture(), 0, 0, SIZE, SIZE);
   c.lineCap = c.lineJoin = 'round';
+  if (s.coverTint) {
+    const cell = (SIZE * step) / CoverTile.n, at = -CoverTile.margin * cell;
+    c.imageSmoothingEnabled = true;
+    c.drawImage(s.coverTint, at - ox, at - oy, CoverTile.full * cell, CoverTile.full * cell);
+  }
   units();
   for (const [kind, color] of TINTS) fill(s.fill[kind], color);
   stroke(s.fill.farmland, 1, 'rgba(120,85,35,.45)', [5, 4]);
@@ -156,7 +182,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
   stroke(s.line.river, 9 * zoom, '#37565a');
   stroke(s.line.river, 6.5 * zoom, '#9dbdb5');
 
-  scatter(w, 46, 11, (x, y, r) => {
+  scatter(w, [], 46, 11, (x, y, r) => {
     if (r > 0.55) return;
     c.strokeStyle = 'rgba(45,80,85,.6)';
     c.lineWidth = 1.1;
@@ -165,7 +191,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
     c.arc(x + 4, y, 4, Math.PI * 1.1, Math.PI * 1.9);
     c.stroke();
   });
-  const tufts = (area: Path2D | undefined, cell: number, salt: number, color: string) => scatter(area, cell, salt, (x, y, r) => {
+  const tufts = (area: Path2D | undefined, types: number[], cell: number, salt: number, color: string) => scatter(area, types, cell, salt, (x, y, r) => {
     if (r > 0.6) return;
     c.strokeStyle = color;
     c.lineWidth = 1;
@@ -173,9 +199,9 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
     for (const d of [-3, 0, 3]) { c.moveTo(x + d * 0.4, y); c.lineTo(x + d, y - 5 - (d ? 0 : 2)); }
     c.stroke();
   });
-  tufts(s.fill.farmland, 26, 21, 'rgba(125,88,25,.6)');
-  tufts(s.fill.grass, 44, 31, 'rgba(85,100,40,.55)');
-  tufts(s.fill.wetland, 24, 41, 'rgba(45,85,75,.75)');
+  tufts(s.fill.farmland, [Cover.FIELD], 26, 21, 'rgba(125,88,25,.6)');
+  tufts(s.fill.grass, [], 44, 31, 'rgba(85,100,40,.55)');
+  tufts(s.fill.wetland, [Cover.WETLAND], 24, 41, 'rgba(45,85,75,.75)');
 
   // Tiet ja polut musteella
   units();
@@ -197,10 +223,12 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
 
   // Puut viimeisenä, jotta metsä peittää hieman reunojaan
   const size = 8.5 * Math.max(0.65, zoom);
-  if (z >= 13) scatter(s.fill.wood, size * 2.1, 51, (x, y, r) => {
+  if (z >= 13) scatter(s.fill.wood, [Cover.FOREST, Cover.SPARSE], size * 2.1, 51, (x, y, r) => {
     // Tiet, vesi ja talot jätetään näkyviin
     c.setTransform(1, 0, 0, 1, 0, 0);
     const ux = (x + ox) / k, uy = (y + oy) / k;
+    const sparse = s.cover?.at(ux / s.extent, uy / s.extent) === Cover.SPARSE;
+    if (sparse && r * 7 % 1 > 0.3) return;   // harvapuustoinen alue
     c.lineWidth = (size * 2) / k;
     c.setLineDash([]);
     const onRoad = [s.line.road, s.line.highway, s.line.river].some((p) => p && c.isPointInStroke(p, ux, uy));
@@ -247,7 +275,12 @@ function sheet(z: number, x: number, y: number): Promise<Sheet> {
   const key = `${z}/${x}/${y}`;
   let s = sheets.get(key);
   if (!s) {
-    s = loadTile(z, x, y).then(prepare);
+    const cover = loadCover(z, x, y).catch((e) => {
+      console.warn('Maanpeitekartta ei toiminut', e);
+      setTimeout(() => sheets.delete(key), 15000);
+      return null;
+    });
+    s = Promise.all([loadTile(z, x, y), cover]).then(([tile, c]) => prepare(tile, c));
     s.catch(() => sheets.delete(key));
     sheets.set(key, s);
     if (sheets.size > 40) sheets.delete(sheets.keys().next().value!);
