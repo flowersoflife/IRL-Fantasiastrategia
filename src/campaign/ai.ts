@@ -80,7 +80,15 @@ export class Bot {
     this.chooseProduction();
     this.chooseFormations();
     this.spells();
-    const threat = this.threat();
+    let threat = this.threat();
+    // Hyökkäys jatkuu, jos kotiin tuli vain pieni ryöstöretki ja armeija on jo lähellä kohdetta:
+    // linna ja tornit puolustavat, komentaja palaa kotiin.
+    if (threat && m.mode === 'attack' && m.target >= 0) {
+      const tc = g.castleOf(m.target), army = g.army(this.fid);
+      const centre = army.length ? { x: army.reduce((a, u) => a + u.x, 0) / army.length, y: army.reduce((a, u) => a + u.y, 0) / army.length } : castle;
+      const raid = g.s.units.filter((u) => u.side !== this.fid && u.side >= 0 && dist(u, threat!) < 60).reduce((a, u) => a + value(u), 0);
+      if (tc && dist(centre, tc) < 220 && raid < this.power(this.fid) * 0.4) { m.goal = castle; threat = null; this.economy(m, true); return; }
+    }
     if (threat) {
       if (m.mode !== 'defend') { g.command(this.fid, { type: 'move', x: threat.x, y: threat.y }); m.mode = 'defend'; }
       else g.command(this.fid, { type: 'move', x: threat.x, y: threat.y });
@@ -91,7 +99,12 @@ export class Bot {
     if (m.mode === 'defend') { m.mode = 'idle'; g.command(this.fid, { type: 'guard' }); }
     if (hurt) { m.goal = castle; this.economy(m, true); return; }
     this.warfare(m, castle);
-    if (m.mode === 'attack' || m.mode === 'gather') { this.economy(m, true); return; }
+    if (m.mode === 'attack' || m.mode === 'gather') {
+      // Rikas komentaja palaa rakentamaan sen sijaan, että seuraisi armeijaa koko hyökkäyksen ajan.
+      const rich = f.gold > 400 && f.hammers > 150;
+      this.economy(m, !rich);
+      return;
+    }
     if (this.economy(m, false)) return;
     if (this.tune.sites && this.sites(m)) return;
     this.idle(m, castle);
@@ -155,7 +168,9 @@ export class Bot {
     }
     // Myöhään pelissä kaikki botit käyvät rohkeammiksi, jotta ottelu ratkeaa.
     const late = g.s.time > 1200 ? Math.max(0.55, 1 - (g.s.time - 1200) / 1200) : 1;
-    if (best < 0 || mine < bestDef * this.tune.attackRatio * late) return;
+    // Täysi armeija ei enää kasva: hyökätään, vaikka ylivoima ei ole suuri.
+    const full = army.length >= g.armyCap(this.fid) - 2 ? 0.7 : 1;
+    if (best < 0 || mine < bestDef * this.tune.attackRatio * Math.min(late, full)) return;
     const tc = g.castleOf(best)!, d = dist(castle, tc);
     m.mode = 'gather';
     m.target = best;
@@ -179,6 +194,17 @@ export class Bot {
    */
   private economy(m: Memory, stayPut: boolean): boolean {
     let walking = false, actions = 0, reserve: Cost | null = null;
+    // Ylimääräinen kulta hakuiksi linnan kaupassa.
+    for (let k = 0; k < 4 && this.f.gold > 350 && this.f.hammers < 150; k++) this.game.trade(this.fid);
+    // Varaa riittää, mutta tuotantorakennuksia on vähän: ne ensin, ennen kaukaisia kyliä.
+    if (!stayPut && this.f.gold > 250 && this.f.hammers > 120) {
+      const producer = this.nextProducer();
+      if (producer) {
+        const r = this.place(m, producer, false, {});
+        if (r === 'walk') return true;
+        if (r === 'built') return false;
+      }
+    }
     if (m.spot && m.spotType && !stayPut) {
       // Valittu kaukainen paikka (kylä): kävellään sinne jo ennen kuin varaa on, ja säästetään sitä varten.
       walking = this.place(m, m.spotType, false, {}) === 'walk';
@@ -263,6 +289,20 @@ export class Bot {
     m.spotType = type;
     m.goal = type === 'village' ? spot : this.approach(spot, g.buildRange(this.fid) * 0.7);
     return 'walk';
+  }
+
+  /** Seuraava tuotantorakennus, jos niitä on vähemmän kuin linnan taso sallii. */
+  private nextProducer(): BuildingType | null {
+    const f = this.f, producers = this.game.s.buildings.filter((b) => b.side === this.fid && BUILDINGS[b.type].units).length;
+    if (producers >= 3 + f.castleLevel * 2) return null;
+    const order: BuildingType[] = ['barracks', 'range', 'stable', 'barracks', 'hive', 'range', 'mages', 'barracks'];
+    for (let k = 0; k < order.length; k++) {
+      const t = order[(producers + k) % order.length];
+      const d = BUILDINGS[t];
+      if (d.castle && f.castleLevel < d.castle) continue;
+      if (this.afford(d.cost, {})) return t;
+    }
+    return null;
   }
 
   /** Kun suunnitelmassa ei ole tekemistä ja varaa on: lisää tuotantoa, maatiloja, torneja ja kyliä. */

@@ -52,9 +52,16 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   vartioivat hirviöleirit. Kohde vallataan rakentamalla viereen tai pitämällä joukkoja paikalla 8 s. Komentaja noutaa aarteen.
 - Komentajan taika: tulipallo (20 🔮), yksi taikaisku jokaiseen viholliseen alueella.
 - Kasarmi, ampumarata, ratsutalli ja velhotorni tuottavat joukkoja itsestään. Kaivos tuo lisää kultaa, vartiotorni ampuu.
-- Bottivastustaja Gorak kulkee kartalla, rakennuttaa, puolustaa, kokoaa joukkonsa ja hyökkää. Hän tavoittelee myös kohteita.
-- Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Komentajan kaatuminen tai linnan menetys on aina häviö,
-  Gorakin kaatuminen tai örkkilinnakkeen tuho voitto.
+- 2–4 valtakuntaa (ihmiset 🤴 +15 % kultaa, örkit 👺 nopeampi koulutus, haltiat 🧝‍♀️ pidemmät jouset, metsä ei hidasta).
+  Botit käyttävät samoja sääntöjä kuin pelaaja; tyylit tasapainoinen, ryntäys, kilpikonna, liikkuva ja taikuri.
+- Into 🔥: komentajan kävely nostaa intoa, ja into kasvattaa tuloja ja taistelua. Paikallaan istuminen laskee sitä.
+  Kylän 🏘️ voi perustaa vain komentaja paikan päällä, ja jokainen kylä nostaa joukkokattoa (40 + 8 / kylä, enintään 88).
+- Muodostelmat (⚔️ sotakoulu): kilpimuuri 🛡️ suojaa takana olevia nuolilta, legioona 🦅 antaa tiiviille joukolle
+  +1 hyökkäys, puolustus ja panssari, kiila (sotakoulu taso 2) iskee ensin. Yksi yksikkö piirretään jopa kuutena hahmona.
+- Lisää Kingdoms of Magicista: katapultti 🪨 (piirityspaja), jättiampiainen 🐝 (pesä), ritari 🏇, legioonalainen 🦅,
+  taistelumaagi 🧙, kymmenen loitsua (tulipallo, parannus, kivinahka, salama, liekkinuolet, kiire, myrskymuuri,
+  maaelementaali, ketjusalama, meteori), linnan ja rakennusten tasot, pajan päivitykset ja linnan kauppa 🏪 (kulta hakuiksi).
+- Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Komentajan kaatuminen tai linnan menetys on aina häviö.
 - Sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
 
 ### Käyttöliittymä (symbolit ensin)
@@ -74,11 +81,17 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 👁 seuraa valtakuntaa (myös ylärivin kortista tai joukkoa napauttamalla). Lopussa sijoitukset ja tilastot, 🔁 uusi ottelu.
 GPS ei vaikuta otteluun, eikä ottelua tallenneta.
 
+### Tasapainosimulaattori
+
+`npm run sim` pelaa botteja keskenään satunnaisilla kartoilla ilman näyttöä ja tulostaa voittoprosentit tyyleittäin ja
+roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` (oletus 30), `SIM_MODE=styles|races|fixed`,
+`SIM_STYLES=rush,turtle,mobile` (fixed), `SIM_MAX` (aikaraja sekunteina, oletus 2400).
+
 `src/campaign/`: `campaignView.ts` (pelinäkymä: silmukka, kartan napautukset, ylä- ja alarivi), `viewPanels.ts` (paneelit),
 `viewKit.ts` (kuvakenapit, vihjeet, ilmoitukset), `viewMap.ts` (rakennukset, kohteet, alueet kartalla),
 `squadLayer.ts` (joukot pikkuhahmoina), `fxLayer.ts` ja `sfx.ts` (efektit ja äänet), `ai.ts` (botit), `sim.ts` (simulaattori).
 
-`src/campaign/`: `terrain.ts` (maasto, reitinhaku), `relief.ts` (korkeuserot), `combat.ts` (Kingdomsin taistelu), `scenario.ts` (kohteet), `vectorTiles.ts` (maaston haku), `rules.ts` (säännöt ja botti, tila pelkkää JSONia),
+`src/campaign/`: `terrain.ts` (maasto, reitinhaku), `relief.ts` (korkeuserot), `combat.ts` (Kingdomsin taistelu), `scenario.ts` (kohteet), `vectorTiles.ts` (maaston haku), `content.ts` (yksiköt, rakennukset, loitsut, säännöt), `rules.ts` (moottori, tila pelkkää JSONia),
 `campaignView.ts` (kartta ja napit).
 
 ## Moninpeli

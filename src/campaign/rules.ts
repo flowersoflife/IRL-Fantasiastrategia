@@ -247,7 +247,9 @@ export class Game {
     }
     const castle = this.castleOf(fid), base = castle && castle.left <= 0 ? RULES.base : { food: 0, hammers: 0, mana: 0 };
     const mana = s.sites.filter((x) => x.kind === 'mana' && x.owner === fid).length * RULES.siteIncome.mana;
-    return { food: y.food + base.food, hammers: y.hammers + base.hammers, mana: mana + base.mana };
+    // Kaivos louhii kullan lisäksi kiveä: tasainen hakkutulo, jotta aukealla kartalla voi rakentaa.
+    const mines = s.buildings.filter((b) => b.side === fid && b.type === 'mine' && b.left <= 0).length;
+    return { food: y.food + base.food, hammers: y.hammers + base.hammers + mines * RULES.mineHammers, mana: mana + base.mana };
   }
 
   /** Mitä ruutu tuottaa minuutissa keruualueella. */
@@ -433,7 +435,7 @@ export class Game {
       if (enemy) this.facing.set(`${f.id}/home`, Math.atan2(enemy.y - c.y, enemy.x - c.x));
     }
     this.placeScenario();
-    const names = this.s.factions.filter((f) => f.bot).map((f) => `${f.icon} ${f.name}`).join(', ');
+    const names = this.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ');
     if (names) this.say(-1, `⚔️ ${names}`);
   }
 
@@ -478,6 +480,20 @@ export class Game {
 
   // ---------- Päivitykset, muodostelmat ja käskyt ----------
 
+  whyNotTrade(fid: number): string | null {
+    if (this.over) return '🏁';
+    if (!this.castleOf(fid)) return '🏰❓';
+    return this.missing(fid, { gold: RULES.trade.gold });
+  }
+  /** Kauppa: kultaa hakuiksi linnassa. */
+  trade(fid: number): string | null {
+    const why = this.whyNotTrade(fid);
+    if (why) return why;
+    const f = this.f(fid);
+    f.gold -= RULES.trade.gold;
+    f.hammers += RULES.trade.hammers;
+    return null;
+  }
   whyNotUpgradeRange(fid: number): string | null {
     const f = this.f(fid), cost = RULES.rangeCost[f.rangeLevel];
     if (this.over) return '🏁';
@@ -671,6 +687,7 @@ export class Game {
     const s = this.s;
     if (s.phase !== 'play') return;
     s.time += dt;
+    this.fieldBudget = 4;
     this.spatial.rebuild(s.units);
     this.formationPass(dt);
     for (const f of s.factions) {
@@ -686,6 +703,12 @@ export class Game {
     this.cleanup();
     if (this.fx.length > 400) this.fx.splice(0, this.fx.length - 400);
     if (this.events.length > 100) this.events.splice(0, this.events.length - 100);
+  }
+
+  /** Joukkojen enimmäismäärä: kylät kasvattavat sitä (komentajan kävely palkitaan). */
+  armyCap(fid: number): number {
+    const villages = this.s.buildings.filter((b) => b.side === fid && b.type === 'village' && b.left <= 0).length;
+    return Math.min(RULES.army.max, RULES.army.base + villages * RULES.army.village);
   }
 
   /** Innon kerroin tuloille ja keruulle. */
@@ -778,7 +801,7 @@ export class Game {
       // Rakennuksen ja linnan taso nostavat, kuinka monta joukkoa yksi rakennus pitää kentällä.
       if (this.producedBy(b) < u.cap + ((b.lvl ?? 1) - 1) * 2 + (f.castleLevel - 1)) {
         if (b.train < every) b.train += dt;
-        if (b.train >= every && this.canAfford(b.side, u.cost) && this.army(b.side).length < 60) {
+        if (b.train >= every && this.canAfford(b.side, u.cost) && this.army(b.side).length < this.armyCap(b.side)) {
           b.train = 0;
           this.pay(b.side, u.cost);
           this.spawn(b.make, b.side, b, b.id);
@@ -961,7 +984,7 @@ export class Game {
     for (const u of s.units) if (u.side === fid) { u.hp = 0; this.fx.push({ kind: 'die', x: u.x, y: u.y, side: fid }); }
     for (const b of s.buildings) if (b.side === fid) b.hp = 0;
     for (const x of s.sites) if (x.owner === fid) x.owner = -1;
-    this.say(-1, `${reason} ${f.name}`);
+    this.say(-1, reason);
     const left = this.alive();
     if (s.mode === 'solo' && this.human && !this.human.alive) this.finish(left.length === 1 ? left[0].id : -1, reason);
     else if (left.length <= 1) this.finish(left[0]?.id ?? -1, reason);
@@ -974,7 +997,7 @@ export class Game {
     s.winner = winner;
     s.reason = reason;
     if (winner >= 0) this.f(winner).place = 1;
-    this.say(-1, winner >= 0 ? `🏆 ${this.f(winner).icon} ${this.f(winner).name}` : '🏁');
+    this.say(-1, winner >= 0 ? `🏆 ${this.f(winner).icon}` : '🏁');
   }
 
   /** Pisteet (simulaation aikaraja): armeija, rakennukset, kohteet ja kokemus. */
@@ -1060,7 +1083,7 @@ export class Game {
         // Marssipiste etenee kohti kohdetta hitaimman vauhtia, jos rivit pysyvät koossa.
         if (tight && (order.type === 'move' || order.type === 'attack')) {
           const left = dist(m, anchor);
-          if (left > 1 && ok >= units.length * 0.7) {
+          if (left > 1 && ok >= units.length * 0.55) {
             const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * 0.85;
             const step = Math.min(left, v * dt);
             m = { x: m.x + (anchor.x - m.x) / left * step, y: m.y + (anchor.y - m.y) / left * step };
@@ -1123,15 +1146,34 @@ export class Game {
     return { p: post, stop: slot ? 2 : 8 + (u.id % 5) * 4 };
   }
 
-  private field(p: Vec2): Float32Array {
-    const t = this.grid.nearestPassable(this.grid.index(p));
+  /**
+   * Reittikenttä kohteeseen. Kohde pyöristetään 20 m lohkon keskelle, jotta liikkuvia kohteita jahtaavat
+   * joukot jakavat saman kentän, ja uusia kenttiä lasketaan enintään muutama askeleessa (puhelimen laskenta).
+   * Palauttaa null, jos tämän askeleen laskentabudjetti on käytetty.
+   */
+  private field(p: Vec2): Float32Array | null {
+    const g = this.grid, n = g.n, B = 4, i0 = this.passableNear(g.index(p));
+    const x = i0 % n, y = (i0 - x) / n;
+    const c = Math.min(n - 1, Math.floor(y / B) * B + B / 2) * n + Math.min(n - 1, Math.floor(x / B) * B + B / 2);
+    const t = g.passable(c) && this.reachable(g.center(c), g.center(i0)) ? c : i0;
     let f = this.fields.get(t);
     if (!f) {
-      f = this.grid.distanceField(t);
+      if (this.fieldBudget <= 0) return null;
+      this.fieldBudget--;
+      f = g.distanceField(t);
       if (this.fields.size > 80) this.fields.delete(this.fields.keys().next().value!);
       this.fields.set(t, f);
     } else { this.fields.delete(t); this.fields.set(t, f); }
     return f;
+  }
+  private fieldBudget = 0;
+  private nearCache = new Map<number, number>();
+  /** Lähin kuljettava ruutu (rakennukset ja vesi eivät ole kuljettavia); tulos muistetaan. */
+  private passableNear(i: number): number {
+    if (this.grid.passable(i)) return i;
+    let j = this.nearCache.get(i);
+    if (j === undefined) { j = this.grid.nearestPassable(i); this.nearCache.set(i, j); }
+    return j;
   }
 
   /** Pääseekö maitse perille? Alueet, joiden välissä on vettä, saavat eri numeron. */
@@ -1146,7 +1188,7 @@ export class Game {
         while (stack.length) for (const j of g.neighbours(stack.pop()!, [])) if (!r[j]) { r[j] = id; stack.push(j); }
       }
     }
-    const of = (p: Vec2) => this.regions![g.nearestPassable(g.index(p))];
+    const of = (p: Vec2) => this.regions![this.passableNear(g.index(p))];
     return of(a) === of(b);
   }
 
@@ -1169,6 +1211,11 @@ export class Game {
       return;
     }
     const f = this.field(p);
+    if (!f) {   // ei reittiä vielä tässä askeleessa: suoraan, jos edessä on kuljettavaa maata
+      const step = Math.min(away, move * speedAt(g.index(u))), q = { x: u.x + (p.x - u.x) / away * step, y: u.y + (p.y - u.y) / away * step };
+      if (g.passable(g.index(q))) { u.hd = Math.atan2(p.y - u.y, p.x - u.x); u.x = q.x; u.y = q.y; }
+      return;
+    }
     let left = move;
     for (let guard = 0; guard < 6 && left > 0.01; guard++) {
       const i = g.index(u);
