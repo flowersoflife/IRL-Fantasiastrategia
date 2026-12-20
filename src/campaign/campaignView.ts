@@ -258,7 +258,7 @@ export class CampaignView {
 
     const w = s.warlord, alarm = s.phase !== 'play' ? '' : w.down ? ` · ${WARLORD.icon} poissa ${clock(w.back - s.time)}` : w.force > 0 ? ` · ${WARLORD.icon} hyökkää!` : '';
     const castle = g.castle ? `🏰 ${Math.ceil(g.castle.hp)} · ` : '';
-    this.stats.textContent = `💰 ${Math.floor(s.gold)}${s.phase === 'play' ? ` (+${g.income}/s)` : ''} · ${castle}${s.commander.down ? '☠️ linnaan!' : `❤️ ${Math.ceil(s.commander.hp)}`} · ⚔️ ${g.army().length}${alarm}`;
+    this.stats.textContent = `💰 ${Math.floor(s.gold)}${s.phase === 'play' ? ` (+${g.income}/s)` : ''} · ${castle}${s.commander.down ? '☠️' : `❤️ ${Math.ceil(s.commander.hp)}`} · ⚔️ ${g.army().length}${alarm}`;
     this.stats.classList.toggle('alarm', s.phase === 'play' && w.force > 0);
     this.stats.classList.remove('hidden');
     for (const r of this.refreshers) r();
@@ -407,7 +407,7 @@ export class CampaignView {
       const note = d.unit ? ` (${d.every} s välein, enintään ${d.cap})` : '';
       return this.button(`${d.icon} ${d.name} · ${d.cost} 💰 – ${d.info}${note}`, () => {
         if (at) return this.gpsProblem() ?? g.whyNotBuild(type, at);
-        return g.s.commander.down ? 'Komentaja on kaatunut. Kävele linnaan toipumaan.' : g.s.gold < d.cost ? `Kulta ei riitä (${d.cost})` : null;
+        return g.s.commander.down ? 'Komentaja on kaatunut.' : g.s.gold < d.cost ? `Kulta ei riitä (${d.cost})` : null;
       }, () => choose(type), true);
     });
     const upgrade = this.button('', () => g.whyNotUpgrade(), () => this.report(g.upgradeRange(), `Käskysi kantaa nyt ${g.buildRange} m`));
@@ -514,7 +514,7 @@ export class CampaignView {
     this.panel = 'end';
     const won = g.s.phase === 'won';
     this.fill(
-      h('b', {}, won ? '🏆 Voitto! Örkkilinnake on tuhottu.' : '💀 Linnasi tuhoutui.'),
+      h('b', {}, `${won ? '🏆 Voitto!' : '💀 Häviö.'} ${g.s.reason ?? (won ? 'Örkkilinnake on tuhottu.' : 'Linnasi tuhoutui.')}`),
       h('p', {}, `Aika ${clock(g.s.time)}, Gorakin hyökkäyksiä ${g.s.warlord.attacks}, kaadettuja vihollisia ${g.s.kills}.`),
       this.button('Uusi taistelu samalla alueella', null, () => this.restart(), true)
     );

@@ -129,21 +129,19 @@ test('käsky koskee vain valittua joukkolajia', () => {
   assert.ok(Math.hypot(archer.x, archer.y) < 60);
 });
 
-test('kaatunut komentaja toipuu vain linnassa', () => {
+test('komentajan kaatuminen on aina häviö', () => {
   const g = start();
   g.build('castle', { x: 0, y: 0 });
   run(g, 9);
-  Object.assign(g.s.commander, { hp: 0, down: true });
-  g.moveCommander({ x: 200, y: 200 });
-  run(g, 1);
-  assert.equal(g.s.commander.down, true);
-  assert.match(g.build('barracks', { x: 200, y: 180 }) ?? '', /kaatunut/);
-  g.moveCommander({ x: 5, y: 0 });
-  run(g, 1);
-  assert.equal(g.s.commander.down, false);
+  g.s.commander.hp = 0.1;
+  const orc = g.spawn('orc', 1, g.s.commander);
+  Object.assign(orc, { x: g.s.commander.x, y: g.s.commander.y, hp: 1e6 });
+  run(g, 3);
+  assert.equal(g.s.phase, 'lost');
+  assert.match(g.s.reason ?? '', /Komentaja/);
 });
 
-test('Gorak liikkuu, rakennuttaa, hyökkää, kaatuu ja palaa', () => {
+test('Gorak liikkuu, rakennuttaa ja hyökkää, ja hänen kaatumisensa on voitto', () => {
   const g = start(), seen: string[] = [];
   g.build('castle', { x: 0, y: 0 });
   run(g, 9);
@@ -161,9 +159,8 @@ test('Gorak liikkuu, rakennuttaa, hyökkää, kaatuu ja palaa', () => {
   g.spawn('archer', 0, w);
   run(g, 2);
   assert.equal(w.down, true);
-  g.s.units = [];
-  run(g, 62);
-  assert.equal(w.down, false);
+  assert.equal(g.s.phase, 'won');
+  assert.match(g.s.reason ?? '', /Gorak/);
 });
 
 test('tallennettua peliä voi jatkaa', () => {

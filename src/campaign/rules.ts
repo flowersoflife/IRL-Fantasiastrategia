@@ -26,6 +26,8 @@ export const PLAYER_BUILDINGS: BuildingType[] = ['barracks', 'range', 'stable', 
 export interface CampaignState {
   terrain?: number;
   v: 2; center: GeoCoordinate; size: number; cells: string; time: number; phase: 'setup' | 'play' | 'won' | 'lost';
+  /** Miksi peli päättyi (näytetään loppuruudussa). */
+  reason?: string;
   gold: number; rangeLevel: number; commander: Commander; warlord: Warlord; buildings: Building[]; units: Unit[];
   orders: Record<PlayerUnit, Order>; nextId: number; kills: number;
 }
@@ -108,7 +110,7 @@ export class Game {
   whyNotBuild(type: BuildingType, p: Vec2): string | null {
     const s = this.s, d = BUILDINGS[type];
     if (this.over) return 'Peli on päättynyt';
-    if (s.commander.down) return 'Komentaja on kaatunut. Kävele linnaan toipumaan.';
+    if (s.commander.down) return 'Komentaja on kaatunut.';
     if (type === 'castle' && this.castle) return 'Sinulla on jo linna';
     if (type !== 'castle' && !this.castle) return 'Rakenna ensin linna';
     if (!this.grid.inside(p)) return 'Paikka on pelialueen ulkopuolella';
@@ -243,11 +245,13 @@ export class Game {
     const c = this.s.commander, castle = this.castle;
     const home = castle && castle.left <= 0 && dist(c, castle) < RULES.reviveRange;
     if (!c.down) c.hp = Math.min(RULES.commanderHp, c.hp + RULES.commanderRegen * (home ? 5 : 1) * dt);
-    else if (home) {
-      c.down = false;
-      c.hp = RULES.commanderHp / 2;
-      this.events.push('Komentaja on taas jaloillaan');
-    }
+  }
+
+  /** Peli päättyy: komentajan kaatuminen tai päämajan menetys ratkaisee aina (Veikon sääntö). */
+  private end(phase: 'won' | 'lost', reason: string): void {
+    if (this.over) return;
+    this.s.phase = phase;
+    this.s.reason = reason;
   }
 
   // ---------- Gorak, bottivastustaja ----------
@@ -380,12 +384,11 @@ export class Game {
     if (to === c && c.hp <= 0 && !c.down) {
       c.hp = 0;
       c.down = true;
-      this.events.push('Komentaja kaatui! Kävele linnaan toipumaan.');
+      this.end('lost', 'Komentajasi kaatui.');
     }
     if (to === w && w.hp <= 0 && !w.down) {
-      Object.assign(w, { hp: 0, down: true, force: 0, site: null, back: this.s.time + WARLORD.away, order: { type: 'home' } });
-      this.s.gold += WARLORD.reward;
-      this.events.push(`${WARLORD.name} kaatui! Saat ${WARLORD.reward} kultaa. Hän palaa minuutin päästä.`);
+      Object.assign(w, { hp: 0, down: true, force: 0, site: null, order: { type: 'home' } });
+      this.end('won', `${WARLORD.name} kaatui.`);
     }
   }
 
@@ -466,7 +469,7 @@ export class Game {
     s.units = s.units.filter(u => u.hp > 0);
     for (const b of s.buildings) if (b.hp <= 0) this.events.push(`${BUILDINGS[b.type].name} tuhoutui`);
     s.buildings = s.buildings.filter(b => b.hp > 0);
-    if (!this.castle) s.phase = 'lost';
-    else if (!this.fortress) s.phase = 'won';
+    if (s.phase === 'play' && !this.castle) this.end('lost', 'Linnasi tuhoutui.');
+    else if (s.phase === 'play' && !this.fortress) this.end('won', 'Örkkilinnake on tuhottu.');
   }
 }
