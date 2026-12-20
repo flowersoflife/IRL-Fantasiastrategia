@@ -313,6 +313,7 @@ export class Game {
     if (d.castle && f.castleLevel < d.castle) return `🔒🏰${d.castle}`;
     if (!this.grid.inside(p)) return '🗺️❌';
     const away = dist(c, p);
+    if (type === 'village' && away > RULES.villageAt) return `🚶 ${Math.round(away)}/${RULES.villageAt} m`;
     if (away > this.buildRange(fid)) return `📏 ${Math.round(away)}/${this.buildRange(fid)} m`;
     if (!this.grid.passable(this.grid.index(p))) return `⛔ ${this.grid.info(p).name}`;
     if (s.buildings.some((b) => dist(b, p) < RULES.spacing)) return '↔️❌';
