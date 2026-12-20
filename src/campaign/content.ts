@@ -27,6 +27,8 @@ export interface RaceDef {
   range: number;
   /** Metsä ei hidasta. */
   forest: boolean;
+  /** Lisää joukkokattoon (örkkilauma). */
+  cap?: number;
   /** Joukkojen kuvakkeet ja hahmot rodun mukaan. */
   look: Partial<Record<UnitType, { icon: string; name: string; kind?: FigureKind }>>;
 }
@@ -35,7 +37,7 @@ export const RACES: Record<RaceId, RaceDef> = {
     name: 'Ihmiset', leader: 'Aldric', leaderIcon: '🤴', color: '#2563eb', info: '+15 % kultaa', gold: 1.15, train: 1, range: 1, forest: false, look: {},
   },
   orc: {
-    name: 'Örkit', leader: 'Gorak', leaderIcon: '👺', color: '#dc2626', info: 'joukot valmistuvat 15 % nopeammin', gold: 1, train: 0.85, range: 1, forest: false,
+    name: 'Örkit', leader: 'Gorak', leaderIcon: '👺', color: '#dc2626', info: 'lauma: joukot valmistuvat 15 % nopeammin ja joukkokatto +6', gold: 1, train: 0.85, range: 1, forest: false, cap: 6,
     look: {
       spear: { icon: '👹', name: 'Örkkikeihäs', kind: 'orc' }, sword: { icon: '👹', name: 'Örkkisoturi', kind: 'orc' }, legion: { icon: '🛡️', name: 'Örkkikilpi', kind: 'orc' },
       rider: { icon: '🐺', name: 'Susiratsastaja', kind: 'wolf' }, knight: { icon: '🐗', name: 'Karjuratsastaja', kind: 'wolf' }, archer: { icon: '🏹', name: 'Örkkijousi' },
@@ -124,7 +126,7 @@ export interface BuildingDef {
 const shooter = (ranged: number, hits: number, def: number, armor: number): Stats => ({ atk: 0, def, armor, ranged, hits });
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   castle: { name: 'Linna', icon: '🏰', info: 'päämaja: kerää, tuottaa kultaa ja ampuu. Menetys = häviö', cost: {}, hp: 45, time: 8, stats: shooter(1, 3, 3, 2), range: 60, income: 1.5, gather: { radius: 60, kind: 'all', mult: 1 }, max: 1 },
-  village: { name: 'Kylä', icon: '🏘️', info: 'vain komentaja paikan päällä: kerää ja laajentaa aluetta', cost: { gold: 60, hammers: 40 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, income: 0.5, gather: { radius: 50, kind: 'all', mult: 1 } },
+  village: { name: 'Kylä', icon: '🏘️', info: 'vain komentaja paikan päällä: kerää ja laajentaa aluetta', cost: { gold: 60, hammers: 40 }, hp: 20, time: 12, stats: { atk: 0, def: 1 }, income: 1, gather: { radius: 50, kind: 'all', mult: 1 } },
   farm: { name: 'Maatila', icon: '🌾', info: 'ruokaa pelloilta ja vedestä', cost: { gold: 30, hammers: 20 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'food', mult: 1.5 } },
   lumber: { name: 'Puunhakkuu', icon: '🪓', info: 'hakkuja metsästä, kukkuloilta ja vuorilta', cost: { gold: 40, food: 10 }, hp: 8, time: 10, stats: { atk: 0, def: 1 }, gather: { radius: 45, kind: 'hammers', mult: 1.5 } },
   mine: { name: 'Kultakaivos', icon: '⛏️', info: 'kultaa ja kiveä 🔨: enemmän kultaa kukkulalla, vuorella ja kultasuonella', cost: { gold: 50, hammers: 60 }, hp: 10, time: 12, stats: { atk: 0, def: 2, armor: 1 }, income: 1, max: 3 },

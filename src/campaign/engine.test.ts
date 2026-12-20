@@ -46,6 +46,24 @@ test('kylän voi perustaa vain komentaja paikan päällä, ja muut rakennukset v
   assert.equal(g.build(0, 'farm', { x: 0, y: 180 }), null, 'kylä laajentaa aluetta');
 });
 
+test('kylä nostaa joukkokattoa, kauppa vaihtaa kultaa hakuiksi', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  rich(g);
+  const cap = g.armyCap(0);
+  assert.equal(cap, RULES.army.base);
+  g.moveCommander(0, { x: 0, y: 125 });
+  assert.equal(g.build(0, 'village', { x: 0, y: 130 }), null);
+  assert.equal(g.armyCap(0), cap, 'keskeneräinen kylä ei vielä nosta');
+  run(g, 13);
+  assert.equal(g.armyCap(0), cap + RULES.army.village);
+  const f = g.f(0), gold = f.gold, hammers = f.hammers;
+  assert.equal(g.trade(0), null);
+  assert.ok(f.gold < gold && f.hammers > hammers);
+  f.gold = 10;
+  assert.match(g.trade(0) ?? '', /💰/);
+});
+
 test('kävely kerryttää kokemusta, manaa ja intoa, GPS-värinä ei', () => {
   const g = start(new Uint8Array(10000), undefined, 1000);
   found(g);

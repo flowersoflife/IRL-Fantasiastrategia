@@ -22,7 +22,7 @@ const PLANS: Record<BotStyle, string[]> = {
   balanced: ['farm', 'lumber', 'barracks', 'farm', 'range', 'village', 'mine', 'lumber', 'smithy', 'upg:blades', 'warschool', 'castleUp', 'stable', 'up:barracks', 'village', 'mages', 'upg:armor', 'workshop', 'hive', 'up:warschool', 'up:stable', 'circle', 'castleUp', 'tower', 'barracks', 'range', 'upg:longbow', 'upg:barding', 'upg:siegecraft', 'mine', 'village', 'range+'],
   rush: ['barracks', 'farm', 'barracks', 'range', 'lumber', 'farm', 'mine', 'smithy', 'upg:blades', 'stable', 'village', 'castleUp', 'warschool', 'workshop', 'up:barracks', 'range', 'upg:armor', 'hive', 'up:stable', 'mine', 'village', 'barracks', 'up:warschool', 'mages', 'castleUp'],
   turtle: ['farm', 'lumber', 'tower', 'barracks', 'range', 'tower', 'mine', 'farm', 'smithy', 'upg:armor', 'castleUp', 'tower', 'warschool', 'mages', 'up:barracks', 'range', 'workshop', 'upg:longbow', 'tower', 'castleUp', 'circle', 'mine', 'upg:blades', 'stable', 'tower'],
-  mobile: ['farm', 'village', 'lumber', 'barracks', 'village', 'range', 'mine', 'village', 'smithy', 'warschool', 'stable', 'upg:blades', 'castleUp', 'hive', 'village', 'up:barracks', 'mages', 'circle', 'up:warschool', 'workshop', 'upg:armor', 'up:stable', 'village', 'range+', 'castleUp', 'mine'],
+  mobile: ['farm', 'lumber', 'barracks', 'village', 'range', 'mine', 'village', 'barracks', 'village', 'smithy', 'warschool', 'stable', 'upg:blades', 'castleUp', 'hive', 'village', 'up:barracks', 'mages', 'circle', 'up:warschool', 'workshop', 'upg:armor', 'up:stable', 'village', 'range+', 'castleUp', 'mine'],
   magic: ['farm', 'lumber', 'mages', 'barracks', 'village', 'farm', 'circle', 'mages', 'castleUp', 'hive', 'range', 'smithy', 'upg:armor', 'warschool', 'mine', 'village', 'up:barracks', 'castleUp', 'mages', 'workshop', 'upg:blades', 'up:warschool', 'range'],
 };
 const TUNE: Record<BotStyle, { attackRatio: number; minArmy: number; minTime: number; walk: boolean; follow: boolean; sites: boolean }> = {
@@ -146,7 +146,8 @@ export class Bot {
           m.mode = 'attack';
           m.force = Math.max(m.force, mine);
           g.command(this.fid, { type: 'attack', fid: m.target });
-          if (this.style === 'turtle') g.command(this.fid, { type: 'home' }, 'ranged');
+          // Kilpikonna ja liikkuva jättävät ampujat kotiin: liikkuvan komentaja on usein kaukana perustamassa kyliä.
+          if (this.style === 'turtle' || this.style === 'mobile') g.command(this.fid, { type: 'home' }, 'ranged');
         }
       }
       // Komentaja seuraa armeijaa auran reunalla sen takana, ja perääntyy, jos vihollisia tulee lähelle.
