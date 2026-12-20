@@ -708,7 +708,7 @@ export class Game {
   /** Joukkojen enimmäismäärä: kylät kasvattavat sitä (komentajan kävely palkitaan). */
   armyCap(fid: number): number {
     const villages = this.s.buildings.filter((b) => b.side === fid && b.type === 'village' && b.left <= 0).length;
-    return Math.min(RULES.army.max, RULES.army.base + villages * RULES.army.village);
+    return Math.min(RULES.army.max, RULES.army.base + villages * RULES.army.village) + (RACES[this.f(fid).race].cap ?? 0);
   }
 
   /** Innon kerroin tuloille ja keruulle. */
