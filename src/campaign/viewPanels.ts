@@ -539,7 +539,7 @@ export class Panels {
   }
 
   /** Uuden alueen asetukset: napautus kartalle asettaa alueen, koko ja muoto täältä, ✏️ = oma muoto kulmista. */
-  area(cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void): void {
+  area(search: HTMLElement, cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void): void {
     this.start();
     const custom = cfg.shape === 'custom';
     const pick = <T>(key: string, icon: string, tip: string, get: () => T, val: T, set: (v: T) => void) =>
@@ -553,6 +553,7 @@ export class Panels {
       this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go }),
     ];
     this.open('area',
+      search,
       h('div', { class: 'cv-msg small' }, hint),
       ...(custom ? [] : [row('📐', 'Alueen koko (isompi = enemmän kävelyä, raskaampi puhelimelle)', this.host.tips, ...sizes)]),
       row('🔷', 'Alueen muoto', this.host.tips, ...shapes),
