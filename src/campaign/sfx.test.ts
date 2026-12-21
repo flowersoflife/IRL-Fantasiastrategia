@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { assert, beforeEach, test } from 'vitest';
-import { distanceGain, Sfx, soundOf, stereoPan, VoiceLimiter } from './sfx';
+import { existsSync, statSync } from 'node:fs';
+import { distanceGain, SAMPLES, Sfx, soundOf, stereoPan, VoiceLimiter } from './sfx';
 import type { Fx } from './visualTypes';
 
 beforeEach(() => localStorage.clear());
@@ -114,7 +115,9 @@ class FakeCtx {
   createDynamicsCompressor() { return Object.assign(new FakeNode(this.errors), { threshold: this.p(), knee: this.p(), ratio: this.p(), attack: this.p(), release: this.p() }); }
   createBuffer(_c: number, len: number) { const d = new Float32Array(len); return { getChannelData: () => d }; }
   createOscillator() { this.n('osc'); return this.src({ type: 'sine', frequency: this.p() }); }
-  createBufferSource() { this.n('noise'); return this.src({ buffer: null, loop: false }); }
+  createBufferSource() { this.n('noise'); const s = this.src({ buffer: null as unknown, loop: false, playbackRate: this.p() }); this.sources.push(s); return s; }
+  readonly sources: { buffer: unknown }[] = [];
+  decodeAudioData(data: ArrayBuffer) { return Promise.resolve({ clip: new TextDecoder().decode(data) }); }
   private src<T extends object>(extra: T) {
     const errors = this.errors;
     let started = false;
@@ -175,5 +178,46 @@ test('16× taistelu: 200 osumaa kerralla soittaa vain rajoittimen verran ääni�
   ctx.currentTime = 20;
   s.play(hits, { x: 0, y: 0 });
   assert.equal((ctx.counts.pan ?? 0) - pans, 7);
+  assert.deepEqual(ctx.errors, []);
+});
+
+test('jokainen äänite on olemassa ja pieni (julkinen repo: vain lyhyet käsitellyt pätkät)', () => {
+  let total = 0;
+  for (const n of new Set(Object.values(SAMPLES).flat())) {
+    const f = `public/sfx/${n}.mp3`;
+    assert.ok(existsSync(f), f);
+    const size = statSync(f).size;
+    assert.ok(size < 60_000, `${f} ${size} t`);
+    total += size;
+  }
+  assert.ok(total < 600_000, `yhteensä ${total} t`);
+});
+
+test('ladatut äänitteet soivat synteesin sijaan, ja kaikki rakentuu virheittä', async () => {
+  const ctx = new FakeCtx();
+  const loaded: string[] = [];
+  const s = new Sfx(() => ctx as unknown as BaseAudioContext, async (n) => { loaded.push(n); return new TextEncoder().encode(n).buffer as ArrayBuffer; });
+  s.unlock();
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(s.samplesLoaded, new Set(Object.values(SAMPLES).flat()).size);
+  for (const e of ALL) {
+    ctx.currentTime += 0.5;
+    const before = ctx.sources.length;
+    s.play([e], { x: 0, y: 0 });
+    const clips = ctx.sources.slice(before).map((x) => (x.buffer as { clip?: string } | null)?.clip).filter(Boolean);
+    const type = soundOf(e)!;
+    if (['bow', 'crossbow', 'buzz'].includes(type)) assert.equal(clips.length, 0, `${type} on syntetisoitu`);
+    else assert.ok(clips.length > 0 && clips.every((c) => SAMPLES[type].includes(c!)), `${type}: ${clips.join(',')}`);
+  }
+  // Vasara: kolme naputusta; tulipallo: suhahdus + räjähdys.
+  ctx.currentTime += 1;
+  let before = ctx.sources.length;
+  s.play([{ kind: 'build', x: 0, y: 0, side: 0 }], { x: 0, y: 0 });
+  assert.equal(ctx.sources.length - before, 3);
+  ctx.currentTime += 1;
+  before = ctx.sources.length;
+  s.ui('click');
+  assert.equal((ctx.sources[before]?.buffer as { clip: string }).clip, 'click');
   assert.deepEqual(ctx.errors, []);
 });
