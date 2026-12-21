@@ -111,6 +111,14 @@ katto), ja kaukaa joukot näkyvät kuvakkeina. Hiiren vasen veto siirtää, oike
 napautus toimii kuten kartalla (rakentaminen, valinta, kävely). ◎ keskittää komentajaan. Koodi: `src/view3d/world3d.ts`
 (three.js, ladataan vasta kun 3D avataan).
 
+Hahmot, kylät, kaupungintalot, pääkaupungit ja puut ovat Kingdoms of Magicin teksturoituja 3D-malleja
+(`public/models/`, `src/view3d/models.ts`). Mallit ladataan vasta, kun 3D avataan (yhteensä noin 2,5 Mt, sen jälkeen
+välimuistista); siihen asti näkyvät yksinkertaiset muodot. Mallien siniset kankaat ja katot värjätään valtakunnan
+värillä, ja jokaisen hahmon jaloissa on värirengas. Jokaisesta mallista on kolme tarkkuutta: kaukaiset hahmot ja
+puut piirretään kevyempinä, kaukaisimmat puut kartioina, ja puhelimella käytetään aina kevyempää tasoa ilman varjoja.
+Mallit pakataan Kingdoms of Magic -reposta komennolla `node tools/pack-models.mjs <kingdoms-of-magic/public/models>`
+(kääntää mallit kulkusuuntaan, tekee tarkkuustasot ja pienentää tekstuurit 256 px:iin).
+
 ### Bottiottelu
 
 ☰ → 🤖 Bottiottelu tai `?tila=botit`: 2–4 bottivaltakuntaa pelaa keskenään pelialueen oikeassa maastossa. Nopeus ⏸️ 1× 4× 16×,
