@@ -231,6 +231,8 @@ export class CampaignView implements Host {
     this.picking = null;
     this.peak.clear();
     this.known.clear();
+    this.myCastleAt = null;
+    this.spotMarks.clearLayers();
     this.fid = game.human?.id ?? -1;
     this.bots = game.s.factions.filter((f) => f.bot).map((f) => new Bot(game, f.id));
     this.squads.remove();
@@ -327,9 +329,39 @@ export class CampaignView implements Host {
     g.build(0, 'castle', spot);
     if (!here && this.desktop?.teleport) this.desktop.teleport(a.toGeo(spot));
     this.spotMarks.clearLayers();
+    this.myCastleAt = null;
+    this.w3d?.setGhost(null, null, false);
     this.saveSetup();
     this.begin(g);
     this.toast(`🏰🚧 ${g.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ')}`, 4000);
+  }
+
+  /** Aloitusasetuksissa: 👆-tilassa napautus valitsee oman linnan paikan, muuten tietokonetilassa komentaja kävelee. */
+  private myCastleAt: Vec2 | null = null;
+  ownSpot(): Vec2 | null { return this.myCastleAt; }
+  private setupTap(g: Game, p: Vec2, latlng: L.LatLng): void {
+    if (this.soloCfg.own !== 'map') {
+      if (this.desktop) this.desktop.walkTo({ lat: latlng.lat, lon: latlng.lng });
+      return;
+    }
+    if (!g.grid.inside(p) || !g.grid.passable(g.grid.index(p))) return this.toast(g.grid.inside(p) ? `⛔ ${g.grid.info(p).name}` : '🗺️❌');
+    if (!this.desktop) {
+      const away = Math.hypot(p.x - g.f(0).commander.x, p.y - g.f(0).commander.y), r = g.buildRange(0);
+      if (away > r) return this.toast(`📏 ${Math.round(away)}/${r} m`);
+    }
+    this.myCastleAt = p;
+    this.showOwnSpot();
+    this.toast('🏰👆✅', 1500);
+  }
+
+  /** Valittu oma linnan paikka kartalla (2D merkki, 3D läpikuultava linna). */
+  private showOwnSpot(): void {
+    this.spotMarks.clearLayers();
+    const p = this.myCastleAt;
+    this.w3d?.setGhost(p ? 'castle' : null, p, true);
+    if (!p) return;
+    this.spotMarks.addTo(this.map);
+    L.marker(this.ll(p), { interactive: false, icon: L.divIcon({ className: 'cv-flag cv-own-spot', html: '<span>🏰</span>', iconSize: [36, 36] }) }).addTo(this.spotMarks);
   }
 
   /** Bottien itse valitut paikat näkyvät kartalla valinnan ajan. */
@@ -764,7 +796,9 @@ export class CampaignView implements Host {
     if (!latlng || !g || !this.area || !pk || pk.kind !== 'build') {
       this.ghost?.remove(); this.ghost = null;
       this.ghostEl?.remove(); this.ghostEl = null;
-      this.w3d?.setGhost(null, null, false);
+      // Aloitusasetuksissa valittu oma linnan paikka pysyy näkyvissä 3D:ssä.
+      const own = this.myCastleAt && this.panels.id === 'setup' ? this.myCastleAt : null;
+      this.w3d?.setGhost(own ? 'castle' : null, own, true);
       return;
     }
     const p = this.area.toLocal({ lat: latlng.lat, lon: latlng.lng });
@@ -867,6 +901,7 @@ export class CampaignView implements Host {
     const p = this.area.toLocal({ lat: latlng.lat, lon: latlng.lng });
     const id = this.panels.id;
     if (this.picking) return this.doPick(g, p, latlng);
+    if (id === 'setup' && this.mode === 'solo') return this.setupTap(g, p, latlng);
     if (id === 'setup' || id === 'bots' || id === 'end' || id === 'msg') return;
     if (this.mode === 'bots') {
       const sq = this.hitSquad(latlng);
