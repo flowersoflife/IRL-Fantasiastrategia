@@ -66,6 +66,13 @@ let heading: HeadingProvider;
 let sim: SimulatedProvider | null = null;
 if (simulated) {
   sim = new SimulatedProvider(area?.center ?? Storage.loadSimStart() ?? DEFAULT_SIM_START);
+  if (solo) {
+    // Tietokonetila: ei GPS-kohinaa eikä suodatinviivettä, sijainti päivittyy joka kuvassa.
+    sim.gpsNoise = 0;
+    sim.headingNoise = 0;
+    sim.applyFilters = false;
+    sim.gpsInterval = 0.05;
+  }
   loc = sim;
   heading = sim;
 } else {
@@ -266,6 +273,25 @@ if (sim && !bots) {
       hud.showToast('📍', 1200);
     } else sim!.walkTo(c);
   });
+  if (campaign) {
+    // Hiirellä: napsautus tyhjään maastoon kävelee komentajan siihen; aloituspaikan voi valita kartalta.
+    campaign.desktop = {
+      walkTo: (c) => sim!.walkTo(c),
+      chooseStart: () => campaign.chooseStartOnMap((c) => {
+        sim!.teleport(c);
+        Storage.saveSimStart(c);
+        createArea(c);
+        mapView.recenter();
+      }),
+    };
+    // Sulava liike: komentaja ja nuoli päivittyvät joka kuvassa.
+    const smooth = () => {
+      const cur = loc.current;
+      if (cur) { mapView.setPlayer(cur.coord, heading.heading, cur.accuracy); campaign.update(cur.coord, cur.accuracy); }
+      requestAnimationFrame(smooth);
+    };
+    requestAnimationFrame(smooth);
+  }
 }
 
 // Tietokoneella (tai ilman tarkkaa GPS:ää) pelialuetta ei synny: tarjotaan tietokonetila, jossa komentaja liikkuu
@@ -276,13 +302,15 @@ if (solo && !simulated && campaign) {
     const cur = loc.current;
     if (cur && cur.accuracy <= 50) return;
     if (area && !desktop) return;   // puhelin, jolla alue on jo: GPS tarkentuu yleensä hetken päästä
-    campaign.offerDesktop(cur ? `📡 ±${Math.round(cur.accuracy)} m` : '📡❓', () => {
-      if (cur) Storage.saveSimStart(cur.coord);
+    const startDesktop = (c: GameArea['center'] | null) => {
+      if (c) Storage.saveSimStart(c);
       Storage.saveSim(true);
       const url = new URL(location.href);
       url.searchParams.delete('sim');
       location.href = url.toString();
-    });
+    };
+    campaign.offerDesktop(cur ? `📡 ±${Math.round(cur.accuracy)} m` : '📡❓', () => startDesktop(cur?.coord ?? null),
+      () => campaign.chooseStartOnMap((c) => startDesktop(c)));
   }, desktop ? 2500 : 12000);
 }
 

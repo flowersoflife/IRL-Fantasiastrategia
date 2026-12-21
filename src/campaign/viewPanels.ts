@@ -38,6 +38,8 @@ export interface Host {
   readonly game: Game | null;
   readonly fid: number;
   readonly tips: Tips;
+  /** Tietokonetila: aloituspaikan valinta kartalta. */
+  readonly desktop: { chooseStart(): void } | null;
   selected: Group | 'all';
   toast(text: string, ms?: number): void;
   gpsProblem(): string | null;
@@ -153,10 +155,12 @@ export class Panels {
   }
 
   /** Tietokonetila: sijainti ohjataan hiirellä (oikea painike kävelee) ja W/A/S/D-näppäimillä. */
-  desktop(why: string, go: () => void): void {
+  desktop(why: string, go: () => void, pick: () => void): void {
     this.start();
-    const pc = this.tile({ key: 'desktop', icon: '🖥️▶️', tip: () => 'Pelaa tietokoneella\nHiiren oikea painike: kävele siihen\nW A S D: liiku, Shift: juokse\nShift + oikea: siirry heti', on: go, cls: 'big' });
-    this.message(why, pc);
+    const tip = '\nNapsauta karttaa: komentaja kävelee siihen\nShift: juokse · W A S D: liiku\nShift + oikea painike: siirry heti';
+    const pc = this.tile({ key: 'desktop', icon: '🖥️▶️', tip: () => `Pelaa tietokoneella tästä${tip}`, on: go, cls: 'big' });
+    const map = this.tile({ key: 'desktop:map', icon: '🖥️🗺️👆', tip: () => `Pelaa tietokoneella: valitse aloituspaikka kartalta${tip}`, on: pick, cls: 'big' });
+    this.message(why, pc, map);
   }
 
   // ---------- Rakentaminen ----------
@@ -497,7 +501,7 @@ export class Panels {
       row('👑', 'Sinun valtakuntasi', this.host.tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me')),
       this.countRow(cfg.rivals.length, 1, 3, setCount),
       ...this.rivalRows(cfg.rivals, 1),
-      h('div', { class: 'cv-tiles wide' }, found, pick),
+      h('div', { class: 'cv-tiles wide' }, found, pick, ...(this.host.desktop ? [this.tile({ key: 'start:map', icon: '🧍🗺️👆', tip: () => 'Siirry toiseen paikkaan kartalla (tietokonetila): napsauta uutta aloituspaikkaa', on: () => this.host.desktop!.chooseStart() })] : [])),
     );
   }
 
