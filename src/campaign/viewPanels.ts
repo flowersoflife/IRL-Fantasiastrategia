@@ -7,21 +7,25 @@ import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
 import {
   BUILD_MENU, BUILDINGS, CASTLE_LEVELS, FORMATION_IDS, FORMATIONS, GROUP_IDS, GROUPS, RACE_IDS, RACES, RULES, SPELL_IDS, SPELLS,
   UNITS, UPGRADE_IDS, UPGRADES,
-  type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType,
+  type BotStartMode, type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType,
 } from './rules';
 import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
 import type { FormationId } from './visualTypes';
+import type { Vec2 } from '../core/geo';
 import { clock, Live, meter, row, tile, type TileOpts, type Tips } from './viewKit';
 
 export type StylePick = BotStyle | 'random';
 export interface Rival { race: RaceId; style: StylePick }
-export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[] }
+/** Oma linnan paikka: tähän missä seisot, kartalta tai arvottu (arvonta vain tietokonetilassa). */
+export type OwnStart = 'here' | 'map' | 'random';
+export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean }
 export interface BotSetup { scenario: ScenarioId; bots: Rival[] }
 export type Pick =
   | { kind: 'build'; type: BuildingType }
   | { kind: 'spell'; id: SpellId }
   | { kind: 'move'; group: Group | 'all' }
-  | { kind: 'castle'; cfg: SoloSetup };
+  | { kind: 'castle'; cfg: SoloSetup }
+  | { kind: 'botspot'; cfg: SoloSetup; own: Vec2; spots: Vec2[] };
 
 export const SCENARIO_ICONS: Record<ScenarioId, string> = { mixed: '🗺️', goldrush: '💰', manawell: '🔮', treasure: '💎' };
 const SCENARIO_IDS = Object.keys(SCENARIOS) as ScenarioId[];
@@ -59,11 +63,11 @@ export interface Host {
   panelChanged(): void;
 }
 
-/** Uuden alueen valinnat. pos = oma paikka 3×3-ruudukossa (0 = luode, 4 = keskellä, 8 = kaakko). */
-export interface AreaCfg { size: number; shape: AreaShape; pos: number }
+/** Uuden alueen valinnat. */
+export interface AreaCfg { size: number; shape: AreaShape }
 export const AREA_SIZES = [600, 1000, 1500, 2000];
 
-export type PanelId = 'none' | 'msg' | 'area' | 'draw' | 'setup' | 'bots' | 'build' | 'army' | 'spells' | 'kingdom' | 'building' | 'info' | 'pick' | 'end';
+export type PanelId = 'none' | 'msg' | 'area' | 'setup' | 'bots' | 'build' | 'army' | 'spells' | 'kingdom' | 'building' | 'info' | 'pick' | 'end';
 
 export class Panels {
   readonly sheet = h('div', { class: 'cv-sheet hidden' });
@@ -202,7 +206,8 @@ export class Panels {
 
   pickBar(p: Pick): void {
     this.start();
-    const icon = p.kind === 'build' ? BUILDINGS[p.type].icon : p.kind === 'spell' ? SPELLS[p.id].icon : p.kind === 'move' ? '📍' : '🏰';
+    const icon = p.kind === 'build' ? BUILDINGS[p.type].icon : p.kind === 'spell' ? SPELLS[p.id].icon : p.kind === 'move' ? '📍'
+      : p.kind === 'botspot' ? `🤖${p.spots.length + 1}/${p.cfg.rivals.length}` : '🏰';
     const items: HTMLElement[] = [h('span', { class: 'cv-pick-ic' }, icon), h('span', { class: 'cv-pick-hint' }, '👆🗺️')];
     if (p.kind === 'build') {
       items.push(this.tile({ key: 'here', icon: '🧍📍', tip: () => 'Rakenna tähän, missä seisot', why: () => this.host.gpsProblem(), on: () => this.host.placeHere(p.type) }));
@@ -499,48 +504,60 @@ export class Panels {
       this.host.saveSetup();
       this.setup(cfg);
     };
-    const found = this.tile({ key: 'found:here', icon: '🏰📍', cls: 'go', tip: () => 'Perusta linna tähän, missä seisot', why: () => this.host.gpsProblem(), on: () => this.host.found(cfg, true) });
-    const pick = this.tile({ key: 'found:map', icon: '🏰👆', tip: () => 'Valitse linnan paikka kartalta (käskyn kantaman sisältä)', why: () => this.host.gpsProblem(), on: () => this.host.pick({ kind: 'castle', cfg }) });
+    const desk = !!this.host.desktop;
+    const set = (f: () => void) => () => { f(); this.host.saveSetup(); this.setup(cfg); };
+    const own = (v: OwnStart, icon: string, tip: string, why?: () => string | null) =>
+      this.tile({ key: `own:${v}`, icon, tip: () => tip, active: () => cfg.own === v, why, on: set(() => { cfg.own = v; }) });
+    const bot = (v: BotStartMode, icon: string, tip: string) =>
+      this.tile({ key: `botstart:${v}`, icon, tip: () => tip, active: () => cfg.bots === v, on: set(() => { cfg.bots = v; }) });
+    if (!desk && cfg.own === 'random') cfg.own = 'here';
+    const goIcon = { here: '🏰📍', map: '🏰👆', random: '🏰🎲' }[cfg.own] + (cfg.bots === 'manual' ? '🤖👆' : '');
+    const found = this.tile({
+      key: 'found:here', icon: goIcon, cls: 'go', tip: () => 'Aloita: perusta linnat valituilla paikoilla', why: () => this.host.gpsProblem(),
+      on: () => (cfg.own === 'map' ? this.host.pick({ kind: 'castle', cfg }) : this.host.found(cfg, cfg.own === 'here')),
+    });
     this.open('setup',
       this.scenarioRow(cfg),
       row('👑', 'Sinun valtakuntasi', this.host.tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me')),
       this.countRow(cfg.rivals.length, 1, 3, setCount),
       ...this.rivalRows(cfg.rivals, 1),
-      h('div', { class: 'cv-tiles wide' }, found, pick, ...(this.host.desktop ? [this.tile({ key: 'start:map', icon: '🧍🗺️👆', tip: () => 'Siirry toiseen paikkaan kartalla (tietokonetila): napsauta uutta aloituspaikkaa', on: () => this.host.desktop!.chooseStart() })] : [])),
+      row('🌫️', 'Näkyvyys: viholliset näkyvät vain omien joukkojen, rakennusten ja komentajan lähellä', this.host.tips,
+        this.tile({ key: 'fog:on', icon: '🌫️', tip: () => 'Sumu päällä: et näe vihollisia kaukana', active: () => cfg.fog, on: set(() => { cfg.fog = true; }) }),
+        this.tile({ key: 'fog:off', icon: '👁️', tip: () => 'Kaikki näkyy', active: () => !cfg.fog, on: set(() => { cfg.fog = false; }) })),
+      h('div', { class: 'cv-sect' }, '📍🏰'),
+      row('🧍', 'Sinun linnasi paikka', this.host.tips,
+        own('here', '📍', 'Tähän, missä komentaja seisoo'),
+        own('map', '👆', desk ? 'Valitse kartalta mistä tahansa alueelta' : 'Valitse kartalta (käskyn kantaman sisältä)'),
+        own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
+      row('🤖', 'Bottien linnat', this.host.tips,
+        bot('far', '⚖️', 'Kauas, tasaisesti alueen reunoille'),
+        bot('random', '🎲', 'Arvotut paikat'),
+        bot('together', '🤝', 'Samasta paikasta: lähelle sinun linnaasi'),
+        bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille')),
+      h('div', { class: 'cv-tiles wide' }, found, ...(desk ? [this.tile({ key: 'start:map', icon: '🗺️👆', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [])),
     );
   }
 
-  /** Uuden alueen asetukset: koko, muoto ja oma paikka alueella. Kartalla näkyy esikatselu. */
-  area(cfg: AreaCfg, change: () => void, go: () => void, draw: () => void): void {
+  /** Uuden alueen asetukset: napautus kartalle asettaa alueen, koko ja muoto täältä, ✏️ = oma muoto kulmista. */
+  area(cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void): void {
     this.start();
-    const pick = <T>(key: string, icon: string, tip: string, get: () => T, val: T, set: (v: T) => void) =>
-      this.tile({ key, icon, tip: () => tip, active: () => get() === val, on: () => { set(val); change(); this.area(cfg, change, go, draw); } });
-    const sizes = AREA_SIZES.map((s) => pick(`area:size:${s}`, `${String(s / 1000).replace('.', ',')} km`, `Alue ${s} m × ${s} m`, () => cfg.size, s, (v) => { cfg.size = v; }));
-    const shapes = ([['square', '⬛', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '⚪', 'Pyöreä']] as [AreaShape, string, string][])
-      .map(([s, icon, tip]) => pick(`area:shape:${s}`, icon, tip, () => cfg.shape, s, (v) => { cfg.shape = v; }));
-    shapes.push(this.tile({ key: 'area:shape:custom', icon: '✏️', tip: () => 'Oma muoto: napauta rajan kulmat kartalle (enintään 2 km)', active: () => cfg.shape === 'custom', on: draw }));
     const custom = cfg.shape === 'custom';
-    const arrows = ['↖️', '⬆️', '↗️', '⬅️', '🎯', '➡️', '↙️', '⬇️', '↘️'];
-    const where = ['luoteiskulmassa', 'pohjoisreunalla', 'koilliskulmassa', 'länsireunalla', 'keskellä', 'itäreunalla', 'lounaiskulmassa', 'etelä­reunalla', 'kaakkoiskulmassa'];
-    const spots = arrows.map((icon, k) => pick(`area:pos:${k}`, icon, `Oma paikkasi alueen ${where[k]}`, () => cfg.pos, k, (v) => { cfg.pos = v; }));
-    const goTile = this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Luo alue ja aloita uusi peli', on: go });
+    const pick = <T>(key: string, icon: string, tip: string, get: () => T, val: T, set: (v: T) => void) =>
+      this.tile({ key, icon, tip: () => tip, active: () => get() === val, on: () => { set(val); change(); } });
+    const sizes = AREA_SIZES.map((s) => pick(`area:size:${s}`, `${String(s / 1000).replace('.', ',')} km`, `Alue ${s} m × ${s} m`, () => cfg.size, s, (v) => { cfg.size = v; }));
+    const shapes = ([['square', '⬛', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '⚪', 'Pyöreä'], ['custom', '✏️', 'Oma muoto: napauta kulmat kartalle, raahaa kulmia (enintään 2 km)']] as [AreaShape, string, string][])
+      .map(([s, icon, tip]) => pick(`area:shape:${s}`, icon, tip, () => cfg.shape, s, (v) => { cfg.shape = v; }));
+    const hint = custom ? `✏️👆 📍${placed}` : placed ? '✥ 👆🗺️' : '👆🗺️';
+    const tiles = [
+      ...(custom ? [this.tile({ key: 'area:undo', icon: '↩️', tip: () => 'Poista viimeisin kulma', why: () => (placed ? null : '📍0'), on: undo })] : []),
+      this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go }),
+    ];
     this.open('area',
+      h('div', { class: 'cv-msg small' }, hint),
       ...(custom ? [] : [row('📐', 'Alueen koko (isompi = enemmän kävelyä, raskaampi puhelimelle)', this.host.tips, ...sizes)]),
       row('🔷', 'Alueen muoto', this.host.tips, ...shapes),
-      ...(custom ? [] : [row('🧍', 'Missä kohtaa aluetta itse olet (vastustajat asettuvat kauemmas)', this.host.tips, h('div', { class: 'cv-grid3' }, ...spots))]),
-      h('div', { class: 'cv-tiles wide' }, goTile),
+      h('div', { class: 'cv-tiles wide' }, ...tiles),
     );
-  }
-
-  /** Oman muodon piirto: napautukset kartalle lisäävät kulmia. */
-  drawArea(points: number, undo: () => void, done: () => void, cancel: () => void): void {
-    this.start();
-    const tiles = [
-      this.tile({ key: 'draw:undo', icon: '↩️', tip: () => 'Poista viimeisin kulma', why: () => (points ? null : '📍0'), on: undo }),
-      this.tile({ key: 'draw:cancel', icon: '❌', tip: () => 'Peru oma muoto', on: cancel }),
-      this.tile({ key: 'draw:done', icon: '✅', cls: 'go', tip: () => 'Muoto valmis (vähintään 3 kulmaa, oma paikkasi rajan sisällä)', why: () => (points >= 3 ? null : `📍${points}/3`), on: done }),
-    ];
-    this.open('draw', h('div', { class: 'cv-msg' }, `✏️👆 📍${points}`), h('div', { class: 'cv-tiles wide' }, ...tiles));
   }
 
   /** Bottiottelun asetukset. */

@@ -20,6 +20,8 @@ export interface DrawOpts {
   showRange: boolean;
   /** Komentajan oma kävelykohde (eri merkki kuin joukkojen 📍), tai null. */
   goal?: Vec2 | null;
+  /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
+  shown?: (b: Building) => boolean;
 }
 
 export class MapPieces {
@@ -55,6 +57,7 @@ export class MapPieces {
   draw(g: Game, o: DrawOpts): void {
     const s = g.s, seen = new Set<number>();
     for (const b of s.buildings) {
+      if (o.shown && !o.shown(b)) continue;
       seen.add(b.id);
       this.building(g, b);
     }
@@ -70,7 +73,7 @@ export class MapPieces {
       this.spell.setLatLng(this.ll(f.commander)).setRadius(o.spellRange);
       if (!this.layer.hasLayer(this.spell)) this.spell.addTo(this.layer);
     } else this.spell.remove();
-    this.drawFlags(g, f ? f.orders : null);
+    this.drawFlags(g, f ? f.orders : null, f ? f.id : null);
     this.drawGoal(f && !f.commander.down ? o.goal ?? null : null, f);
   }
 
@@ -165,15 +168,18 @@ export class MapPieces {
   }
 
   /** 📍-käskyjen paikat. */
-  private drawFlags(g: Game, orders: Record<string, Order> | null): void {
+  private drawFlags(g: Game, orders: Record<string, Order> | null, fid: number | null): void {
     const want = new Map<string, Vec2>();
     if (orders) for (const o of Object.values(orders)) if (o.type === 'move') want.set(`${Math.round(o.x)},${Math.round(o.y)}`, o);
+    const orbs = new Map<string, Vec2>();
+    if (fid !== null) for (const z of g.s.zones) if (z.side === fid && z.kind === 'orb') orbs.set(`${z.kind}:${Math.round(z.x)},${Math.round(z.y)}`, z);
+    for (const [k, p] of orbs) want.set(k, p);
     for (const [k, m] of this.flags) if (!want.has(k)) { m.remove(); this.flags.delete(k); }
     for (const [k, p] of want) {
       if (this.flags.has(k)) continue;
-      this.flags.set(k, L.marker(this.ll(p), { icon: L.divIcon({ className: 'cv-flag', html: '<span>📍</span>', iconSize: [28, 28], iconAnchor: [14, 26] }), interactive: false }).addTo(this.layer));
+      const icon = k.startsWith('orb:') ? '🧿' : '📍', pin = icon === '📍';
+      this.flags.set(k, L.marker(this.ll(p), { icon: L.divIcon({ className: pin ? 'cv-flag' : 'cv-flag cv-orb', html: `<span>${icon}</span>`, iconSize: [28, 28], iconAnchor: pin ? [14, 26] : [14, 14] }), interactive: false }).addTo(this.layer));
     }
-    void g;
   }
 
   /** Maaston väritys (☰ → maasto). */
