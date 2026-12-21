@@ -255,3 +255,4 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .cv-orb span { opacity: .85; filter: drop-shadow(0 0 6px #c77dff); }
 /* Pitkän paneelin aloitusnapit pysyvät näkyvissä alareunassa. */
 .cv-sheet > .cv-tiles.wide:last-child { position: sticky; bottom: -8px; z-index: 2; background: var(--panel); margin: 0 -8px -8px; padding: 6px 8px 8px; box-shadow: 0 -8px 10px -8px rgba(0,0,0,.6); }
+.cv-sheet.closable > .cv-search-row { margin-right: 36px; }

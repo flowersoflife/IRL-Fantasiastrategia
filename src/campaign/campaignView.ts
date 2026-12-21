@@ -598,11 +598,22 @@ export class CampaignView implements Host {
    * initial = alueen keskipiste valmiiksi (esim. GPS-sijainti).
    */
   newAreaFlow(done: (area: GameArea) => void, initial?: GeoCoordinate): void {
-    if (this.w3d) void this.toggle3D(false).then(() => { try { localStorage.setItem(PREF_3D, '1'); } catch { /* ei tallennusta */ } });
-    if (!initial && this.map.getZoom() > 14) this.map.setZoom(14);
+    // Alue valitaan tavalliselta kartalta: 3D ensin pois (asetus muistetaan).
+    if (this.w3d) {
+      void this.toggle3D(false).then(() => {
+        try { localStorage.setItem(PREF_3D, '1'); } catch { /* ei tallennusta */ }
+        this.newAreaFlow(done, initial);
+      });
+      return;
+    }
+    // Kartta ei seuraa pelaajaa valinnan aikana (sama kuin käsin raahatessa); ◎ palauttaa seurannan.
+    this.map.fire('dragstart');
     const cfg = loadAreaCfg();
     if (cfg.shape === 'custom') cfg.shape = 'square';
-    let center: GeoCoordinate | null = initial ?? null;
+    // Esikatselu näkyy heti (nykyisen alueen tai kartan keskellä); napautus tai haku siirtää sen, raahaus säätää.
+    const mc = this.map.getCenter();
+    let center: GeoCoordinate | null = initial ?? this.area?.center ?? { lat: mc.lat, lon: mc.lng };
+    let query = '';
     let poly: GeoCoordinate[] = [];
     /** Lisättyjen kulmien paikat (↩️ poistaa viimeksi lisätyn). */
     const added: number[] = [];
@@ -649,7 +660,24 @@ export class CampaignView implements Host {
       if (fit && ring.length >= 3) map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
       panel();
     };
-    const panel = () => this.panels.area(cfg, cfg.shape === 'custom' ? poly.length : center ? 1 : 0, () => {
+    const search = () => {
+      const input = h('input', { class: 'cv-search', type: 'search', placeholder: '🔍 Livonsaari, Naantali…', enterKeyHint: 'search', value: query }) as HTMLInputElement;
+      const go = () => {
+        query = input.value;
+        void this.searchPlace(query).then((c) => {
+          if (!c) return;
+          if (cfg.shape === 'custom') { poly = []; added.length = 0; cfg.shape = 'square'; }
+          center = c;
+          redraw(true);
+        });
+      };
+      input.addEventListener('input', () => { query = input.value; });
+      input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+      const btn = h('button', { class: 'btn cv-search-go' }, '🔍');
+      btn.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+      return h('div', { class: 'cv-search-row' }, input, btn);
+    };
+    const panel = () => this.panels.area(search(), cfg, cfg.shape === 'custom' ? poly.length : center ? 1 : 0, () => {
       try { localStorage.setItem(AREA_KEY, JSON.stringify({ ...cfg, shape: cfg.shape === 'custom' ? 'square' : cfg.shape })); } catch { /* ei tallennusta */ }
       if (cfg.shape === 'custom' && !poly.length && center) {
         // Oma muoto alkaa nykyisen alueen kulmista, joita voi raahata ja joihin voi lisätä.
@@ -680,7 +708,7 @@ export class CampaignView implements Host {
       } else center = c;
       redraw();
     };
-    redraw(!!initial);
+    redraw(true);
     const stop = () => { if (this.panels.id !== 'area') { layer.remove(); this.areaTap = null; clearInterval(t); } };
     const t = setInterval(stop, 500);
   }
@@ -690,19 +718,21 @@ export class CampaignView implements Host {
 
 
   /** Paikannimen haku (OpenStreetMap Nominatim): kartta siirtyy paikkaan, josta voi napauttaa tarkan kohdan. */
-  private async searchPlace(q: string): Promise<void> {
+  private async searchPlace(q: string): Promise<GeoCoordinate | null> {
     q = q.trim();
-    if (!q) return;
+    if (!q) return null;
     try {
       const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fi&countrycodes=fi&q=${encodeURIComponent(q)}`;
       let r = (await (await fetch(url)).json()) as { lat: string; lon: string }[];
       if (!r.length) r = (await (await fetch(url.replace('&countrycodes=fi', ''))).json()) as { lat: string; lon: string }[];
-      if (!r.length) return this.toast('🔍❓');
+      if (!r.length) { this.toast('🔍❓'); return null; }
       this.map.setView([Number(r[0].lat), Number(r[0].lon)], 15);
       this.toast('👆🗺️', 3000);
+      return { lat: Number(r[0].lat), lon: Number(r[0].lon) };
     } catch (e) {
       console.warn('Paikkahaku epäonnistui', e);
       this.toast('🔍❌');
+      return null;
     }
   }
 
