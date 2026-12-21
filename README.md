@@ -96,6 +96,9 @@ jokaiselle botille paikka). Sumussa näkee kauas 🗼 vartiotornista (500 m), �
 Perusalue 45 m (komentajan oma kantama on 60 m), 🏛️ kaupungintalo kasvattaa sen 75 metriin (yksi per kylä) ja
 🏯 pääkaupunki 110 metriin (+1 kulta/s, yksi per pelaaja, vaatii kaupungintalon ja linnan tason 2).
 
+**📖 Kirjasto** (☰ → 📖 tai rakennusvalikon 📖): rakennuspolut (linnan tasot, kantama, kylä → kaupungintalo → pääkaupunki, taso 1 ➜ taso 2),
+yksiköt rakennuksittain (oman rodun nimet ja arvot), taiat komentajan tasoittain sekä pajan päivitykset ja muodostelmat. Pelin aikana näkyy oma tilanne (✅ / 🔒).
+
 Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selityksen tekemättä toimintoa.
 
 ### 3D-näkymä

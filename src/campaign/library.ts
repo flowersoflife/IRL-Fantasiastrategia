@@ -1,0 +1,231 @@
+// 📖 Kirjasto: rakennuspolut (taso 1 → taso 2), yksiköt, taiat ja päivitykset yhdessä selattavassa näkymässä.
+// Avautuu ☰-valikosta ja rakennusvalikon 📖-napista. Jos peli on käynnissä, näyttää myös oman tilanteen
+// (✅ rakennettu, 🔒 lukittu) ja oman rodun yksikkönimet.
+import { h } from '../ui/dom';
+import {
+  BUILDINGS, CASTLE_LEVELS, costText, FORMATION_IDS, FORMATIONS, GROUPS, RACES, RULES, SPELL_IDS, SPELLS, UNITS, UPGRADE_IDS, UPGRADES, XP_LEVELS,
+  type BuildingType, type Cost, type Game, type RaceId, type UnitType,
+} from './rules';
+
+type Tab = 'build' | 'units' | 'spells' | 'upgrades';
+const TABS: [Tab, string, string][] = [['build', '🏗️', 'Rakennukset'], ['units', '⚔️', 'Yksiköt'], ['spells', '✨', 'Taiat'], ['upgrades', '⚒️', 'Päivitykset']];
+
+export interface LibraryCtx { game: Game | null; fid: number; race: RaceId }
+
+let open: HTMLElement | null = null;
+let lastTab: Tab = 'build';
+
+/** Avaa kirjaston (tai sulkee, jos se on jo auki). */
+export function openLibrary(ctx: LibraryCtx, tab?: Tab): void {
+  if (open) { open.remove(); open = null; if (!tab) return; }
+  const body = h('div', { class: 'lib-body' });
+  const tabs = h('div', { class: 'lib-tabs' });
+  const show = (t: Tab) => {
+    lastTab = t;
+    for (const b of tabs.children) b.classList.toggle('on', (b as HTMLElement).dataset.t === t);
+    body.replaceChildren(...render(t, ctx));
+    body.scrollTop = 0;
+  };
+  for (const [t, icon, name] of TABS) {
+    const b = h('button', { class: 'lib-tab', onclick: () => show(t) }, h('span', {}, icon), h('small', {}, name));
+    b.dataset.t = t;
+    tabs.append(b);
+  }
+  const close = () => { el.remove(); open = null; document.removeEventListener('keydown', esc); };
+  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  const el = h('div', { class: 'lib' },
+    h('div', { class: 'lib-head' }, h('b', {}, '📖 Kirjasto'), tabs, h('button', { class: 'lib-x', title: 'Sulje', onclick: close }, '✕')),
+    body,
+  );
+  el.addEventListener('click', (e) => e.stopPropagation());
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  el.addEventListener('wheel', (e) => e.stopPropagation());
+  document.addEventListener('keydown', esc);
+  document.body.append(el);
+  open = el;
+  show(tab ?? lastTab);
+}
+
+function render(t: Tab, ctx: LibraryCtx): HTMLElement[] {
+  switch (t) {
+    case 'build': return buildings(ctx);
+    case 'units': return units(ctx);
+    case 'spells': return spells(ctx);
+    case 'upgrades': return upgrades(ctx);
+  }
+}
+
+// ---------- Apurit ----------
+
+const cost = (c: Cost) => (costText(c) ? h('span', { class: 'lib-cost' }, costText(c)) : h('span', { class: 'lib-cost free' }, 'ilmainen'));
+const badge = (text: string, cls = '') => h('span', { class: `lib-badge ${cls}` }, text);
+const arrow = () => h('div', { class: 'lib-arrow' }, '➜');
+const section = (title: string, ...children: HTMLElement[]) => h('section', { class: 'lib-sec' }, h('h3', {}, title), ...children);
+const path = (...steps: HTMLElement[]) => {
+  const row = h('div', { class: 'lib-path' });
+  steps.forEach((s, i) => { if (i) row.append(arrow()); row.append(s); });
+  return row;
+};
+
+function step(icon: string, title: string, lines: (string | HTMLElement)[], opts: { level?: string; cls?: string } = {}): HTMLElement {
+  return h('div', { class: `lib-step ${opts.cls ?? ''}` },
+    h('div', { class: 'lib-step-top' }, h('span', { class: 'lib-ic' }, icon), h('div', { class: 'lib-t' }, h('b', {}, title), ...(opts.level ? [badge(opts.level, 'lvl')] : []))),
+    ...lines.map((l) => (typeof l === 'string' ? h('div', { class: 'lib-l' }, l) : l)));
+}
+
+function unitLook(ctx: LibraryCtx, type: UnitType): { icon: string; name: string } {
+  const d = UNITS[type], look = RACES[ctx.race].look[type];
+  return { icon: look?.icon ?? d.icon, name: look?.name ?? d.name };
+}
+
+const unitChip = (ctx: LibraryCtx, type: UnitType) => {
+  const u = unitLook(ctx, type);
+  return h('span', { class: 'lib-chip', title: u.name }, `${u.icon} ${u.name}`);
+};
+
+/** Oma tilanne: montako rakennettu, ja mikä taso. */
+function status(ctx: LibraryCtx, type: BuildingType): HTMLElement | null {
+  const g = ctx.game;
+  if (!g || ctx.fid < 0) return null;
+  const mine = g.s.buildings.filter((b) => b.side === ctx.fid && b.type === type);
+  if (!mine.length) {
+    const d = BUILDINGS[type], f = g.f(ctx.fid);
+    return d.castle && f.castleLevel < d.castle ? badge(`🔒🏰${d.castle}`, 'lock') : null;
+  }
+  const lv2 = mine.filter((b) => b.lvl >= 2).length;
+  return badge(`✅ ${mine.length}${lv2 ? ` (⬆️2: ${lv2})` : ''}`, 'ok');
+}
+
+// ---------- Rakennukset ----------
+
+function buildingCard(ctx: LibraryCtx, type: BuildingType): HTMLElement {
+  const d = BUILDINGS[type];
+  const lines: (string | HTMLElement)[] = [cost(d.cost), d.info];
+  const req: string[] = [];
+  if (d.castle) req.push(`🏰${d.castle}`);
+  if (d.max) req.push(`max ${d.max}`);
+  if (req.length) lines.push(h('div', { class: 'lib-l dim' }, req.join(' · ')));
+  if (d.units?.[0]) lines.push(h('div', { class: 'lib-chips' }, ...d.units[0].map((u) => unitChip(ctx, u))));
+  const st = status(ctx, type);
+  if (st) lines.push(st);
+  return step(d.icon, d.name, lines, { level: d.up ? '1' : undefined });
+}
+
+function levelTwo(ctx: LibraryCtx, type: BuildingType): HTMLElement {
+  const d = BUILDINGS[type];
+  const lines: (string | HTMLElement)[] = [cost(d.up!)];
+  if (d.upCastle) lines.push(h('div', { class: 'lib-l dim' }, `vaatii 🏰${d.upCastle}`));
+  const extra = d.units?.[1];
+  if (extra) lines.push(h('div', { class: 'lib-chips' }, ...extra.map((u) => unitChip(ctx, u))));
+  if (type === 'warschool') lines.push(h('div', { class: 'lib-chips' }, ...FORMATION_IDS.filter((f) => FORMATIONS[f].school === 2).map((f) => h('span', { class: 'lib-chip' }, `${FORMATIONS[f].icon} ${FORMATIONS[f].name}`))));
+  return step(d.icon, `${d.name} 2`, lines, { level: '2', cls: 'up' });
+}
+
+function buildings(ctx: LibraryCtx): HTMLElement[] {
+  const castle = CASTLE_LEVELS.map((l, i) => step('🏰', l.name, [
+    cost(l.cost),
+    `kestävyys ×${l.hp}${l.income ? ` · +${l.income} 💰/s` : ''}${l.radius ? ` · keruu +${l.radius} m` : ''}`,
+    ...(i === 1 ? [h('div', { class: 'lib-l dim' }, `avaa: ${(Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].castle === 2 || BUILDINGS[t].upCastle === 2).map((t) => BUILDINGS[t].icon).join(' ')}`)] : []),
+    ...(ctx.game && ctx.fid >= 0 && ctx.game.f(ctx.fid).castleLevel === i + 1 ? [badge('📍 nyt', 'ok')] : []),
+  ], { level: String(i + 1), cls: i ? 'up' : '' }));
+  const range = RULES.buildRange.map((r, i) => step('📏', `Kantama ${r} m`, [i ? cost(RULES.rangeCost[i - 1]) : 'alussa'], { level: String(i + 1), cls: i ? 'up' : '' }));
+  const Z = RULES.villageZone;
+  const town = [
+    step(BUILDINGS.village.icon, BUILDINGS.village.name, [cost(BUILDINGS.village.cost), `komentaja paikan päällä · rakennusalue ${Z.base} m`, ...[status(ctx, 'village')].filter((x): x is HTMLElement => !!x)]),
+    step(BUILDINGS.hall.icon, BUILDINGS.hall.name, [cost(BUILDINGS.hall.cost), `alue ${Z.hall} m · 1 per kylä`, ...[status(ctx, 'hall')].filter((x): x is HTMLElement => !!x)], { cls: 'up' }),
+    step(BUILDINGS.capitol.icon, BUILDINGS.capitol.name, [cost(BUILDINGS.capitol.cost), `alue ${Z.capitol} m · 1 per pelaaja · 🏰${BUILDINGS.capitol.castle}`, ...[status(ctx, 'capitol')].filter((x): x is HTMLElement => !!x)], { cls: 'up' }),
+  ];
+  const upgradable = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].up);
+  const producers = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].units && !BUILDINGS[t].up);
+  const others: BuildingType[] = ['farm', 'lumber', 'mine', 'smithy', 'circle', 'tower'];
+  return [
+    section('🏰 Linnan tasot', path(...castle)),
+    section('📏 Käskyn kantama (linnasta)', path(...range)),
+    section('🏘️ Kylästä pääkaupungiksi', path(...town)),
+    section('⬆️ Rakennukset, joilla on taso 2', ...upgradable.map((t) => path(buildingCard(ctx, t), levelTwo(ctx, t)))),
+    section('⚔️ Joukkojen rakennukset', h('div', { class: 'lib-grid' }, ...producers.map((t) => buildingCard(ctx, t)))),
+    section('🌾 Talous ja tuki', h('div', { class: 'lib-grid' }, ...others.map((t) => buildingCard(ctx, t)))),
+  ];
+}
+
+// ---------- Yksiköt ----------
+
+function unitCard(ctx: LibraryCtx, type: UnitType, from?: { b: BuildingType; lvl: number }): HTMLElement {
+  const d = UNITS[type], s = d.stats, u = unitLook(ctx, type);
+  const stat = (icon: string, v: number | undefined, title: string) => (v ? h('span', { class: 'lib-stat', title }, `${icon}${v}`) : null);
+  const stats = [
+    stat('⚔️', s.atk, 'hyökkäys'), stat('🛡️', s.def, 'puolustus'), stat('🪖', s.armor, 'panssari'), stat('🏹', s.ranged, 'kaukoisku'),
+    stat('✨', s.sp, 'taikavoima'), stat('🌀', s.resist, 'taikasuoja'), stat('❤️', s.hp, 'kestävyys / hahmo'), stat('💥', s.hits && s.hits > 1 ? s.hits : 0, 'iskuja'),
+  ].filter((x): x is HTMLElement => !!x);
+  const notes: string[] = [];
+  if (d.shield) notes.push('🛡️ kilpi');
+  if (d.fly) notes.push('🪽 lentää');
+  if (d.venom) notes.push('☠️ myrkky');
+  if (d.firstStrike) notes.push('⚡ iskee ensin');
+  if (s.vsHorse) notes.push(`🐴 +${s.vsHorse} ratsuja vastaan`);
+  if (d.siege) notes.push(`🏚️ ×${d.siege} rakennuksiin`);
+  if (d.splash) notes.push(`💥 roiske ${d.splash} m`);
+  if (s.sb) notes.push(`👥 ${s.sb.per}+ yhdessä: ${[s.sb.atk && `+${s.sb.atk}⚔️`, s.sb.def && `+${s.sb.def}🛡️`, s.sb.armor && `+${s.sb.armor}🪖`].filter(Boolean).join(' ')}`);
+  const lines: (string | HTMLElement)[] = [
+    cost(d.cost),
+    h('div', { class: 'lib-stats' }, ...stats, h('span', { class: 'lib-stat', title: 'hahmoja' }, `👥${d.figs}`)),
+    `🏃 ${d.speed} m/s · 📏 ${d.range} m${d.every ? ` · ⏱️ ${d.every} s · max ${d.cap}` : ''}`,
+    ...(notes.length ? [h('div', { class: 'lib-l dim' }, notes.join(' · '))] : []),
+  ];
+  if (from) lines.unshift(h('div', { class: 'lib-l dim' }, `${BUILDINGS[from.b].icon} ${BUILDINGS[from.b].name}${from.lvl > 1 ? ' ⬆️2' : ''}`));
+  return step(u.icon, u.name, lines, { level: GROUPS[d.group].icon, cls: from && from.lvl > 1 ? 'up' : '' });
+}
+
+function units(ctx: LibraryCtx): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const t of Object.keys(BUILDINGS) as BuildingType[]) {
+    const d = BUILDINGS[t];
+    if (!d.units) continue;
+    const [one, two] = d.units;
+    const lv1 = one.map((u) => unitCard(ctx, u, { b: t, lvl: 1 }));
+    const content = two?.length
+      ? path(h('div', { class: 'lib-col' }, ...lv1), h('div', { class: 'lib-col' }, ...two.map((u) => unitCard(ctx, u, { b: t, lvl: 2 }))))
+      : h('div', { class: 'lib-grid' }, ...lv1);
+    out.push(section(`${d.icon} ${d.name}${two?.length ? ' (taso 1 ➜ taso 2)' : ''}`, content));
+  }
+  out.push(section('🌀 Kutsuttavat', h('div', { class: 'lib-grid' }, unitCard(ctx, 'elemental'))));
+  out.push(section('👹 Hirviöt (vartioivat kohteita)', h('div', { class: 'lib-grid' }, ...(['goblin', 'orc', 'wolf', 'ogre', 'rainbow', 'dragon'] as UnitType[]).map((u) => unitCard({ ...ctx, race: 'human' }, u)))));
+  return out;
+}
+
+// ---------- Taiat ----------
+
+function spells(ctx: LibraryCtx): HTMLElement[] {
+  const lvl = ctx.game && ctx.fid >= 0 ? ctx.game.level(ctx.fid) : 0;
+  const out: HTMLElement[] = [];
+  for (let l = 1; l <= XP_LEVELS.length; l++) {
+    const list = SPELL_IDS.filter((id) => SPELLS[id].level === l);
+    if (!list.length) continue;
+    out.push(section(`⭐${l} komentajan taso${l > 1 ? ` (${XP_LEVELS[l - 1]} kokemusta)` : ''}${lvl && lvl < l ? ' 🔒' : ''}`, h('div', { class: 'lib-grid' }, ...list.map((id) => {
+      const s = SPELLS[id];
+      return step(s.icon, s.name, [
+        h('span', { class: 'lib-cost' }, `${s.mana}🔮`),
+        s.info,
+        h('div', { class: 'lib-l dim' }, [s.school, `⏳ ${s.cooldown} s`, s.range ? `📏 ${s.range} m` : '🧍 ympärillä', s.radius ? `⭕ ${s.radius} m` : '', s.time ? `⏱️ ${s.time} s` : '', s.circle ? '🔒🌀 kutsupiiri' : ''].filter(Boolean).join(' · ')),
+      ], { cls: lvl && lvl < l ? 'locked' : '' });
+    }))));
+  }
+  return out;
+}
+
+// ---------- Päivitykset ----------
+
+function upgrades(ctx: LibraryCtx): HTMLElement[] {
+  const f = ctx.game && ctx.fid >= 0 ? ctx.game.f(ctx.fid) : null;
+  const forms = FORMATION_IDS.filter((id) => FORMATIONS[id].school > 0).map((id) => {
+    const d = FORMATIONS[id];
+    return step(d.icon, d.name, [d.info, h('div', { class: 'lib-l dim' }, `🏫 Sotakoulu${d.school > 1 ? ' ⬆️2' : ''} · ${d.groups.map((g) => GROUPS[g].icon).join(' ')} · nopeus ×${d.speed}`)], { cls: d.school > 1 ? 'up' : '' });
+  });
+  return [
+    section(`⚒️ Paja (${BUILDINGS.smithy.icon})`, h('div', { class: 'lib-grid' }, ...UPGRADE_IDS.map((id) => {
+      const u = UPGRADES[id];
+      return step(u.icon, u.name, [cost(u.cost), u.info, ...(f?.upgrades[id] ? [badge('✅', 'ok')] : [])]);
+    }))),
+    section('🏫 Sotakoulun muodostelmat', path(h('div', { class: 'lib-col' }, ...forms.slice(0, 2)), h('div', { class: 'lib-col' }, ...forms.slice(2)))),
+  ];
+}

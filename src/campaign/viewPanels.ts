@@ -55,6 +55,8 @@ export interface Host {
   found(cfg: SoloSetup, here: boolean, at?: Vec2): void;
   /** Aloitusasetuksissa kartalta valittu oma linnan paikka. */
   ownSpot(): Vec2 | null;
+  /** 📖 Kirjasto. */
+  library(): void;
   saveSetup(): void;
   startBots(cfg: BotSetup): void;
   botAgain(): void;
@@ -203,7 +205,8 @@ export class Panels {
         on: () => (type === 'village' ? this.host.placeHere('village') : this.host.pick({ kind: 'build', type })),
       });
     });
-    this.open('build', h('div', { class: 'cv-tiles grid' }, ...tiles));
+    const lib = this.tile({ key: 'lib', icon: '📖', tip: () => 'Kirjasto: rakennuspolut (taso 1 ➜ 2), yksiköt ja taiat', on: () => this.host.library() });
+    this.open('build', h('div', { class: 'cv-tiles grid' }, ...tiles), h('div', { class: 'cv-tiles wide' }, lib));
   }
 
   pickBar(p: Pick): void {
