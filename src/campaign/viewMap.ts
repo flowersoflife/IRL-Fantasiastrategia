@@ -154,7 +154,9 @@ export class MapPieces {
   /** Alue: linnan ja kylien ympärillä, joiden lähelle saa rakentaa. Piirretään uudelleen vain, kun kylät muuttuvat. */
   private drawAreas(g: Game, o: DrawOpts): void {
     const list = g.s.buildings.filter((b) => (b.type === 'castle' || b.type === 'village') && (o.fid === null || b.side === o.fid));
-    const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',');
+    // Omien kylien rakennusalue (voi rakentaa ilman komentajaa).
+    const zones = o.fid === null ? [] : list.filter((b) => b.type === 'village' && b.left <= 0).map((b) => [b, g.villageZone(b)] as const);
+    const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',') + '|' + zones.map(([b, r]) => `${b.id}:${r}`).join(',');
     if (key === this.areaKey) return;
     this.areaKey = key;
     this.areas.clearLayers();
@@ -164,6 +166,9 @@ export class MapPieces {
         radius: RULES.territory, color, weight: o.placing ? 2 : 1, opacity: o.placing ? 0.9 : 0.35,
         fillColor: color, fillOpacity: o.placing ? 0.14 : 0.06, interactive: false, dashArray: o.placing ? undefined : '4 6',
       }).addTo(this.areas);
+    }
+    for (const [b, r] of zones) {
+      L.circle(this.ll(b), { radius: r, color: '#fff3c4', weight: o.placing ? 3 : 2, opacity: o.placing ? 0.95 : 0.6, fill: false, interactive: false, dashArray: '2 5' }).addTo(this.areas);
     }
   }
 

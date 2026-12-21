@@ -655,11 +655,13 @@ export class World3D {
 
   private syncRings(g: Game, o: Sync): void {
     const list = g.s.buildings.filter((b) => (b.type === 'castle' || b.type === 'village') && (o.fid === null || b.side === o.fid));
-    const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',');
+    const zones = o.fid === null ? [] : list.filter((b) => b.type === 'village' && b.left <= 0).map((b) => [b, g.villageZone(b)] as const);
+    const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',') + '|' + zones.map(([b, r]) => `${b.id}:${r}`).join(',');
     if (key !== this.ringKey) {
       this.ringKey = key;
       for (const r of [...this.rings.children]) { this.rings.remove(r); disposeDeep(r); }
       for (const b of list) this.rings.add(this.ring(b, RULES.territory, g.f(b.side).color, o.placing ? 0.9 : 0.4));
+      for (const [b, r] of zones) this.rings.add(this.ring(b, r, '#fff3c4', o.placing ? 0.95 : 0.6));
     }
     const f = o.fid !== null ? g.f(o.fid) : null;
     const show = (cur: THREE.Line | null, r: number, color: string): THREE.Line | null => {

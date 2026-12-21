@@ -108,7 +108,7 @@ export const MONSTERS: UnitType[] = ['goblin', 'orc', 'wolf', 'ogre', 'rainbow',
 
 export type BuildingType =
   | 'castle' | 'village' | 'farm' | 'lumber' | 'mine' | 'barracks' | 'range' | 'stable' | 'mages'
-  | 'workshop' | 'hive' | 'smithy' | 'warschool' | 'circle' | 'tower';
+  | 'workshop' | 'hive' | 'smithy' | 'warschool' | 'circle' | 'tower' | 'hall' | 'capitol';
 /** Keruu: rakennus kerää ruutujen tuoton säteeltään (all = ruoka ja hakut). */
 export interface Gather { radius: number; kind: 'all' | 'food' | 'hammers'; mult: number }
 export interface BuildingDef {
@@ -139,10 +139,12 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   smithy: { name: 'Paja', icon: '⚒️', info: 'joukkojen päivitykset', cost: { gold: 80, hammers: 80 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, max: 1 },
   warschool: { name: 'Sotakoulu', icon: '🏫', info: 'muodostelmat: kilpimuuri ja legioona, tasolla 2 kiila', cost: { gold: 90, hammers: 90 }, hp: 12, time: 16, stats: { atk: 0, def: 1 }, up: { gold: 100, hammers: 80 }, upCastle: 2, max: 1 },
   circle: { name: 'Kutsupiiri', icon: '🌀', info: 'kutsutaiat, taiat latautuvat 25 % nopeammin', cost: { gold: 90, hammers: 60, mana: 20 }, hp: 10, time: 18, stats: { atk: 0, def: 1, resist: 2 }, max: 1 },
+  hall: { name: 'Kaupungintalo', icon: '🏛️', info: 'kylän rakennusalue 45 → 75 m (yksi per kylä, rakennetaan kylän viereen)', cost: { gold: 80, hammers: 60 }, hp: 16, time: 14, stats: { atk: 0, def: 2 }, income: 0.5 },
+  capitol: { name: 'Pääkaupunki', icon: '🏯', info: 'yksi per pelaaja: kylän rakennusalue 110 m, +1 kulta/s (kylään, jossa on kaupungintalo)', cost: { gold: 160, hammers: 140, mana: 10 }, hp: 24, time: 20, stats: shooter(1, 2, 3, 1), range: 70, income: 1, castle: 2, max: 1 },
   tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas (🌫️ 500 m)', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
 };
 /** Rakennukset, jotka komentaja voi rakennuttaa linnan jälkeen, valikon järjestyksessä. */
-export const BUILD_MENU: BuildingType[] = ['village', 'farm', 'lumber', 'mine', 'barracks', 'range', 'stable', 'mages', 'hive', 'workshop', 'smithy', 'warschool', 'circle', 'tower'];
+export const BUILD_MENU: BuildingType[] = ['village', 'hall', 'capitol', 'farm', 'lumber', 'mine', 'barracks', 'range', 'stable', 'mages', 'hive', 'workshop', 'smithy', 'warschool', 'circle', 'tower'];
 
 /** Linnan tasot: hinta seuraavaan tasoon, kestävyyskerroin, lisätulo ja keruusäteen kasvu. */
 export const CASTLE_LEVELS = [
@@ -231,6 +233,8 @@ export const RULES = {
   villageAt: 20, villageGap: 110,
   /** Muut rakennukset vain linnan tai kylän lähelle. */
   territory: 90,
+  /** Kylän oma rakennusalue (m): siihen voi rakentaa ilman komentajaa. Kaupungintalo ja pääkaupunki kasvattavat. */
+  villageZone: { base: 45, hall: 75, capitol: 110 },
   /** Kävely: matka lasketaan vasta, kun komentaja on siirtynyt näin paljon (GPS-värinä), ja hyppyjä ei lasketa. */
   trailStep: 8, trailJump: 60,
   /** Kävely kerryttää manaa: 1 mana / näin monta metriä. */
