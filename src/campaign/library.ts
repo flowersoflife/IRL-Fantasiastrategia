@@ -124,7 +124,7 @@ function levelTwo(ctx: LibraryCtx, type: BuildingType): HTMLElement {
 function buildings(ctx: LibraryCtx): HTMLElement[] {
   const castle = CASTLE_LEVELS.map((l, i) => step('🏰', l.name, [
     cost(l.cost),
-    `kestävyys ×${l.hp}${l.income ? ` · +${l.income} 💰/s` : ''}${l.radius ? ` · keruu +${l.radius} m` : ''}`,
+    `rakennusalue ${RULES.castleZone[i]} m · kestävyys ×${l.hp}${l.income ? ` · +${l.income} 💰/s` : ''}${l.radius ? ` · keruu +${l.radius} m` : ''}`,
     ...(i === 1 ? [h('div', { class: 'lib-l dim' }, `avaa: ${(Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].castle === 2 || BUILDINGS[t].upCastle === 2).map((t) => BUILDINGS[t].icon).join(' ')}`)] : []),
     ...(ctx.game && ctx.fid >= 0 && ctx.game.f(ctx.fid).castleLevel === i + 1 ? [badge('📍 nyt', 'ok')] : []),
   ], { level: String(i + 1), cls: i ? 'up' : '' }));

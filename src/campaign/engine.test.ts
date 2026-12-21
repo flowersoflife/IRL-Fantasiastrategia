@@ -402,3 +402,15 @@ test('kylän oma rakennusalue: rakentaa ilman komentajaa, kaupungintalo ja pää
   assert.equal(g.whyNotBuild(0, 'farm', { x: -100, y: 400 }), null, 'pääkaupunki: 110 m');
   assert.match(g.whyNotBuild(0, 'capitol', { x: -30, y: 380 }) ?? '', /1\/1/, 'yksi pääkaupunki per pelaaja');
 });
+
+test('linnan oma rakennusalue: linnan viereen voi rakentaa komentajan ollessa kaukana, alue kasvaa linnan tasolla', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  rich(g);
+  g.moveCommander(0, { x: 0, y: -300 });
+  assert.equal(g.whyNotBuild(0, 'farm', { x: 60, y: 0 }), null, 'linnan alue 70 m');
+  assert.match(g.whyNotBuild(0, 'farm', { x: 85, y: 0 }) ?? '', /📏/);
+  assert.match(g.whyNotBuild(0, 'village', { x: 0, y: 130 }) ?? '', /🚶/, 'kylä vaatii yhä komentajan');
+  assert.equal(g.castleUp(0), null);
+  assert.equal(g.whyNotBuild(0, 'farm', { x: 85, y: 0 }), null, 'linnoitus: 90 m');
+});

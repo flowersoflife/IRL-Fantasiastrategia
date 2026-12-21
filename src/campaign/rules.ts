@@ -375,8 +375,14 @@ export class Game {
     const c = this.civicOf(v), Z = RULES.villageZone;
     return c.capitol ? Z.capitol : c.hall ? Z.hall : Z.base;
   }
+  /** Rakennuksen oma rakennusalue (m): linna tason mukaan, valmis kylä kaupungintalon/pääkaupungin mukaan, muut 0. */
+  zoneOf(b: Building): number {
+    if (b.type === 'castle') return RULES.castleZone[Math.max(0, Math.min(RULES.castleZone.length - 1, this.f(b.side).castleLevel - 1))];
+    return b.type === 'village' && b.left <= 0 ? this.villageZone(b) : 0;
+  }
+  /** Onko piste linnan tai kylän omalla rakennusalueella (sinne voi rakentaa ilman komentajaa). */
   inVillageZone(fid: number, p: Vec2): boolean {
-    return this.s.buildings.some((b) => b.side === fid && b.type === 'village' && b.left <= 0 && dist(b, p) <= this.villageZone(b));
+    return this.s.buildings.some((b) => b.side === fid && (b.type === 'castle' || b.type === 'village') && dist(b, p) <= this.zoneOf(b));
   }
   inTerritory(fid: number, p: Vec2) { return this.s.buildings.some((b) => b.side === fid && (b.type === 'castle' || b.type === 'village') && dist(b, p) <= RULES.territory); }
 

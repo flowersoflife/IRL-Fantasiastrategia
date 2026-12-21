@@ -92,7 +92,7 @@ tietokonetilassa) ja bottien linnat ⚖️ kauas / 🎲 arvotut / 🤝 samasta p
 jokaiselle botille paikka). Sumussa näkee kauas 🗼 vartiotornista (500 m), 👁️ paljastus -taika näyttää kaukaisen alueen
 30 sekunniksi ja 🧿 näkyorbi jättää pysyvän silmän (enintään 2). Nähdyt vihollisen rakennukset jäävät muistiin.
 
-**Kylän rakennusalue**: valmiin kylän ympärille (katkoviivaympyrä) voi rakentaa, vaikka komentaja on kaukana.
+**Linnan ja kylän rakennusalue**: linnan ympärille (70 / 90 / 110 m linnan tason mukaan) ja valmiin kylän ympärille (katkoviivaympyrä) voi rakentaa, vaikka komentaja on kaukana.
 Perusalue 45 m (komentajan oma kantama on 60 m), 🏛️ kaupungintalo kasvattaa sen 75 metriin (yksi per kylä) ja
 🏯 pääkaupunki 110 metriin (+1 kulta/s, yksi per pelaaja, vaatii kaupungintalon ja linnan tason 2).
 
