@@ -91,13 +91,28 @@ export class Panels {
     const x = h('button', { class: 'cv-x', title: 'Sulje', onclick: () => this.close() }, '✕');
     x.dataset.k = 'close';
     const closable = id !== 'setup' && id !== 'bots' && id !== 'msg' && id !== 'end';
-    this.sheet.replaceChildren(...children, ...(closable ? [x] : []));
+    // ℹ️: info-tila näyttää nappien nimet ja napautus selityksen (ei tee toimintoa).
+    const tips = this.host.tips;
+    tips.info = false;
+    const info = h('button', { class: 'cv-i', title: 'Mitä napit tarkoittavat?' }, 'ℹ️');
+    info.dataset.k = 'info';
+    info.addEventListener('click', (e) => {
+      e.stopPropagation();
+      tips.info = !tips.info;
+      tips.hide();
+      this.sheet.classList.toggle('cv-info', tips.info);
+      info.classList.toggle('on', tips.info);
+    });
+    const hasTiles = id !== 'msg' && id !== 'end';
+    this.sheet.replaceChildren(...children, ...(closable ? [x] : []), ...(hasTiles ? [info] : []));
+    this.sheet.classList.toggle('closable', closable);
     this.live.run();
     this.host.panelChanged();
   }
 
   close(): void {
     if (this.id === 'none') return;
+    this.host.tips.info = false;
     this.live.clear();
     this.id = 'none';
     this.building = null;
@@ -135,6 +150,13 @@ export class Panels {
     const retry = this.tile({ key: 'retry', icon: '🔁', tip: () => 'Yritä hakea maasto uudelleen', on: () => this.host.retry() });
     const flat = this.tile({ key: 'flat', icon: '🌾▶️', tip: () => 'Pelaa ilman maastoa (tasainen kenttä)', on: () => this.host.playFlat() });
     this.message('📡❌🗺️', retry, flat);
+  }
+
+  /** Tietokonetila: sijainti ohjataan hiirellä (oikea painike kävelee) ja W/A/S/D-näppäimillä. */
+  desktop(why: string, go: () => void): void {
+    this.start();
+    const pc = this.tile({ key: 'desktop', icon: '🖥️▶️', tip: () => 'Pelaa tietokoneella\nHiiren oikea painike: kävele siihen\nW A S D: liiku, Shift: juokse\nShift + oikea: siirry heti', on: go, cls: 'big' });
+    this.message(why, pc);
   }
 
   // ---------- Rakentaminen ----------

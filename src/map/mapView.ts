@@ -25,7 +25,7 @@ export class MapView {
   private towerLayers = new Map<string, L.Layer[]>();
   private otherLayer = L.layerGroup();
   private otherMarkers = new Map<string, L.CircleMarker>();
-  private longPressCb: ((c: GeoCoordinate) => void) | null = null;
+  private longPressCb: ((c: GeoCoordinate, shift: boolean) => void) | null = null;
 
   constructor(el: HTMLElement) {
     this.map = L.map(el, { zoomControl: false, attributionControl: true }).setView([61.5, 24.5], 6);
@@ -35,7 +35,7 @@ export class MapView {
     this.towerLayer.addTo(this.map);
     this.otherLayer.addTo(this.map);
     this.map.on('dragstart', () => (this.follow = false));
-    this.map.on('contextmenu', (e: L.LeafletMouseEvent) => this.longPressCb?.({ lat: e.latlng.lat, lon: e.latlng.lng }));
+    this.map.on('contextmenu', (e: L.LeafletMouseEvent) => this.longPressCb?.({ lat: e.latlng.lat, lon: e.latlng.lng }, !!(e.originalEvent as MouseEvent | undefined)?.shiftKey));
   }
 
   setTileSource(src: TileSource): void {
@@ -53,7 +53,7 @@ export class MapView {
   }
 
   /** Pitkä painallus / hiiren oikea nappi kartalla. */
-  onLongPress(cb: (c: GeoCoordinate) => void): void {
+  onLongPress(cb: (c: GeoCoordinate, shift: boolean) => void): void {
     this.longPressCb = cb;
   }
 

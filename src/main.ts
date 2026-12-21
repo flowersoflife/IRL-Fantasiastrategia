@@ -65,7 +65,7 @@ let loc: LocationProvider;
 let heading: HeadingProvider;
 let sim: SimulatedProvider | null = null;
 if (simulated) {
-  sim = new SimulatedProvider(area?.center ?? DEFAULT_SIM_START);
+  sim = new SimulatedProvider(area?.center ?? Storage.loadSimStart() ?? DEFAULT_SIM_START);
   loc = sim;
   heading = sim;
 } else {
@@ -259,11 +259,31 @@ setInterval(() => {
 
 if (sim && !bots) {
   hud.bindDpad(sim.uiInput);
-  mapView.onLongPress((c) => {
-    sim!.teleport(c);
-    mapView.recenter();
-    hud.showToast('Siirrytty (simulaatio)', 1200);
+  mapView.onLongPress((c, shift) => {
+    if (shift) {
+      sim!.teleport(c);
+      mapView.recenter();
+      hud.showToast('📍', 1200);
+    } else sim!.walkTo(c);
   });
+}
+
+// Tietokoneella (tai ilman tarkkaa GPS:ää) pelialuetta ei synny: tarjotaan tietokonetila, jossa komentaja liikkuu
+// hiirellä ja näppäimillä. Aloituspaikaksi selaimen karkea sijainti.
+if (solo && !simulated && campaign) {
+  const desktop = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+  setTimeout(() => {
+    const cur = loc.current;
+    if (cur && cur.accuracy <= 50) return;
+    if (area && !desktop) return;   // puhelin, jolla alue on jo: GPS tarkentuu yleensä hetken päästä
+    campaign.offerDesktop(cur ? `📡 ±${Math.round(cur.accuracy)} m` : '📡❓', () => {
+      if (cur) Storage.saveSimStart(cur.coord);
+      Storage.saveSim(true);
+      const url = new URL(location.href);
+      url.searchParams.delete('sim');
+      location.href = url.toString();
+    });
+  }, desktop ? 2500 : 12000);
 }
 
 loc.start();

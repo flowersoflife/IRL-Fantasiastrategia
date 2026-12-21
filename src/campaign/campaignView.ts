@@ -456,6 +456,12 @@ export class CampaignView implements Host {
     this.toasts.push(text, ms);
   }
 
+  /** Tarkkaa sijaintia ei tule (tietokone): tarjoa tietokonetila, jossa liikutaan hiirellä ja näppäimillä. */
+  offerDesktop(why: string, go: () => void): void {
+    if (this.game && this.game.s.phase === 'play') return;
+    this.panels.desktop(why, go);
+  }
+
   gpsProblem(): string | null {
     if (!this.hasFix) return '📡❓';
     return this.accuracy > 50 ? `📡 ±${Math.round(this.accuracy)} m` : null;
