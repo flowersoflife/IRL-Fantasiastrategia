@@ -16,7 +16,7 @@ import type { FigureKind, FormationId, Fx, SquadSprite, Weapon } from './visualT
 export * from './content';
 
 /** Kasvaa, kun maaston luku paranee: vanhempien tallennusten maasto luetaan uudelleen. 3 = korkeuserot mukaan. */
-export const TERRAIN_VERSION = 4;
+export const TERRAIN_VERSION = 5;
 /** Tallennusmuoto. 3 = useita valtakuntia. */
 export const STATE_VERSION = 3;
 
@@ -60,6 +60,8 @@ export interface Zone extends Vec2 { side: number; r: number; until: number; kin
 export interface FactionSetup { race: RaceId; bot: boolean; style?: string; name?: string }
 export interface CampaignState {
   v: 3; terrain?: number; center: GeoCoordinate; size: number; cells: string; relief?: string;
+  /** Tasoitettu maanpinnan korkeus (encodeGround), mäkien vaikutus liikkeeseen. */
+  ground?: string;
   time: number; phase: 'setup' | 'play' | 'over';
   /** solo = ihminen (valtakunta 0) bottien kanssa, bots = pelkät botit katsottavana. */
   mode: 'solo' | 'bots';
@@ -114,15 +116,33 @@ function newFaction(id: number, setup: FactionSetup, taken: Set<string>): Factio
   };
 }
 
+/** Korkeudet merkkijonoksi: "pienin;" + jokainen ruutu desimetreinä pienimmästä, 3 merkkiä base36. */
+export function encodeGround(g: Float32Array | null | undefined): string | undefined {
+  if (!g || !g.length) return undefined;
+  let min = Infinity;
+  for (const v of g) if (v < min) min = v;
+  let out = '';
+  for (const v of g) out += Math.max(0, Math.min(46655, Math.round((v - min) * 10))).toString(36).padStart(3, '0');
+  return `${min.toFixed(1)};${out}`;
+}
+export function decodeGround(s: string | undefined, n: number): Float32Array | null {
+  if (!s) return null;
+  const k = s.indexOf(';'), min = Number(s.slice(0, k)), body = s.slice(k + 1);
+  if (!isFinite(min) || body.length !== n * 3) return null;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = min + parseInt(body.slice(i * 3, i * 3 + 3), 36) / 10;
+  return out;
+}
+
 /**
  * Uusi peli. solo: valtakunta 0 on ihminen, joka perustaa linnansa; botit asettuvat sen jälkeen.
  * bots: kaikki ovat botteja ja linnat sijoitetaan heti.
  */
-export function newGame(center: GeoCoordinate, size: number, cells: Uint8Array, relief?: Uint8Array, scenario: ScenarioId = 'mixed', setups?: FactionSetup[], mode: 'solo' | 'bots' = 'solo'): CampaignState {
+export function newGame(center: GeoCoordinate, size: number, cells: Uint8Array, relief?: Uint8Array, scenario: ScenarioId = 'mixed', setups?: FactionSetup[], mode: 'solo' | 'bots' = 'solo', ground?: Float32Array | null): CampaignState {
   const list = setups ?? [{ race: 'human', bot: false }, { race: 'orc', bot: true, style: 'balanced' }];
   const taken = new Set<string>();
   return {
-    v: 3, terrain: TERRAIN_VERSION, center, size, cells: cells.join(''), relief: relief?.join(''), time: 0, phase: 'setup', mode,
+    v: 3, terrain: TERRAIN_VERSION, center, size, cells: cells.join(''), relief: relief?.join(''), ground: encodeGround(ground), time: 0, phase: 'setup', mode,
     factions: list.map((f, i) => newFaction(i, f, taken)), buildings: [], units: [], sites: [], zones: [], nextId: 1, scenario,
   };
 }
@@ -173,7 +193,7 @@ export class Game {
   private hold = new Set<number>();
 
   constructor(readonly s: CampaignState, private readonly random: () => number = Math.random) {
-    this.grid = new Grid(s.size, Uint8Array.from(s.cells, Number), s.relief ? Uint8Array.from(s.relief, Number) : undefined);
+    this.grid = new Grid(s.size, Uint8Array.from(s.cells, Number), s.relief ? Uint8Array.from(s.relief, Number) : undefined, decodeGround(s.ground, s.cells.length));
     this.spatial = new Spatial(this.grid.size);
     s.zones ??= [];
   }
@@ -1319,11 +1339,14 @@ export class Game {
    */
   stepTowards(u: Vec2 & { hd?: number }, p: Vec2, move: number, fly = false, forest = false, rough: Partial<Record<number, number>> | null = null): void {
     const g = this.grid, away = dist(u, p);
-    const speedAt = (i: number) => {
+    const terrainAt = (i: number) => {
       const c = g.cells[i], v = g.speedAt(i) || 0.3;
       if (forest && c === T.FOREST) return Math.max(v, 1);
       return rough && rough[c] ? v * rough[c]! : v;
     };
+    // Mäki: ylämäki hidastaa ja alamäki nopeuttaa kulkusuunnan mukaan.
+    let aimX = p.x, aimY = p.y;
+    const speedAt = (i: number) => terrainAt(i) * g.slopeFactor(u, aimX - u.x, aimY - u.y);
     if (away < 0.01) return;
     if (fly || (away < RULES.sight && this.clearLine(u, p))) {
       const step = Math.min(away, move * (fly ? 1 : speedAt(g.index(u))));
@@ -1345,6 +1368,7 @@ export class Game {
       let best = i;
       for (const j of g.neighbours(i, [])) if (f[j] < f[best]) best = j;
       const aim = best === i ? (g.passable(g.index(p)) ? p : g.center(i)) : g.center(best);
+      aimX = aim.x; aimY = aim.y;
       const d = dist(u, aim), speed = speedAt(i);
       if (d < 0.01) return;
       const step = Math.min(d, left * speed);

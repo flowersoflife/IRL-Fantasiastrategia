@@ -7,6 +7,10 @@ import { insideShape, type GameArea } from '../core/gameArea';
 export const CELL = 10;
 /** Liikkeen kerroin korkeusluokan mukaan: tasainen, kukkula, vuori. */
 export const RELIEF_SPEED = [1, 0.85, 0.6];
+/** Metsän kulkukerroin tiheyden mukaan: 1 harva (reuna, pieni metsikkö), 2 tavallinen, 3 tiheä (yhtenäinen metsä). */
+export const FOREST_SPEED = [0.55, 0.8, 0.6, 0.42];
+/** Mäet: ylämäki hidastaa (1 / (1 + up × kaltevuus)), alamäki nopeuttaa enintään downMax. */
+export const SLOPE = { up: 5, upMin: 0.4, down: 1.5, downMax: 0.25 };
 
 export const T = { OPEN: 0, ROAD: 1, PATH: 2, FIELD: 3, FOREST: 4, WETLAND: 5, DITCH: 6, WATER: 7, HOUSE: 8, OUT: 9 };
 
@@ -52,11 +56,51 @@ export class Grid {
   /** Korkeusluokka ruuduittain: 0 tasainen, 1 kukkula, 2 vuori (relief.ts). */
   readonly relief: Uint8Array;
 
-  constructor(size: number, cells?: Uint8Array, relief?: Uint8Array) {
+  /** Tasoitettu maanpinnan korkeus (m) ruuduittain, jos korkeusmalli saatiin. */
+  readonly ground: Float32Array | null;
+  /** Metsän tiheys ruuduittain (0 = ei metsää, 1–3), laskettu metsän yhtenäisyydestä 50 m ikkunassa. */
+  readonly dense: Uint8Array;
+
+  constructor(size: number, cells?: Uint8Array, relief?: Uint8Array, ground?: Float32Array | null) {
     this.n = Math.round(size / CELL);
     this.size = this.n * CELL;
     this.cells = cells || new Uint8Array(this.n * this.n);
     this.relief = relief && relief.length === this.n * this.n ? relief : new Uint8Array(this.n * this.n);
+    this.ground = ground && ground.length === this.n * this.n ? ground : null;
+    this.dense = new Uint8Array(this.n * this.n);
+    this.refreshDensity();
+  }
+
+  /** Metsän tiheys: mitä suurempi osa ympäröivistä ruuduista (5 × 5) on metsää, sitä tiheämpää. */
+  refreshDensity(): void {
+    const n = this.n, c = this.cells, F = T.FOREST;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (c[i] !== F) { this.dense[i] = 0; continue; }
+      let f = 0, all = 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= n || yy >= n) continue;
+        all++;
+        if (c[yy * n + xx] === F) f++;
+      }
+      const share = f / all;
+      this.dense[i] = share >= 0.9 ? 3 : share >= 0.55 ? 2 : 1;
+    }
+  }
+
+  /** Maanpinnan korkeus pisteessä (m), tai 0 ilman korkeusmallia. */
+  heightAt(p: Vec2): number { return this.ground ? this.ground[this.index(p)] : 0; }
+
+  /** Mäen kerroin liikkeelle suuntaan (dx, dy): ylämäki hidastaa, alamäki nopeuttaa. */
+  slopeFactor(p: Vec2, dx: number, dy: number): number {
+    if (!this.ground) return 1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return 1;
+    const ahead = { x: Math.max(-this.size / 2, Math.min(this.size / 2, p.x + (dx / len) * CELL)), y: Math.max(-this.size / 2, Math.min(this.size / 2, p.y + (dy / len) * CELL)) };
+    const grade = (this.heightAt(ahead) - this.heightAt(p)) / CELL;
+    if (grade >= 0) return Math.max(SLOPE.upMin, 1 / (1 + SLOPE.up * grade));
+    return 1 + Math.min(SLOPE.downMax, SLOPE.down * -grade);
   }
   col(v: number): number { return Math.min(this.n - 1, Math.max(0, Math.floor((v + this.size / 2) / CELL))); }
   index(p: Vec2): number { return this.col(p.y) * this.n + this.col(p.x); }
@@ -65,8 +109,11 @@ export class Grid {
   type(p: Vec2): number { return this.cells[this.index(p)]; }
   info(p: Vec2) { return TERRAIN[this.type(p)]; }
   level(p: Vec2): number { return this.relief[this.index(p)]; }
-  /** Liikkeen kerroin: maasto ja korkeus (rinteessä hitaampaa). */
-  speedAt(i: number): number { return TERRAIN[this.cells[i]].speed * RELIEF_SPEED[this.relief[i]]; }
+  /** Liikkeen kerroin: maasto ja korkeus. Korkeusmallin kanssa mäet lasketaan suunnan mukaan (slopeFactor), ilman sitä kukkula ja vuori hidastavat aina. */
+  speedAt(i: number): number {
+    const c = this.cells[i], base = c === T.FOREST ? FOREST_SPEED[this.dense[i]] : TERRAIN[c].speed;
+    return this.ground ? base : base * RELIEF_SPEED[this.relief[i]];
+  }
   passable(i: number): boolean { return TERRAIN[this.cells[i]].speed > 0; }
 
   nearestPassable(i: number): number {

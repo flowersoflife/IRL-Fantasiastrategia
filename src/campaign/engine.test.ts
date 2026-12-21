@@ -322,6 +322,38 @@ test('ratsut ja katapultit kulkevat metsässä suhteessa hitaammin kuin jalkavä
   assert.equal(roughOf('wasp'), null);
 });
 
+test('metsän tiheys: tiheän metsän keskellä kuljetaan hitaammin kuin metsän reunassa', () => {
+  // vasen puolisko metsää, oikea avointa: reunan metsäruutu on harvaa, keskellä tiheää
+  const cells = new Uint8Array(2500).map((_, i) => (i % 50 < 25 ? T.FOREST : T.OPEN));
+  const g = start(cells);
+  const n = g.grid.n, edge = 10 * n + 24, deep = 10 * n + 5;
+  assert.equal(g.grid.dense[deep], 3);
+  assert.ok(g.grid.dense[edge] < 3);
+  assert.ok(g.grid.speedAt(deep) < g.grid.speedAt(edge), `${g.grid.speedAt(deep)} vs ${g.grid.speedAt(edge)}`);
+  assert.equal(g.grid.dense[10 * n + 30], 0);
+});
+
+test('mäet: ylämäki hidastaa ja alamäki nopeuttaa kaikkia joukkoja', () => {
+  // rinne nousee pohjoiseen (y kasvaa) 1 m / 10 m ruutu = 10 %
+  const ground = new Float32Array(2500).map((_, i) => Math.floor(i / 50));
+  const flat = start(new Uint8Array(2500), undefined, 500);
+  const hill = new Game(newGame(C, 500, new Uint8Array(2500), undefined, 'mixed', undefined, 'solo', ground), rnd());
+  assert.ok(hill.grid.ground, 'korkeudet tallessa');
+  // tallennus ja lataus säilyttää korkeudet
+  assert.equal(new Game(JSON.parse(JSON.stringify(hill.s))).grid.heightAt({ x: 0, y: 100 }), hill.grid.heightAt({ x: 0, y: 100 }));
+  const walk = (g: Game, dir: 1 | -1, type: 'spear' | 'rider') => {
+    const u = { x: 0, y: -dir * 50 };
+    for (let k = 0; k < 8; k++) g.stepTowards(u, { x: 0, y: dir * 200 }, UNITS[type].speed * 0.25, false, false, roughOf(type));
+    return Math.abs(u.y + dir * 50);
+  };
+  for (const type of ['spear', 'rider'] as const) {
+    const base = walk(flat, 1, type), up = walk(hill, 1, type), down = walk(hill, -1, type);
+    assert.ok(up < base * 0.75, `${type} ylämäki ${up} vs ${base}`);
+    assert.ok(down > base * 1.1, `${type} alamäki ${down} vs ${base}`);
+    assert.ok(down <= base * 1.26);
+  }
+});
+
 test('bottien aloitustavat: samasta paikasta lähelle, itse valitut paikat, arvotut erilleen', () => {
   const setups: FactionSetup[] = [{ race: 'human', bot: false }, { race: 'orc', bot: true }, { race: 'elf', bot: true }];
   const castles = (g: Game) => g.s.factions.map((f) => g.castleOf(f.id)!);

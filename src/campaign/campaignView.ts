@@ -7,9 +7,9 @@ import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
 import { FogLayer } from './fogLayer';
 import { openLibrary } from './library';
 import { FxLayer } from './fxLayer';
-import { fetchHeights, fetchRelief } from './relief';
+import { fetchElevation, fetchHeights } from './relief';
 import {
-  BUILDINGS, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
+  BUILDINGS, decodeGround, encodeGround, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
   type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId,
 } from './rules';
 import { SCENARIOS, type Site } from './scenario';
@@ -76,7 +76,7 @@ export class CampaignView implements Host {
   private speed = 4;
   /** Bottiottelussa seurattava valtakunta (null = vapaa kamera). */
   private follow: number | null = null;
-  private flat: { cells: Uint8Array; relief: Uint8Array } | null = null;
+  private flat: { cells: Uint8Array; relief: Uint8Array; ground: Float32Array | null } | null = null;
   private readonly peak = new Map<number, number>();
   private soloCfg: SoloSetup;
   private botCfg: BotSetup;
@@ -167,9 +167,10 @@ export class CampaignView implements Host {
       if (saved.terrain !== TERRAIN_VERSION) {
         this.panels.loading();
         try {
-          const [grid, relief] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchRelief(area.center, area.sizeMeters)]);
+          const [grid, { relief, ground }] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchElevation(area.center, area.sizeMeters)]);
           saved.cells = applyShape(grid.cells, area).join('');
           saved.relief = relief.join('');
+          saved.ground = encodeGround(ground);
           saved.terrain = TERRAIN_VERSION;
         } catch (e) {
           console.warn('Maaston päivitys epäonnistui, jatketaan vanhalla', e);
@@ -185,15 +186,15 @@ export class CampaignView implements Host {
       const n = Math.round(area.sizeMeters / CELL);
       const cells = Uint8Array.from(raw.state.cells as string, Number);
       const relief = typeof raw.state.relief === 'string' && raw.state.relief.length === n * n ? Uint8Array.from(raw.state.relief, Number) : new Uint8Array(n * n);
-      this.ready(cells, relief);
+      this.ready(cells, relief, decodeGround(raw.state.ground as string | undefined, n * n));
       if (!raw.current) this.toast('🆕');
       return;
     }
     this.panels.loading();
     try {
-      const [grid, relief] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchRelief(area.center, area.sizeMeters)]);
+      const [grid, { relief, ground }] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchElevation(area.center, area.sizeMeters)]);
       if (ticket !== this.loading) return;
-      this.ready(grid.cells, relief);
+      this.ready(grid.cells, relief, ground);
       const top = grid.shares().slice(0, 4).map((s) => `${TERRAIN_ICONS[s.name] ?? s.name} ${Math.round(s.share * 100)}%`);
       const hills = relief.filter((r) => r > 0).length / Math.max(1, relief.length);
       if (hills > 0.01) top.push(`⛰️ ${Math.round(hills * 100)}%`);
@@ -206,9 +207,9 @@ export class CampaignView implements Host {
   }
 
   /** Maasto luettu: yksinpelissä asetukset ja linnan perustus, bottiottelussa ottelun asetukset. */
-  private ready(cells: Uint8Array, relief: Uint8Array): void {
+  private ready(cells: Uint8Array, relief: Uint8Array, ground: Float32Array | null = null): void {
     if (this.area) applyShape(cells, this.area);
-    this.flat = { cells, relief };
+    this.flat = { cells, relief, ground };
     if (this.mode === 'bots') {
       this.after3d();
       this.opts.fitArea?.();
@@ -216,7 +217,7 @@ export class CampaignView implements Host {
       return;
     }
     const a = this.area!;
-    this.begin(new Game(newGame(a.center, a.sizeMeters, cells, relief, this.soloCfg.scenario, this.soloSetups(this.soloCfg), 'solo')));
+    this.begin(new Game(newGame(a.center, a.sizeMeters, cells, relief, this.soloCfg.scenario, this.soloSetups(this.soloCfg), 'solo', ground)));
   }
 
   retry(): void {
@@ -283,8 +284,9 @@ export class CampaignView implements Host {
     }
     const g = this.game;
     const cells = g ? g.grid.cells : this.flat?.cells, relief = g ? g.grid.relief : this.flat?.relief;
+    const ground = g ? g.grid.ground : this.flat?.ground ?? null;
     if (!cells || !this.area) return;
-    this.begin(new Game(newGame(this.area.center, this.area.sizeMeters, cells, relief, this.soloCfg.scenario, this.soloSetups(this.soloCfg), 'solo')));
+    this.begin(new Game(newGame(this.area.center, this.area.sizeMeters, cells, relief, this.soloCfg.scenario, this.soloSetups(this.soloCfg), 'solo', ground)));
   }
 
   toggleTerrain(): void {
@@ -312,7 +314,7 @@ export class CampaignView implements Host {
     if (why) return this.toast(why);
     const old = this.game, a = this.area;
     if (!old || !a || !this.pos) return;
-    const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo');
+    const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo', old.grid.ground);
     state.fog = cfg.fog;
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
@@ -406,7 +408,7 @@ export class CampaignView implements Host {
     if (!a || !t) return;
     this.saveSetup();
     const setups: FactionSetup[] = cfg.bots.map((b) => ({ race: b.race, bot: true, style: pickStyle(b) }));
-    const g = new Game(newGame(a.center, a.sizeMeters, t.cells, t.relief, cfg.scenario, setups, 'bots'));
+    const g = new Game(newGame(a.center, a.sizeMeters, t.cells, t.relief, cfg.scenario, setups, 'bots', t.ground));
     g.autoStart();
     this.begin(g);
     this.follow = null;
@@ -1060,7 +1062,7 @@ export class CampaignView implements Host {
   private async terrain3d(focus: boolean): Promise<void> {
     const w = this.w3d, a = this.area;
     if (!w || !a) return;
-    const grid = this.game?.grid ?? (this.flat ? new Grid(a.sizeMeters, this.flat.cells, this.flat.relief) : null);
+    const grid = this.game?.grid ?? (this.flat ? new Grid(a.sizeMeters, this.flat.cells, this.flat.relief, this.flat.ground) : null);
     if (!grid) return;
     const key = `${a.center.lat},${a.center.lon},${a.sizeMeters}`;
     if (this.heights?.key !== key) {

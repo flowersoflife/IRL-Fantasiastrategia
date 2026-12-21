@@ -39,9 +39,12 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 
 - Maasto: Suomessa SYKEn maanpeitekartta ja OpenStreetMap (OpenFreeMap, varalla Overpass) 10 m ruudukkona. Tie ja polku
   nopeuttavat joukkoja, pelto, metsä, suo ja oja hidastavat, metsä suojaa, ja vesi ja talot estävät kulun.
+  Metsässä kulku riippuu tiheydestä: metsän reuna ja pienet metsiköt ovat harvaa (0,8×), tavallinen metsä 0,6× ja
+  yhtenäisen metsän sisus tiheää (0,42×). Tiheys lasketaan siitä, kuinka suuri osa 50 m ympäristöstä on metsää.
 - Pelaaja on komentaja: rakennuttaa käskyn kantaman sisälle ja käskee joukkoja, kaikkia tai lajeittain.
 - Korkeuserot: AWS:n avoimet Terrarium-korkeustiilet (Suomessa ArcticDEM 5 m) luokitellaan kukkuloiksi ja vuoriksi.
-  Rinteessä kulku hidastuu, kukkula antaa +1 ja vuori +2 puolustusta, ja korkealta ammutaan kauemmas ja helpommin.
+  Kulkusuunta ratkaisee: ylämäki hidastaa kaikkia joukkoja (10 % nousu ≈ 0,67×, jyrkimmillään 0,4×) ja alamäki
+  nopeuttaa (enintään +25 %). Kukkula antaa +1 ja vuori +2 puolustusta, ja korkealta ammutaan kauemmas ja helpommin.
 - Resurssit (Kingdoms of Magicin tapaan): kulta 💰, hakut 🔨, ruoka 🌾 ja mana 🔮. Linna, maatila ja puunhakkuu keräävät
   ympäriltään: metsä, kukkulat ja vuoret antavat hakkuja (vuoret eniten), pellot ja vesi ruokaa. Rakennukset maksavat
   kultaa ja hakkuja, joukot ruokaa.
