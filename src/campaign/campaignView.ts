@@ -4,7 +4,7 @@ import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
 import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
 import { FxLayer } from './fxLayer';
-import { fetchRelief } from './relief';
+import { fetchHeights, fetchRelief } from './relief';
 import {
   BUILDINGS, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
   type Building, type BuildingType, type CampaignState, type FactionSetup, type Group, type Order, type SpellId,
@@ -17,6 +17,7 @@ import { fetchTerrain } from './vectorTiles';
 import { clock, meter, Tips, Toasts } from './viewKit';
 import { MapPieces } from './viewMap';
 import { Panels, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
+import type { World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
 const STEP = 0.25;
@@ -24,6 +25,8 @@ const STEP = 0.25;
 const MAX_STEPS = 8, STEP_BUDGET_MS = 14;
 /** Bottiottelun nopeudet. */
 const SPEEDS = [0, 1, 4, 16];
+/** 3D-näkymän valinta laitteella. */
+const PREF_3D = 'tornipeli.3d';
 const TERRAIN_ICONS: Record<string, string> = { avomaa: '🟩', tie: '🛣️', polku: '🥾', pelto: '🌾', metsä: '🌲', suo: '🟫', oja: '〰️', vesi: '💧', rakennus: '🏠' };
 
 export interface ViewOptions {
@@ -79,6 +82,14 @@ export class CampaignView implements Host {
   private topUpdate: (() => void) | null = null;
   private readonly bar: HTMLElement;
   private readonly actionBtns = new Map<string, HTMLElement>();
+  /** 3D-näkymä (ladataan vasta, kun se avataan). */
+  private w3d: World3D | null = null;
+  private w3dCells: Uint8Array | null = null;
+  private heights: { key: string; h: Float32Array | null } | null = null;
+  /** 3D-näkymän napautuksen näytön piste (osumat lasketaan siitä). */
+  private clickAt: { x: number; y: number } | null = null;
+  private ghostEl: HTMLElement | null = null;
+  private readonly btn3d = h('button', { class: 'btn cv-3d-btn' }, '🏔️');
 
   constructor(
     private readonly map: L.Map,
@@ -95,6 +106,9 @@ export class CampaignView implements Host {
     this.soloCfg = loadSolo();
     this.botCfg = loadBots();
     this.buildBar();
+    root.append(this.btn3d);
+    this.btn3d.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btn3d)) return; this.tips.hide(); void this.toggle3D(); });
+    this.tips.attach(this.btn3d, () => (this.w3d ? '🗺️ Kartta' : '🏔️ 3D-näkymä (vasen veto siirtää, oikea kääntää, rulla zoomaa)'));
     this.pieces = new MapPieces(map, (p) => this.ll(p));
     this.squads = this.newSquads();
     this.fx = new FxLayer((p) => this.latLng(p)).addTo(map);
@@ -187,6 +201,7 @@ export class CampaignView implements Host {
   private ready(cells: Uint8Array, relief: Uint8Array): void {
     this.flat = { cells, relief };
     if (this.mode === 'bots') {
+      this.after3d();
       this.opts.fitArea?.();
       this.panels.botSetup(this.botCfg);
       return;
@@ -219,6 +234,8 @@ export class CampaignView implements Host {
     game.fx.length = 0;
     this.pieces.clear();
     this.pieces.terrain(game, this.area, this.showTerrain);
+    this.w3d?.clearPieces();
+    this.after3d();
     this.toasts.clear();
     if (this.mode === 'bots') this.buildTopBots(); else this.buildTopSolo();
     this.panels.close();
@@ -232,6 +249,7 @@ export class CampaignView implements Host {
     this.bots = [];
     this.pieces.clear();
     this.squads.setSquads([], STEP);
+    this.w3d?.clearPieces();
     this.fx.clear();
     this.top.classList.add('hidden');
     this.topUpdate = null;
@@ -328,6 +346,7 @@ export class CampaignView implements Host {
     const tick = () => {
       requestAnimationFrame(tick);
       this.frame();
+      this.w3d?.render();
     };
     requestAnimationFrame(tick);
   }
@@ -343,6 +362,7 @@ export class CampaignView implements Host {
     if (!g || !this.area) return;
     const solo = this.mode === 'solo';
     if (solo && this.pos && this.fid >= 0) g.moveCommander(this.fid, this.area.toLocal(this.pos));
+    if (this.w3d) this.w3d.setPlayer(solo && this.pos && g.s.phase === 'setup' ? this.area.toLocal(this.pos) : null);
     this.owed += real * (solo ? 1 : SPEEDS[this.speedIndex()]);
     let steps = 0;
     const t0 = performance.now();
@@ -356,11 +376,19 @@ export class CampaignView implements Host {
     if (this.owed > STEP * MAX_STEPS) this.owed = 0;   // hidas laite: ei kerätä jonoa
     if (g.s.phase !== 'play') this.owed = 0;
     if (steps) {
-      this.squads.setSquads(g.sprites(this.selection(g)), STEP * steps);
+      const sprites = g.sprites(this.selection(g));
       const ev = g.fx.splice(0);
-      this.fx.push(ev);
-      const c = this.map.getCenter(), z = this.map.getZoom();
-      this.sfx.play(ev, this.area.toLocal({ lat: c.lat, lon: c.lng }), Math.max(120, Math.min(900, 250 * 2 ** (17 - z))));
+      if (this.w3d) {
+        this.w3d.setSquads(sprites, STEP * steps);
+        this.w3d.pushFx(ev);
+        const ear = this.w3d.listener();
+        this.sfx.play(ev, ear.p, ear.r);
+      } else {
+        this.squads.setSquads(sprites, STEP * steps);
+        this.fx.push(ev);
+        const c = this.map.getCenter(), z = this.map.getZoom();
+        this.sfx.play(ev, this.area.toLocal({ lat: c.lat, lon: c.lng }), Math.max(120, Math.min(900, 250 * 2 ** (17 - z))));
+      }
     }
     this.events(g);
     this.sinceUi += real;
@@ -417,12 +445,14 @@ export class CampaignView implements Host {
       if (n > (this.peak.get(this.fid) ?? 0)) this.peak.set(this.fid, n);
     }
     const p = this.picking;
-    this.pieces.draw(g, {
+    const opts = {
       fid: this.mode === 'solo' ? this.fid : this.follow,
       placing: !!p && p.kind === 'build',
       spellRange: p && p.kind === 'spell' ? SPELLS[p.id].range : 0,
       showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
-    });
+    };
+    if (this.w3d) this.w3d.sync(g, opts);
+    else this.pieces.draw(g, opts);
     this.topUpdate?.();
     this.panels.refresh();
     this.refreshBar();
@@ -432,7 +462,8 @@ export class CampaignView implements Host {
     const f = g.s.factions[this.follow!];
     if (!f) return;
     const p = f.alive && !f.commander.down ? f.commander : g.castleOf(f.id);
-    if (p) this.map.panTo(this.ll(p), { animate: true, duration: 0.5 });
+    if (p && this.w3d) this.w3d.focus(p);
+    else if (p) this.map.panTo(this.ll(p), { animate: true, duration: 0.5 });
   }
 
   private save(): void {
@@ -497,12 +528,26 @@ export class CampaignView implements Host {
   }
 
   private ghost: L.Marker | null = null;
-  private ghostAt(latlng: L.LatLng | null): void {
+  private ghostAt(latlng: L.LatLng | null, at?: { x: number; y: number }): void {
     const g = this.game, pk = this.picking;
-    if (!latlng || !g || !this.area || !pk || pk.kind !== 'build') { this.ghost?.remove(); this.ghost = null; return; }
+    if (!latlng || !g || !this.area || !pk || pk.kind !== 'build') {
+      this.ghost?.remove(); this.ghost = null;
+      this.ghostEl?.remove(); this.ghostEl = null;
+      this.w3d?.setGhost(null, null, false);
+      return;
+    }
     const p = this.area.toLocal({ lat: latlng.lat, lon: latlng.lng });
     const why = this.gpsProblem() ?? g.whyNotBuild(this.fid, pk.type, p);
     const html = `<div class="cv-ghost ${why ? 'bad' : 'ok'}"><b>${BUILDINGS[pk.type].icon}</b><i>${why ? escapeHtml(why) : '✅'}</i></div>`;
+    if (this.w3d && at) {
+      // 3D: läpikuultava rakennus maastossa ja syy kursorin vieressä.
+      this.w3d.setGhost(pk.type, p, !why);
+      if (!this.ghostEl) this.ghostEl = document.body.appendChild(h('div', { class: 'cv-ghost-wrap cv-ghost-3d' }));
+      this.ghostEl.innerHTML = html;
+      this.ghostEl.style.left = `${at.x}px`;
+      this.ghostEl.style.top = `${at.y - 46}px`;
+      return;
+    }
     const icon = L.divIcon({ className: 'cv-ghost-wrap', html, iconSize: [0, 0] });
     if (!this.ghost) this.ghost = L.marker(latlng, { icon, interactive: false, keyboard: false }).addTo(this.map);
     else { this.ghost.setLatLng(latlng); this.ghost.setIcon(icon); }
@@ -567,7 +612,7 @@ export class CampaignView implements Host {
   panelChanged(): void {
     this.refreshBar();
     const g = this.game;
-    if (g) this.squads.setSquads(g.sprites(this.selection(g)), STEP);
+    if (g) (this.w3d ?? this.squads).setSquads(g.sprites(this.selection(g)), STEP);
   }
 
   // ---------- Kartan napautus ----------
@@ -587,7 +632,7 @@ export class CampaignView implements Host {
     if (this.picking) return this.doPick(g, p, latlng);
     if (id === 'setup' || id === 'bots' || id === 'end' || id === 'msg') return;
     if (this.mode === 'bots') {
-      const sq = this.squads.hitTest(latlng);
+      const sq = this.hitSquad(latlng);
       const side = sq === null ? null : sq >= 1_000_000 ? sq - 1_000_000 : g.s.units.find((u) => u.id === sq)?.side ?? null;
       const b = this.hitBuilding(g, latlng);
       const fid = side ?? b?.side ?? null;
@@ -599,7 +644,7 @@ export class CampaignView implements Host {
     if (b) return b.side === this.fid ? this.panels.ownBuilding(b) : this.panels.foreign(b, null);
     const site = this.hitSite(g, latlng);
     if (site) return this.panels.foreign(null, site);
-    const sq = this.squads.hitTest(latlng);
+    const sq = this.hitSquad(latlng);
     if (sq !== null) {
       const u = g.s.units.find((x) => x.id === sq);
       if (u && u.side === this.fid) return this.panels.army(UNITS[u.type].group);
@@ -632,19 +677,121 @@ export class CampaignView implements Host {
     }
   }
 
+  /** Pelin piste näytön pisteeksi (kartta tai 3D). */
+  private screen(p: Vec2): { x: number; y: number } | null {
+    return this.w3d ? this.w3d.project(p) : this.map.latLngToContainerPoint(this.ll(p));
+  }
+
+  private clickPoint(latlng: L.LatLng): { x: number; y: number } {
+    return this.clickAt ?? this.map.latLngToContainerPoint(latlng);
+  }
+
+  private hitSquad(latlng: L.LatLng): number | null {
+    return this.w3d ? this.w3d.hitSquad(this.clickPoint(latlng)) : this.squads.hitTest(latlng);
+  }
+
+  /** Lähin rakennus napautuksen kohdalla. 3D:ssä osuu myös rakennuksen pohjaan, vaikka se näkyisi isona. */
   private hitBuilding(g: Game, latlng: L.LatLng): Building | null {
-    const cp = this.map.latLngToContainerPoint(latlng);
+    const cp = this.clickPoint(latlng), at = this.w3d && this.area ? this.area.toLocal({ lat: latlng.lat, lon: latlng.lng }) : null;
     let best: Building | null = null, bd = 26;
     for (const b of g.s.buildings) {
-      const d = cp.distanceTo(this.map.latLngToContainerPoint(this.ll(b)));
+      if (at && Math.hypot(b.x - at.x, b.y - at.y) < (b.type === 'castle' ? 15 : 8)) return b;
+      const q = this.screen(b);
+      if (!q) continue;
+      const d = Math.hypot(q.x - cp.x, q.y - cp.y);
       if (d < bd) { bd = d; best = b; }
     }
     return best;
   }
 
   private hitSite(g: Game, latlng: L.LatLng): Site | null {
-    const cp = this.map.latLngToContainerPoint(latlng);
-    return g.s.sites.find((s) => cp.distanceTo(this.map.latLngToContainerPoint(this.ll(s))) < 24) ?? null;
+    const cp = this.clickPoint(latlng), at = this.w3d && this.area ? this.area.toLocal({ lat: latlng.lat, lon: latlng.lng }) : null;
+    return g.s.sites.find((s) => {
+      if (at && Math.hypot(s.x - at.x, s.y - at.y) < 8) return true;
+      const q = this.screen(s);
+      return !!q && Math.hypot(q.x - cp.x, q.y - cp.y) < 24;
+    }) ?? null;
+  }
+
+  // ---------- 3D-näkymä ----------
+
+  /** Vaihtaa kartan ja 3D-näkymän välillä. Valinta muistetaan laitteella. */
+  async toggle3D(on = !this.w3d): Promise<void> {
+    try { localStorage.setItem(PREF_3D, on ? '1' : '0'); } catch { /* ei tallennusta */ }
+    if (!on) {
+      this.ghostAt(null);
+      this.w3d?.dispose();
+      this.w3d = null;
+      this.w3dCells = null;
+      this.map.getContainer().classList.remove('cv-3d-on');
+      this.btn3d.textContent = '🏔️';
+      const g = this.game;
+      if (g) { this.squads.setSquads(g.sprites(this.selection(g)), STEP); this.pieces.clear(); this.pieces.terrain(g, this.area, this.showTerrain); }
+      this.drawNow();
+      return;
+    }
+    if (this.w3d) return;
+    this.btn3d.textContent = '⏳';
+    let w: World3D;
+    try {
+      const { World3D } = await import('../view3d/world3d');
+      if (this.w3d) return;
+      w = new World3D(this.map.getContainer());
+    } catch (e) {
+      console.warn('3D-näkymä ei käynnistynyt', e);
+      this.btn3d.textContent = '🏔️';
+      this.toast('🏔️❌');
+      return;
+    }
+    this.w3d = w;
+    this.btn3d.textContent = '🗺️';
+    this.map.getContainer().classList.add('cv-3d-on');
+    this.pieces.clear();
+    this.squads.setSquads([], STEP);
+    this.fx.clear();
+    w.onClick = (p, at) => {
+      this.clickAt = at;
+      try { this.onMapClick(this.latLng(p)); } finally { this.clickAt = null; }
+    };
+    w.onRight = (p) => { if (this.desktop && this.mode === 'solo' && this.area) this.desktop.walkTo(this.area.toGeo(p)); };
+    w.onHover = (p, at) => this.ghostAt(p ? this.latLng(p) : null, at);
+    await this.terrain3d(true);
+  }
+
+  /** Uusi peli tai maasto: 3D-maasto ajan tasalle, ja 3D päälle, jos se oli viimeksi valittuna. */
+  private after3d(): void {
+    if (this.w3d) void this.terrain3d(false);
+    else if (localStorage.getItem(PREF_3D) === '1' && typeof WebGLRenderingContext !== 'undefined') void this.toggle3D(true);
+  }
+
+  private async terrain3d(focus: boolean): Promise<void> {
+    const w = this.w3d, a = this.area;
+    if (!w || !a) return;
+    const grid = this.game?.grid ?? (this.flat ? new Grid(a.sizeMeters, this.flat.cells, this.flat.relief) : null);
+    if (!grid) return;
+    const key = `${a.center.lat},${a.center.lon},${a.sizeMeters}`;
+    if (this.heights?.key !== key) {
+      const h = await fetchHeights(a.center, a.sizeMeters).catch((e) => { console.warn('Korkeusmallia ei saatu 3D:hen', e); return null; });
+      this.heights = { key, h };
+    }
+    if (this.w3d !== w || this.w3dCells === grid.cells) return;
+    this.w3dCells = grid.cells;
+    w.setTerrain(grid, this.heights.h);
+    w.clearPieces();
+    const g = this.game;
+    if (g) w.setSquads(g.sprites(this.selection(g)), STEP);
+    if (focus || !g) this.recenter();
+    this.drawNow();
+  }
+
+  /** ◎: 3D-kamera komentajaan (tai linnaan). Palauttaa false, jos 3D ei ole päällä. */
+  recenter(): boolean {
+    const w = this.w3d;
+    if (!w) return false;
+    const g = this.game, f = g && this.fid >= 0 ? g.f(this.fid) : null;
+    const p = this.mode === 'bots' || !g ? { x: 0, y: 0 } : f && !f.commander.down && g.s.phase !== 'setup' ? f.commander : this.pos && this.area ? this.area.toLocal(this.pos) : { x: 0, y: 0 };
+    w.focus(p, this.mode === 'bots' ? 900 : 320);
+    return true;
   }
 
   /** Napautus tyhjään kohtaan: maasto symboleina (kulku, puolustus, tuotto). */

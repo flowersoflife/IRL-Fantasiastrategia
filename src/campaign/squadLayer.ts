@@ -143,7 +143,7 @@ export function figureHeightPx(ppm: number): number {
 
 /** Miltä kukin laji näyttää: piirrettävien hahmojen katto, väli, koko, lentokorkeus (hahmon korkeuksina), kilpi, askelpituus (m). */
 interface Look { cap: number; spacing: number; size: number; lift: number; shield: 0 | 1 | 2; stride: number }
-const LOOKS: Record<FigureKind, Look> = {
+export const LOOKS: Record<FigureKind, Look> = {
   spear: { cap: 12, spacing: 1, size: 1, lift: 0, shield: 1, stride: 1.4 },
   sword: { cap: 12, spacing: 1, size: 1, lift: 0, shield: 1, stride: 1.4 },
   legion: { cap: 12, spacing: 1, size: 1, lift: 0, shield: 2, stride: 1.4 },

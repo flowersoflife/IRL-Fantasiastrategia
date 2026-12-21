@@ -84,6 +84,16 @@ siirtää heti. Liike päivittyy joka kuvassa ilman GPS-kohinaa. Takaisin oikeaa
 
 Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selityksen tekemättä toimintoa.
 
+### 3D-näkymä
+
+🏔️-nappi (oikealla ylhäällä) vaihtaa kartan 3D-näkymään ja 🗺️ takaisin; valinta muistetaan laitteella.
+Maasto piirretään korkeusmallista (AWS Terrarium, Suomessa ArcticDEM) korkeuserot 1,7-kertaisina, ja pinnan väri
+tulee pelin omasta maastoruudukosta. Talot ovat kalliopylväitä ja metsät kuusia, joten 3D näyttää juuri sen,
+minkä mukaan joukot liikkuvat. Joukkojen hahmot piirretään instansseina (kilvet muodostelman mukaan, legioonalla
+katto), ja kaukaa joukot näkyvät kuvakkeina. Hiiren vasen veto siirtää, oikea veto kääntää ja rulla zoomaa;
+napautus toimii kuten kartalla (rakentaminen, valinta, kävely). ◎ keskittää komentajaan. Koodi: `src/view3d/world3d.ts`
+(three.js, ladataan vasta kun 3D avataan).
+
 ### Bottiottelu
 
 ☰ → 🤖 Bottiottelu tai `?tila=botit`: 2–4 bottivaltakuntaa pelaa keskenään pelialueen oikeassa maastossa. Nopeus ⏸️ 1× 4× 16×,

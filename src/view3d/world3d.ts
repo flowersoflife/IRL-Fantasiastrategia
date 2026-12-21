@@ -1,0 +1,1252 @@
+// 3D-näkymä: sama peli kolmiulotteisena pienoismaailmana.
+//
+// Maasto on korkeusmallista (AWS Terrarium, sama lähde kuin relief.ts) ja sen pinnan väri pelin ruudukosta,
+// joten kartta näyttää juuri sitä, minkä mukaan pelilogiikka toimii. Talot ovat kalliopylväitä (niiden yli pääsee
+// vain lentäen), metsät puita. Pelin kappaleet tulevat moottorilta samoina kuin 2D-kartalle: joukot (SquadSprite),
+// rakennukset, kohteet ja efektit. Joukon hahmot piirretään instansseina (yksi piirtokutsu per osa), joten
+// tuhannet pikkumiehet liikkuvat kevyesti.
+//
+// Koordinaatit: pelin x = itä, y = pohjoinen (metriä alueen keskeltä). Three.js: X = itä, Y = ylös, Z = etelä.
+
+import * as THREE from 'three';
+import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Vec2 } from '../core/geo';
+import { BUILDINGS, MONSTER_COLOR, RULES, type BuildingType, type Game, type Order } from '../campaign/rules';
+import { SITES } from '../campaign/scenario';
+import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
+import { CELL, T, type Grid } from '../campaign/terrain';
+import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
+import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
+
+/** Korkeuserojen liioittelu: Suomessa maasto on matalaa, joten mäet korostetaan. */
+export const EXAGGERATION = 1.7;
+/** Hahmojen koko suhteessa todelliseen: pikkumiehet erottuvat, kun kamera on muutaman sadan metrin päässä. */
+const FIG = 2.4;
+/** Hahmojen väli löysässä rivissä (m), ennen hahmotyypin kerrointa. */
+const SPACING = 1.25 * FIG;
+/** Tätä kauempaa (m) joukot näytetään myös kuvakkeina. */
+const FAR = 650;
+/** Tätä pidempi hyppy (m) siirretään suoraan eikä liu'uteta. */
+const SNAP = 120;
+const MAX_FIGS = 6000;
+
+export interface Sync {
+  /** Kenen näkökulmasta (alue, kantama ja liput). null = kaikki. */
+  fid: number | null;
+  placing: boolean;
+  spellRange: number;
+  showRange: boolean;
+}
+
+export interface Pt { x: number; y: number }
+
+type Body = 'foot' | 'horse' | 'siege' | 'fly';
+const BODY: Record<FigureKind, Body> = {
+  spear: 'foot', sword: 'foot', legion: 'foot', archer: 'foot', mage: 'foot', elemental: 'foot', goblin: 'foot', orc: 'foot',
+  ogre: 'foot', commander: 'foot', rider: 'horse', knight: 'horse', wolf: 'horse', rainbow: 'horse', catapult: 'siege', wasp: 'fly', dragon: 'fly',
+};
+/** Hahmon neutraalien osien (iho, hevonen, ase) sävy. */
+const TINT: Partial<Record<FigureKind, string>> = {
+  elemental: '#a39885', ogre: '#86a35e', orc: '#9dbb72', goblin: '#a9c873', wolf: '#8a837c', rainbow: '#f0c8ff', dragon: '#c0392b', knight: '#d3d6db',
+};
+/** Lentäjien korkeus maasta (m). */
+const FLY_HEIGHT: Partial<Record<FigureKind, number>> = { wasp: 10, rainbow: 14, dragon: 26 };
+/** Lisäkoko hahmon perusmuodon päälle. */
+const EXTRA: Partial<Record<FigureKind, number>> = { dragon: 6, wasp: 1.2, wolf: 0.85 };
+
+const PALETTE: number[][] = [];
+PALETTE[T.OPEN] = [150, 172, 98];
+PALETTE[T.ROAD] = [204, 178, 128];
+PALETTE[T.PATH] = [181, 156, 108];
+PALETTE[T.FIELD] = [216, 198, 112];
+PALETTE[T.FOREST] = [62, 100, 52];
+PALETTE[T.WETLAND] = [112, 126, 88];
+PALETTE[T.DITCH] = [86, 146, 172];
+PALETTE[T.WATER] = [58, 108, 156];
+PALETTE[T.HOUSE] = [128, 118, 106];
+
+interface SquadState {
+  sp: SquadSprite;
+  fx: number; fy: number; fhd: number;
+  tx: number; ty: number; thd: number;
+  t0: number; dur: number;
+  x: number; y: number; hd: number; speed: number;
+}
+
+interface BuildingView { group: THREE.Group; label: THREE.Sprite; key: string; type: BuildingType; height: number }
+interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null }
+interface Effect { update(t: number): boolean; obj: THREE.Object3D }
+
+/** Instanssiosa: yksi InstancedMesh, jonka paikat täytetään joka kuvassa. */
+class Part {
+  readonly mesh: THREE.InstancedMesh;
+  count = 0;
+  private readonly max: number;
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, max: number, scene: THREE.Scene, shadows: boolean) {
+    this.max = max;
+    this.mesh = new THREE.InstancedMesh(geo, mat, max);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.castShadow = shadows;
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+  }
+  add(m: THREE.Matrix4, c: THREE.Color): void {
+    if (this.count >= this.max) return;
+    this.mesh.setMatrixAt(this.count, m);
+    this.mesh.setColorAt(this.count, c);
+    this.count++;
+  }
+  flush(): void {
+    this.mesh.count = this.count;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor!.needsUpdate = true;
+  }
+}
+
+export class World3D {
+  readonly canvas: HTMLCanvasElement;
+  /** Napautus maahan (paikallinen piste ja näytön piste). */
+  onClick: ((p: Vec2, at: Pt) => void) | null = null;
+  /** Hiiren oikea painike maahan. */
+  onRight: ((p: Vec2, shift: boolean) => void) | null = null;
+  /** Hiiri liikkuu maaston päällä (null = poistui). */
+  onHover: ((p: Vec2 | null, at: Pt) => void) | null = null;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly controls: MapControls;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly shadows: boolean;
+  private readonly ray = new THREE.Raycaster();
+  private readonly resize: ResizeObserver;
+  private readonly world = new THREE.Group();
+  private readonly pieces = new THREE.Group();
+  private readonly fxGroup = new THREE.Group();
+  private terrain: THREE.Mesh | null = null;
+
+  private n = 0;
+  private size = 0;
+  private corner = new Float32Array(1);
+
+  private readonly squads = new Map<number, SquadState>();
+  private readonly parts: Record<string, Part> = {};
+  private readonly far = new Map<number, THREE.Sprite>();
+  private readonly buildings = new Map<number, BuildingView>();
+  private readonly sites = new Map<number, SiteView>();
+  private readonly flags = new Map<string, THREE.Object3D>();
+  private readonly rings = new THREE.Group();
+  private ringKey = '';
+  private range: THREE.Line | null = null;
+  private spell: THREE.Line | null = null;
+  private player: THREE.Sprite | null = null;
+  private ghost: { group: THREE.Group; type: BuildingType; ok: boolean } | null = null;
+  private effects: Effect[] = [];
+  private readonly textures = new Map<string, THREE.Texture>();
+  private readonly mats = new Map<string, THREE.Material>();
+  private readonly slotCache = new Map<string, Float32Array>();
+  private disposed = false;
+  private down: { x: number; y: number; t: number; button: number } | null = null;
+
+  constructor(after: HTMLElement) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'w3d';
+    after.after(this.canvas);
+    this.shadows = !matchMedia('(pointer: coarse)').matches;
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    if (this.shadows) {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    this.scene.background = new THREE.Color('#a9c7dd');
+    this.scene.fog = new THREE.Fog('#a9c7dd', 1400, 4200);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 2, 9000);
+    this.camera.position.set(0, 420, 380);
+
+    this.scene.add(new THREE.HemisphereLight('#dfefff', '#5b5137', 1.25));
+    this.sun = new THREE.DirectionalLight('#fff1d6', 2.1);
+    this.sun.position.set(-500, 700, 300);
+    if (this.shadows) {
+      this.sun.castShadow = true;
+      this.sun.shadow.mapSize.set(4096, 4096);
+      this.sun.shadow.bias = -0.0004;
+      this.sun.shadow.normalBias = 0.6;
+    }
+    this.scene.add(this.sun, this.sun.target, this.world, this.pieces, this.fxGroup, this.rings);
+
+    this.controls = new MapControls(this.camera, this.canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.12;
+    this.controls.screenSpacePanning = false;
+    this.controls.maxPolarAngle = 1.38;
+    this.controls.minDistance = 18;
+    this.controls.maxDistance = 2600;
+    this.controls.zoomToCursor = true;
+    this.controls.zoomSpeed = 1.4;
+    this.controls.addEventListener('change', () => this.clampTarget());
+
+    this.makeParts();
+    this.bindPointer();
+    this.resize = new ResizeObserver(() => this.fit());
+    this.resize.observe(this.canvas);
+    this.fit();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Maasto
+  // ---------------------------------------------------------------------------------------------
+
+  /** Maasto ruudukosta ja korkeuksista (ruutujen keskipisteet riveittäin etelästä pohjoiseen, metriä). */
+  setTerrain(grid: Grid, heights: Float32Array | null): void {
+    this.clearWorld();
+    const n = (this.n = grid.n), size = (this.size = grid.size);
+    const raw = heights && heights.length === n * n && heights.every((v) => isFinite(v)) ? heights : new Float32Array(n * n);
+    const smooth = blur(n, blur(n, raw));
+    let min = Infinity;
+    for (const v of smooth) if (v < min) min = v;
+    const cellH = smooth.map((v, i) => (v - min) * EXAGGERATION - (grid.cells[i] === T.WATER ? 1.5 : 0));
+
+    // Kulmapisteiden korkeus viereisten ruutujen keskiarvona; veden reunalla matalin, jotta ranta laskee veteen.
+    const m = n + 1, corner = (this.corner = new Float32Array(m * m));
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      let s = 0, k = 0, low = Infinity, wet = false;
+      for (const [ci, cj] of [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]]) {
+        if (ci < 0 || cj < 0 || ci >= n || cj >= n) continue;
+        const c = cj * n + ci, h = cellH[c];
+        s += h; k++;
+        if (h < low) low = h;
+        if (grid.cells[c] === T.WATER) wet = true;
+      }
+      corner[j * m + i] = wet ? low : s / k;
+    }
+
+    const pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx: number[] = [];
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      const v = j * m + i;
+      pos.set([-size / 2 + i * CELL, corner[v], size / 2 - j * CELL], v * 3);
+      uv.set([i / n, j / n], v * 2);
+      if (i < n && j < n) idx.push(v, v + 1, v + m, v + 1, v + m + 1, v + m);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const tex = new THREE.CanvasTexture(terrainCanvas(grid));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+    mesh.receiveShadow = true;
+    this.terrain = mesh;
+    this.world.add(mesh);
+    this.world.add(this.skirt());
+    this.addRocks(grid);
+    this.addTrees(grid);
+
+    const table = new THREE.Mesh(new THREE.CircleGeometry(size * 4, 48), new THREE.MeshLambertMaterial({ color: '#40523c' }));
+    table.rotation.x = -Math.PI / 2;
+    table.position.y = -9;
+    this.world.add(table);
+
+    const s = size * 0.62;
+    Object.assign(this.sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 10, far: 2600 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sun.shadow.mapSize.set(size > 1300 ? 4096 : 3072, size > 1300 ? 4096 : 3072);
+    this.controls.maxDistance = Math.max(1200, size * 2.4);
+  }
+
+  /** Maaston korkeus paikallisessa pisteessä (m, liioiteltuna). */
+  heightAt(x: number, y: number): number {
+    const n = this.n;
+    if (!n) return 0;
+    const fx = Math.min(n - 1e-3, Math.max(0, (x + this.size / 2) / CELL)), fy = Math.min(n - 1e-3, Math.max(0, (y + this.size / 2) / CELL));
+    const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, m = n + 1, c = this.corner;
+    const a = c[j * m + i], b = c[j * m + i + 1], d = c[(j + 1) * m + i], e = c[(j + 1) * m + i + 1];
+    return (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v;
+  }
+
+  private skirt(): THREE.Mesh {
+    const n = this.n, m = n + 1, h = this.size / 2, pos: number[] = [], idx: number[] = [];
+    const edge = (pts: [number, number, number][]) => {
+      const base = pos.length / 3;
+      for (const [x, y, z] of pts) pos.push(x, y, z, x, -9, z);
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const a = base + k * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    };
+    const at = (i: number, j: number): [number, number, number] => [-h + i * CELL, this.corner[j * m + i], h - j * CELL];
+    const south: [number, number, number][] = [], north: [number, number, number][] = [], west: [number, number, number][] = [], east: [number, number, number][] = [];
+    for (let i = 0; i <= n; i++) { south.push(at(i, 0)); north.push(at(n - i, n)); }
+    for (let j = 0; j <= n; j++) { east.push(at(n, j)); west.push(at(0, n - j)); }
+    edge(south); edge(east); edge(north); edge(west);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: '#6b5236', side: THREE.DoubleSide }));
+  }
+
+  /** Talot kalliopylväinä: jokainen talon ruutu on kuusikulmainen kivipaasi. */
+  private addRocks(grid: Grid): void {
+    const list: number[] = [];
+    grid.cells.forEach((c, i) => { if (c === T.HOUSE) list.push(i); });
+    if (!list.length) return;
+    const geo = new THREE.CylinderGeometry(0.5, 0.64, 1, 6, 1).translate(0, 0.5, 0);
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ flatShading: true }), list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), shades = ['#8d837a', '#7a736b', '#9a8f80', '#6f6963', '#857c70'];
+    list.forEach((i, k) => {
+      const p = grid.center(i), r = hash(i * 3 + 1), w = CELL * (1.08 + hash(i * 5 + 2) * 0.25), hgt = 7 + r * 10;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(i * 7 + 3) * Math.PI);
+      m.compose(new THREE.Vector3(p.x, this.heightAt(p.x, p.y) - 1, -p.y), q, new THREE.Vector3(w, hgt, w));
+      mesh.setMatrixAt(k, m);
+      mesh.setColorAt(k, c.set(shades[Math.floor(hash(i * 11 + 4) * shades.length)]));
+    });
+    mesh.castShadow = mesh.receiveShadow = this.shadows;
+    this.world.add(mesh);
+  }
+
+  /** Metsät: kartiokuusia, 1–2 per ruutu, sijainti ja koko vaihtelevat. */
+  private addTrees(grid: Grid): void {
+    const spots: { x: number; y: number; s: number; k: number }[] = [];
+    grid.cells.forEach((c, i) => {
+      if (c !== T.FOREST) return;
+      const p = grid.center(i);
+      for (let k = 0; k < 2; k++) {
+        if (k && hash(i * 17 + 9) < 0.7) continue;
+        spots.push({ x: p.x + (hash(i * 13 + k) - 0.5) * CELL * 0.8, y: p.y + (hash(i * 19 + k + 5) - 0.5) * CELL * 0.8, s: hash(i * 23 + k), k: i * 2 + k });
+      }
+    });
+    if (!spots.length) return;
+    const crown = new THREE.ConeGeometry(1, 1, 7).translate(0, 0.62, 0);
+    const trunk = new THREE.CylinderGeometry(0.12, 0.16, 0.3, 5).translate(0, 0.15, 0);
+    const geo = mergeGeometries([colored(crown, '#ffffff'), colored(trunk, '#5a3d24')])!;
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), spots.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), greens = ['#2f5e2a', '#3a6b2f', '#28522a', '#456f34', '#335f36'];
+    spots.forEach((t, k) => {
+      const hgt = 5.5 + t.s * 4.5, r = 1.9 + t.s * 1.2;
+      m.compose(new THREE.Vector3(t.x, this.heightAt(t.x, t.y) - 0.3, -t.y), q, new THREE.Vector3(r, hgt, r));
+      mesh.setMatrixAt(k, m);
+      mesh.setColorAt(k, c.set(greens[t.k % greens.length]));
+    });
+    mesh.castShadow = this.shadows;
+    mesh.receiveShadow = this.shadows;
+    this.world.add(mesh);
+  }
+
+  private clearWorld(): void {
+    for (const o of [...this.world.children]) {
+      this.world.remove(o);
+      disposeDeep(o);
+    }
+    this.terrain = null;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Joukot
+  // ---------------------------------------------------------------------------------------------
+
+  private makeParts(): void {
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const mk = (name: string, geo: THREE.BufferGeometry, max = MAX_FIGS) => { this.parts[name] = new Part(geo, mat, max, this.scene, this.shadows); };
+    // Jalkamies (1,8 m): A = värillinen tunika, B = jalat, pää ja keihäs.
+    mk('footA', mergeGeometries([colored(new THREE.CylinderGeometry(0.19, 0.3, 0.78, 6).translate(0, 0.86, 0), '#ffffff'), colored(new THREE.ConeGeometry(0.17, 0.2, 6).translate(0, 1.6, 0), '#ffffff')])!);
+    mk('footB', mergeGeometries([
+      colored(new THREE.BoxGeometry(0.2, 0.5, 0.32).translate(0, 0.25, 0), '#4a3b2c'),
+      colored(new THREE.SphereGeometry(0.15, 7, 5).translate(0, 1.38, 0), '#f0c8a0'),
+      colored(new THREE.BoxGeometry(0.04, 2, 0.04).translate(0.12, 1.05, 0.28), '#9a8f84'),
+    ])!);
+    // Ratsu: A = ratsastajan tunika ja loimi, B = hevonen ja ratsastajan pää.
+    mk('horseA', mergeGeometries([
+      colored(new THREE.CylinderGeometry(0.18, 0.26, 0.7, 6).translate(0, 1.75, 0), '#ffffff'),
+      colored(new THREE.BoxGeometry(1.1, 0.12, 0.62).translate(0, 1.28, 0), '#ffffff'),
+    ])!, 2500);
+    const legs = [[-0.5, -0.17], [-0.5, 0.17], [0.5, -0.17], [0.5, 0.17]].map(([x, z]) => colored(new THREE.BoxGeometry(0.12, 0.8, 0.12).translate(x, 0.4, z), '#6b4a2e'));
+    mk('horseB', mergeGeometries([
+      colored(new THREE.BoxGeometry(1.5, 0.5, 0.48).translate(0, 1.0, 0), '#7a5534'), ...legs,
+      colored(new THREE.BoxGeometry(0.5, 0.3, 0.26).rotateZ(-0.8).translate(0.86, 1.38, 0), '#7a5534'),
+      colored(new THREE.SphereGeometry(0.14, 7, 5).translate(0, 2.22, 0), '#f0c8a0'),
+      colored(new THREE.BoxGeometry(0.04, 0.04, 2.2).rotateY(0.1).translate(0.5, 1.8, 0.3).rotateY(Math.PI / 2), '#9a8f84'),
+    ])!, 2500);
+    // Katapultti: B = puurunko, pyörät ja varsi, A = pieni lippu.
+    const wheels = [[-0.8, -0.65], [-0.8, 0.65], [0.8, -0.65], [0.8, 0.65]].map(([x, z]) => colored(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 10).rotateX(Math.PI / 2).translate(x, 0.42, z), '#3e2c1c'));
+    mk('siegeB', mergeGeometries([
+      colored(new THREE.BoxGeometry(2.2, 0.35, 1.2).translate(0, 0.75, 0), '#8b6239'), ...wheels,
+      colored(new THREE.BoxGeometry(0.18, 1.2, 0.18).translate(0.2, 1.4, 0), '#8b6239'),
+      colored(new THREE.BoxGeometry(2.4, 0.14, 0.14).rotateZ(0.6).translate(-0.3, 1.9, 0), '#6d4c2c'),
+      colored(new THREE.SphereGeometry(0.3, 6, 4).translate(-1.25, 2.55, 0), '#77736d'),
+    ])!, 400);
+    mk('siegeA', colored(new THREE.BoxGeometry(0.04, 0.45, 0.6).translate(0.95, 2.05, 0.3), '#ffffff'), 400);
+    // Lentäjä (ampiainen; lohikäärme isompana): B = keho ja siivet, A = värijuova.
+    mk('flyB', mergeGeometries([
+      colored(new THREE.SphereGeometry(0.32, 8, 6).scale(1.6, 0.8, 0.8), '#e3b52b'),
+      colored(new THREE.SphereGeometry(0.2, 7, 5).translate(0.55, 0.05, 0), '#3a2f1c'),
+      colored(new THREE.BoxGeometry(0.5, 0.02, 1.3).translate(0, 0.25, 0), '#eef4ff'),
+    ])!, 2500);
+    mk('flyA', colored(new THREE.CylinderGeometry(0.27, 0.27, 0.16, 8).rotateZ(Math.PI / 2).translate(-0.25, 0, 0), '#ffffff'), 2500);
+    // Kilpi: ohut levy, väri valtakunnan.
+    mk('shield', colored(new THREE.BoxGeometry(0.06, 0.82, 0.62), '#ffffff'));
+    // Varjo lentäjille.
+    const shadowMat = new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.22, depthWrite: false });
+    this.parts.shade = new Part(new THREE.CircleGeometry(0.7, 10).rotateX(-Math.PI / 2), shadowMat, 2500, this.scene, false);
+  }
+
+  /** Moottorin uusi tilanne: joukot liukuvat uusiin paikkoihin askeleen keston aikana. */
+  setSquads(list: SquadSprite[], stepSeconds: number): void {
+    const now = performance.now(), seen = new Set<number>(), dur = Math.max(60, stepSeconds * 1000);
+    for (const sp of list) {
+      seen.add(sp.id);
+      let s = this.squads.get(sp.id);
+      if (!s) {
+        s = { sp, fx: sp.x, fy: sp.y, fhd: sp.hd, tx: sp.x, ty: sp.y, thd: sp.hd, t0: now, dur, x: sp.x, y: sp.y, hd: sp.hd, speed: 0 };
+        this.squads.set(sp.id, s);
+        continue;
+      }
+      s.sp = sp;
+      const jump = Math.hypot(sp.x - s.x, sp.y - s.y);
+      s.fx = jump > SNAP ? sp.x : s.x;
+      s.fy = jump > SNAP ? sp.y : s.y;
+      s.fhd = s.hd;
+      s.tx = sp.x; s.ty = sp.y; s.thd = sp.hd;
+      s.speed = jump > SNAP ? 0 : jump / (dur / 1000);
+      s.t0 = now; s.dur = dur;
+    }
+    for (const id of this.squads.keys()) if (!seen.has(id)) {
+      this.squads.delete(id);
+      const f = this.far.get(id);
+      if (f) { this.pieces.remove(f); this.far.delete(id); }
+    }
+  }
+
+  private drawSquads(now: number, camDist: number): void {
+    for (const p of Object.values(this.parts)) p.count = 0;
+    const m = new THREE.Matrix4(), sm = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const pos = new THREE.Vector3(), scl = new THREE.Vector3(), team = new THREE.Color(), tint = new THREE.Color(), white = new THREE.Color(1, 1, 1);
+    const t = now / 1000, showFar = camDist > FAR;
+    for (const [id, s] of this.squads) {
+      const k = Math.min(1, (now - s.t0) / s.dur);
+      s.x = s.fx + (s.tx - s.fx) * k;
+      s.y = s.fy + (s.ty - s.fy) * k;
+      s.hd = lerpAngle(s.fhd, s.thd, Math.min(1, k * 1.6));
+      if (k >= 1) s.speed = 0;
+      const sp = s.sp, kind = sp.kind, look = LOOKS[kind], body = BODY[kind];
+      const count = drawnCount(kind, sp.n, sp.max);
+      team.set(sp.color);
+      if (sp.selected) team.lerp(white, 0.4);
+      tint.set(TINT[kind] ?? '#ffffff');
+      const slots = this.slots(sp.formation, count), gap = SPACING * look.spacing;
+      const F = { x: Math.cos(s.hd), y: Math.sin(s.hd) }, R = { x: Math.sin(s.hd), y: -Math.cos(s.hd) };
+      const size = FIG * look.size * (EXTRA[kind] ?? 1), lift = FLY_HEIGHT[kind] ?? 0;
+      q.setFromAxisAngle(up, s.hd);
+      for (let i = 0; i < count; i++) {
+        const f = slots[i * 3], r = slots[i * 3 + 1], code = slots[i * 3 + 2], ph = hash(id * 31 + i) * 6.28;
+        let x = s.x + (F.x * f + R.x * r) * gap, y = s.y + (F.y * f + R.y * r) * gap, bob = 0;
+        if (sp.fighting) { const l = Math.sin(t * 9 + ph) * 0.35 * FIG; x += F.x * l; y += F.y * l; }
+        else if (s.speed > 0.3) bob = Math.abs(Math.sin(t * look.stride * 3.2 + ph)) * 0.12 * size;
+        const ground = this.heightAt(x, y);
+        pos.set(x, ground + bob + (lift ? lift + Math.sin(t * 2 + ph) * 1.2 : 0), -y);
+        scl.setScalar(size);
+        m.compose(pos, q, scl);
+        if (body === 'foot') {
+          this.parts.footA.add(m, team);
+          this.parts.footB.add(m, tint);
+          if (look.shield && code) this.parts.shield.add(sm.multiplyMatrices(m, SHIELD[code] ?? SHIELD[SH_SIDE]), team);
+        } else if (body === 'horse') {
+          this.parts.horseA.add(m, team);
+          this.parts.horseB.add(m, tint);
+        } else if (body === 'siege') {
+          this.parts.siegeB.add(m, white);
+          this.parts.siegeA.add(m, team);
+        } else {
+          this.parts.flyB.add(m, tint);
+          this.parts.flyA.add(m, team);
+          pos.set(x, ground + 0.15, -y);
+          scl.setScalar(size * (kind === 'dragon' ? 1.2 : 0.9));
+          this.parts.shade.add(m.compose(pos, q, scl), white);
+        }
+      }
+      // Kaukaa joukot erottuvat kuvakkeina; komentaja aina.
+      const wantIcon = showFar || kind === 'commander';
+      let icon = this.far.get(id);
+      if (wantIcon) {
+        if (!icon) {
+          icon = new THREE.Sprite(this.spriteMat(`sq|${sp.icon}|${sp.color}|${kind === 'commander' ? 1 : 0}`, () => iconCanvas(sp.icon, sp.color, kind === 'commander')));
+          icon.renderOrder = 10;
+          icon.center.set(0.5, 0);
+          this.far.set(id, icon);
+          this.pieces.add(icon);
+        }
+        const sz = kind === 'commander' ? 0.055 : 0.032;
+        icon.scale.set(sz, sz, 1);
+        icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + size * 2.4, -s.y);
+        icon.visible = true;
+      } else if (icon) icon.visible = false;
+    }
+    for (const p of Object.values(this.parts)) p.flush();
+  }
+
+  private slots(form: SquadSprite['formation'], count: number): Float32Array {
+    const key = `${form}|${count}`;
+    let s = this.slotCache.get(key);
+    if (!s) { s = formationSlots(form, count); this.slotCache.set(key, s); }
+    return s;
+  }
+
+  /** Lähin joukko näytön pisteessä (moottorin id), tai null. */
+  hitSquad(at: Pt, maxPx = 26): number | null {
+    let best: number | null = null, bd = maxPx;
+    for (const [id, s] of this.squads) {
+      const p = this.project({ x: s.x, y: s.y }, (FLY_HEIGHT[s.sp.kind] ?? 0) + 2);
+      if (!p) continue;
+      const d = Math.hypot(p.x - at.x, p.y - at.y);
+      if (d < bd) { bd = d; best = id; }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Rakennukset, kohteet, alueet
+  // ---------------------------------------------------------------------------------------------
+
+  /** Rakennukset, kohteet ja renkaat moottorin tilasta (noin 4 kertaa sekunnissa riittää). */
+  sync(g: Game, o: Sync): void {
+    const s = g.s, seen = new Set<number>();
+    for (const b of s.buildings) {
+      seen.add(b.id);
+      const d = BUILDINGS[b.type], color = b.side >= 0 ? g.f(b.side).color : MONSTER_COLOR;
+      const hp = Math.max(0, b.hp / g.maxHpOf(b)), wip = b.left > 0, prog = wip ? 1 - b.left / d.time : hp;
+      const lvl = b.type === 'castle' ? g.f(b.side).castleLevel : b.lvl;
+      let v = this.buildings.get(b.id);
+      if (!v) {
+        const { group, height } = buildingModel(b.type, color, (c) => this.lambert(c));
+        group.position.set(b.x, this.heightAt(b.x, b.y), -b.y);
+        group.rotation.y = hash(b.id * 7) * 0.6 - 0.3;
+        group.traverse((ch) => { ch.castShadow = this.shadows; ch.receiveShadow = this.shadows; });
+        const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
+        label.center.set(0.5, 0);
+        label.renderOrder = 11;
+        this.pieces.add(group, label);
+        v = { group, label, key: '', type: b.type, height };
+        this.buildings.set(b.id, v);
+      }
+      const key = `${Math.round(prog * 30)}|${wip ? 1 : 0}|${lvl}|${hp < 0.995 ? 1 : 0}`;
+      if (v.key !== key) {
+        v.key = key;
+        v.group.scale.set(1, wip ? 0.2 + 0.8 * prog : 1, 1);
+        const mat = v.label.material as THREE.SpriteMaterial;
+        mat.map?.dispose();
+        mat.map = new THREE.CanvasTexture(buildingLabel(d.icon, color, wip, prog, hp < 0.995 || wip ? prog : -1, lvl));
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        mat.needsUpdate = true;
+        const sz = b.type === 'castle' ? 0.06 : 0.042;
+        v.label.scale.set(sz, sz * 1.25, 1);
+      }
+      v.label.position.set(b.x, v.group.position.y + v.height * v.group.scale.y + 6, -b.y);
+    }
+    for (const [id, v] of this.buildings) if (!seen.has(id)) {
+      this.pieces.remove(v.group, v.label);
+      (v.label.material as THREE.SpriteMaterial).map?.dispose();
+      this.buildings.delete(id);
+      this.puff({ x: v.group.position.x, y: -v.group.position.z }, '#7d6b58', 14);
+    }
+    for (const site of s.sites) this.site(g, site);
+    this.syncRings(g, o);
+    this.syncFlags(o.fid !== null ? g.f(o.fid).orders : null);
+  }
+
+  private site(g: Game, site: Game['s']['sites'][number]): void {
+    let v = this.sites.get(site.id);
+    const owner = site.owner >= 0 ? g.f(site.owner).color : '#d8c59a';
+    const guards = g.s.units.reduce((n, u) => n + (u.guard === site.id ? 1 : 0), 0);
+    if (!v) {
+      const group = new THREE.Group();
+      let spin: THREE.Object3D | null = null;
+      if (site.kind === 'mana') {
+        spin = new THREE.Mesh(new THREE.OctahedronGeometry(2.6), new THREE.MeshStandardMaterial({ color: '#7fb4ff', emissive: '#3a66ff', emissiveIntensity: 0.8, roughness: 0.2, flatShading: true }));
+        spin.position.y = 5;
+        spin.scale.y = 1.6;
+        group.add(spin, new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.4, 1.2, 8), this.lambert('#8e8a83')));
+      } else if (site.kind === 'gold') {
+        for (let k = 0; k < 5; k++) {
+          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4 + hash(site.id * 5 + k)), new THREE.MeshStandardMaterial({ color: '#e0b43a', metalness: 0.6, roughness: 0.35, flatShading: true }));
+          r.position.set(Math.cos(k * 1.3) * 2.4, 0.8, Math.sin(k * 1.3) * 2.4);
+          group.add(r);
+        }
+      } else {
+        const chest = new THREE.Group();
+        chest.add(new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 2.2).translate(0, 0.9, 0), this.lambert('#7a4b25')));
+        chest.add(new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 3.2, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).translate(0, 1.8, 0), this.lambert('#d4a531')));
+        group.add(chest);
+        spin = chest;
+      }
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(7, 0.45, 6, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: owner }));
+      ring.position.y = 0.4;
+      group.add(ring);
+      group.position.set(site.x, this.heightAt(site.x, site.y), -site.y);
+      group.traverse((ch) => { ch.castShadow = this.shadows; });
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
+      label.center.set(0.5, 0);
+      label.renderOrder = 11;
+      label.position.set(site.x, group.position.y + 11, -site.y);
+      this.pieces.add(group, label);
+      v = { group, label, ring, key: '', spin };
+      this.sites.set(site.id, v);
+    }
+    const key = `${owner}|${guards}|${site.taken ? 1 : 0}`;
+    if (v.key === key) return;
+    v.key = key;
+    (v.ring.material as THREE.MeshBasicMaterial).color.set(owner);
+    if (site.taken && site.kind === 'treasure' && v.spin) v.spin.visible = false;
+    const mat = v.label.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.map = new THREE.CanvasTexture(siteLabel(SITES[site.kind].icon, guards && !site.taken ? `⚔️${guards}` : '', site.taken));
+    mat.map.colorSpace = THREE.SRGBColorSpace;
+    mat.needsUpdate = true;
+    v.label.scale.set(0.042, 0.0525, 1);
+  }
+
+  private syncRings(g: Game, o: Sync): void {
+    const list = g.s.buildings.filter((b) => (b.type === 'castle' || b.type === 'village') && (o.fid === null || b.side === o.fid));
+    const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',');
+    if (key !== this.ringKey) {
+      this.ringKey = key;
+      for (const r of [...this.rings.children]) { this.rings.remove(r); disposeDeep(r); }
+      for (const b of list) this.rings.add(this.ring(b, RULES.territory, g.f(b.side).color, o.placing ? 0.9 : 0.4));
+    }
+    const f = o.fid !== null ? g.f(o.fid) : null;
+    const show = (cur: THREE.Line | null, r: number, color: string): THREE.Line | null => {
+      if (cur) { this.pieces.remove(cur); disposeDeep(cur); }
+      if (!f || r <= 0) return null;
+      const line = this.ring(f.commander, r, color, 0.95);
+      this.pieces.add(line);
+      return line;
+    };
+    this.range = show(this.range, f && o.showRange && !f.commander.down && g.s.phase !== 'over' ? g.buildRange(f.id) : 0, '#ffd91a');
+    this.spell = show(this.spell, o.spellRange, '#c77dff');
+  }
+
+  /** Maaston myötäinen rengas. */
+  private ring(c: Vec2, r: number, color: string, opacity: number): THREE.Line {
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k <= 72; k++) {
+      const a = (k / 72) * Math.PI * 2, x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r;
+      pts.push(new THREE.Vector3(x, this.heightAt(x, y) + 0.8, -y));
+    }
+    return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+  }
+
+  private syncFlags(orders: Record<string, Order> | null): void {
+    const want = new Map<string, Vec2>();
+    if (orders) for (const o of Object.values(orders)) if (o.type === 'move') want.set(`${Math.round(o.x)},${Math.round(o.y)}`, o);
+    for (const [k, f] of this.flags) if (!want.has(k)) { this.pieces.remove(f); this.flags.delete(k); }
+    for (const [k, p] of want) {
+      if (this.flags.has(k)) continue;
+      const s = new THREE.Sprite(this.spriteMat('flag', () => emojiCanvas('📍')));
+      s.center.set(0.5, 0);
+      s.scale.set(0.05, 0.05, 1);
+      s.renderOrder = 12;
+      s.position.set(p.x, this.heightAt(p.x, p.y), -p.y);
+      this.flags.set(k, s);
+      this.pieces.add(s);
+    }
+  }
+
+  /** Rakennuksen haamu kursorin kohdalla (null = pois). */
+  setGhost(type: BuildingType | null, p: Vec2 | null, ok: boolean): void {
+    if (!type || !p) {
+      if (this.ghost) { this.pieces.remove(this.ghost.group); disposeDeep(this.ghost.group); this.ghost = null; }
+      return;
+    }
+    if (!this.ghost || this.ghost.type !== type || this.ghost.ok !== ok) {
+      this.setGhost(null, null, ok);
+      const mat = new THREE.MeshLambertMaterial({ color: ok ? '#4ade80' : '#f87171', transparent: true, opacity: 0.55, depthWrite: false });
+      const { group } = buildingModel(type, ok ? '#4ade80' : '#f87171', () => mat);
+      this.ghost = { group, type, ok };
+      this.pieces.add(group);
+    }
+    this.ghost.group.position.set(p.x, this.heightAt(p.x, p.y), -p.y);
+  }
+
+  /** Pelaajan paikka ennen linnaa (komentajaa ei vielä ole joukkojen joukossa). */
+  setPlayer(p: Vec2 | null): void {
+    if (!p) { if (this.player) this.player.visible = false; return; }
+    if (!this.player) {
+      this.player = new THREE.Sprite(this.spriteMat('player', () => emojiCanvas('🧍')));
+      this.player.center.set(0.5, 0);
+      this.player.scale.set(0.07, 0.07, 1);
+      this.player.renderOrder = 12;
+      this.pieces.add(this.player);
+    }
+    this.player.visible = true;
+    this.player.position.set(p.x, this.heightAt(p.x, p.y), -p.y);
+  }
+
+  /** Kaikki pelin kappaleet pois (uusi peli); maasto jää. */
+  clearPieces(): void {
+    for (const v of this.buildings.values()) { this.pieces.remove(v.group, v.label); (v.label.material as THREE.SpriteMaterial).map?.dispose(); }
+    for (const v of this.sites.values()) { this.pieces.remove(v.group, v.label); (v.label.material as THREE.SpriteMaterial).map?.dispose(); disposeDeep(v.group); }
+    for (const f of this.flags.values()) this.pieces.remove(f);
+    for (const f of this.far.values()) this.pieces.remove(f);
+    for (const r of [...this.rings.children]) { this.rings.remove(r); disposeDeep(r); }
+    for (const e of this.effects) this.fxGroup.remove(e.obj);
+    this.buildings.clear(); this.sites.clear(); this.flags.clear(); this.far.clear(); this.squads.clear();
+    this.effects = [];
+    this.ringKey = '';
+    this.range = this.spell = null;
+    this.setGhost(null, null, false);
+  }
+
+  /** Mistä ääniä kuunnellaan: katsottu kohta ja kuuloetäisyys kameran etäisyyden mukaan. */
+  listener(): { p: Vec2; r: number } {
+    const t = this.controls.target, d = this.camera.position.distanceTo(t);
+    return { p: { x: t.x, y: -t.z }, r: Math.max(120, Math.min(900, d * 0.9)) };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Efektit
+  // ---------------------------------------------------------------------------------------------
+
+  pushFx(list: Fx[]): void {
+    for (const e of list) {
+      if (e.kind === 'shot' && e.from) this.shot(e);
+      else if (e.kind === 'hit' && e.big) this.flash(e, '#ffcf6b', 7);
+      else if (e.kind === 'die') this.puff(e, '#6e655b', 8);
+      else if (e.kind === 'spell') this.spellFx(e);
+      else if (e.kind === 'build') this.puff(e, '#b9a27f', 10);
+      else if (e.kind === 'capture' || e.kind === 'level' || e.kind === 'treasure') this.flash(e, e.color ?? '#ffe066', 9);
+    }
+    if (this.effects.length > 400) for (const fx of this.effects.splice(0, this.effects.length - 400)) { this.fxGroup.remove(fx.obj); }
+  }
+
+  private shot(e: Fx): void {
+    const from = e.from!, dist = Math.hypot(e.x - from.x, e.y - from.y), dur = Math.max(0.15, flightTime(e.weapon, dist)) * 1000;
+    const boulder = e.weapon === 'boulder', magic = e.weapon === 'magic' || e.weapon === 'fire';
+    const color = e.weapon === 'fire' ? '#ff7a1a' : magic ? e.color ?? '#c77dff' : boulder ? '#77736d' : '#3b2f22';
+    const geo = boulder ? SPHERE : magic ? SPHERE : ARROW;
+    const obj = new THREE.Mesh(geo, magic ? this.basic(color) : this.lambert(color));
+    obj.scale.setScalar(boulder ? 1.1 : magic ? 0.9 : 1);
+    const arc = boulder ? dist * 0.35 : magic ? dist * 0.05 : dist * 0.16;
+    const y0 = this.heightAt(from.x, from.y) + 3, y1 = this.heightAt(e.x, e.y) + 1.5, t0 = performance.now();
+    const prev = new THREE.Vector3();
+    this.fxGroup.add(obj);
+    this.effects.push({
+      obj,
+      update: (t) => {
+        const k = (t - t0) / dur;
+        if (k >= 1) { if (boulder) this.puff(e, '#8a7a66', 9); else if (magic) this.flash(e, color, 4); return false; }
+        prev.copy(obj.position);
+        const x = from.x + (e.x - from.x) * k, y = from.y + (e.y - from.y) * k;
+        obj.position.set(x, y0 + (y1 - y0) * k + Math.sin(k * Math.PI) * arc, -y);
+        if (!boulder && !magic && k > 0) obj.lookAt(prev.negate().add(obj.position).add(obj.position));
+        return true;
+      },
+    });
+  }
+
+  private flash(p: Vec2, color: string, r: number): void {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow(), color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    s.position.set(p.x, this.heightAt(p.x, p.y) + 3, -p.y);
+    const t0 = performance.now();
+    this.fxGroup.add(s);
+    this.effects.push({
+      obj: s,
+      update: (t) => {
+        const k = (t - t0) / 450;
+        if (k >= 1) { s.material.dispose(); return false; }
+        s.scale.setScalar(r * (0.5 + k * 1.5));
+        s.material.opacity = 1 - k;
+        return true;
+      },
+    });
+  }
+
+  private puff(p: Vec2, color: string, r: number): void {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow(), color, transparent: true, depthWrite: false, opacity: 0.7 }));
+    const t0 = performance.now(), y = this.heightAt(p.x, p.y);
+    s.position.set(p.x, y + 2, -p.y);
+    this.fxGroup.add(s);
+    this.effects.push({
+      obj: s,
+      update: (t) => {
+        const k = (t - t0) / 1100;
+        if (k >= 1) { s.material.dispose(); return false; }
+        s.scale.setScalar(r * (0.6 + k * 1.6));
+        s.position.y = y + 2 + k * 6;
+        s.material.opacity = 0.7 * (1 - k);
+        return true;
+      },
+    });
+  }
+
+  private spellFx(e: Fx): void {
+    const sp = e.spell ?? '', r = e.r ?? 10;
+    const color = /fire|meteor/.test(sp) ? '#ff7a1a' : /heal/.test(sp) ? '#5cf08a' : /lightning|storm/.test(sp) ? '#9fd8ff' : /haste/.test(sp) ? '#ffe066' : e.color ?? '#c77dff';
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    const y = this.heightAt(e.x, e.y);
+    ring.position.set(e.x, y + 1, -e.y);
+    const t0 = performance.now(), fall = /fire|meteor/.test(sp) ? FIREBALL_FALL * 1000 : 0;
+    let ball: THREE.Mesh | null = null;
+    if (fall) {
+      ball = new THREE.Mesh(SPHERE, this.basic(color));
+      ball.scale.setScalar(sp === 'meteor' ? 4 : 2.2);
+      this.fxGroup.add(ball);
+    }
+    this.fxGroup.add(ring);
+    ring.visible = !fall;
+    this.effects.push({
+      obj: ring,
+      update: (t) => {
+        const ms = t - t0;
+        if (ball) {
+          const k = Math.min(1, ms / fall);
+          ball.position.set(e.x - 30 * (1 - k), y + 80 * (1 - k), -e.y);
+          if (k >= 1) { this.fxGroup.remove(ball); ball = null; ring.visible = true; this.flash(e, color, r * 1.6); }
+          return true;
+        }
+        const k = (ms - fall) / 800;
+        if (k >= 1) { ring.geometry.dispose(); (ring.material as THREE.Material).dispose(); return false; }
+        ring.scale.setScalar(Math.max(0.1, r * (0.3 + k)));
+        (ring.material as THREE.MeshBasicMaterial).opacity = 1 - k;
+        return true;
+      },
+    });
+  }
+
+  private glow(): THREE.Texture {
+    return this.texture('glow', () => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const ctx = c.getContext('2d')!, gr = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.4, 'rgba(255,255,255,0.6)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = gr;
+      ctx.fillRect(0, 0, 64, 64);
+      return c;
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Kamera, piirto, osoitin
+  // ---------------------------------------------------------------------------------------------
+
+  /** Kamera katsomaan pistettä (etäisyys säilyy, ellei annettu). */
+  focus(p: Vec2, dist?: number): void {
+    const target = new THREE.Vector3(p.x, this.heightAt(p.x, p.y), -p.y);
+    const off = this.camera.position.clone().sub(this.controls.target);
+    if (dist) off.setLength(dist);
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).add(off);
+    this.controls.update();
+  }
+
+  /** Paikallinen piste näytön pisteeksi (canvasin koordinaatit), tai null jos kameran takana. */
+  project(p: Vec2, lift = 2): Pt | null {
+    const v = new THREE.Vector3(p.x, this.heightAt(p.x, p.y) + lift, -p.y).project(this.camera);
+    if (v.z > 1) return null;
+    const r = this.canvas.getBoundingClientRect();
+    return { x: ((v.x + 1) / 2) * r.width, y: ((1 - v.y) / 2) * r.height };
+  }
+
+  /** Näytön piste maastoon. */
+  pick(at: Pt): Vec2 | null {
+    if (!this.terrain) return null;
+    const r = this.canvas.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2((at.x / r.width) * 2 - 1, -(at.y / r.height) * 2 + 1), this.camera);
+    const hit = this.ray.intersectObject(this.terrain, false)[0];
+    return hit ? { x: hit.point.x, y: -hit.point.z } : null;
+  }
+
+  render(): void {
+    if (this.disposed) return;
+    const now = performance.now();
+    this.controls.update();
+    const camDist = this.camera.position.distanceTo(this.controls.target);
+    this.drawSquads(now, camDist);
+    this.effects = this.effects.filter((e) => {
+      const alive = e.update(now);
+      if (!alive) this.fxGroup.remove(e.obj);
+      return alive;
+    });
+    for (const v of this.sites.values()) if (v.spin && v.spin.visible) v.spin.rotation.y = now / 1400;
+    // Varjokamera seuraa katsottua kohtaa, jotta varjot pysyvät tarkkoina lähellä.
+    const t = this.controls.target;
+    this.sun.position.set(t.x - 500, t.y + 700, t.z + 300);
+    this.sun.target.position.copy(t);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private clampTarget(): void {
+    const t = this.controls.target, h = this.size / 2 || 500;
+    const x = Math.max(-h, Math.min(h, t.x)), z = Math.max(-h, Math.min(h, t.z));
+    if (x !== t.x || z !== t.z) {
+      const dx = x - t.x, dz = z - t.z;
+      t.x = x; t.z = z;
+      this.camera.position.x += dx;
+      this.camera.position.z += dz;
+    }
+  }
+
+  private fit(): void {
+    const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private bindPointer(): void {
+    const c = this.canvas, local = (e: MouseEvent): Pt => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => { this.down = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button }; });
+    c.addEventListener('pointerup', (e) => {
+      const d = this.down;
+      this.down = null;
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
+      const at = local(e), p = this.pick(at);
+      if (!p) return;
+      if (d.button === 2) this.onRight?.(p, e.shiftKey);
+      else if (d.button === 0) this.onClick?.(p, at);
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse' || this.down) return;
+      const at = local(e);
+      this.onHover?.(this.pick(at), at);
+    });
+    c.addEventListener('pointerleave', (e) => this.onHover?.(null, local(e)));
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.resize.disconnect();
+    this.controls.dispose();
+    this.clearWorld();
+    disposeDeep(this.scene);
+    for (const t of this.textures.values()) t.dispose();
+    this.renderer.dispose();
+    this.canvas.remove();
+  }
+
+  // ---------- Materiaalit ja tekstuurit ----------
+
+  private lambert(color: string): THREE.Material {
+    const key = `l${color}`;
+    let m = this.mats.get(key);
+    if (!m) { m = new THREE.MeshLambertMaterial({ color, flatShading: true }); this.mats.set(key, m); }
+    return m;
+  }
+
+  private basic(color: string): THREE.Material {
+    const key = `b${color}`;
+    let m = this.mats.get(key);
+    if (!m) { m = new THREE.MeshBasicMaterial({ color }); this.mats.set(key, m); }
+    return m;
+  }
+
+  private texture(key: string, make: () => HTMLCanvasElement): THREE.Texture {
+    let t = this.textures.get(key);
+    if (!t) {
+      t = new THREE.CanvasTexture(make());
+      t.colorSpace = THREE.SRGBColorSpace;
+      this.textures.set(key, t);
+    }
+    return t;
+  }
+
+  private spriteMat(key: string, make: () => HTMLCanvasElement): THREE.SpriteMaterial {
+    const k = `s${key}`;
+    let m = this.mats.get(k) as THREE.SpriteMaterial | undefined;
+    if (!m) {
+      m = new THREE.SpriteMaterial({ map: this.texture(key, make), depthTest: false, transparent: true, sizeAttenuation: false });
+      this.mats.set(k, m);
+    }
+    return m;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Apufunktiot
+// ---------------------------------------------------------------------------------------------
+
+const ARROW = new THREE.CylinderGeometry(0.06, 0.06, 2.2, 4).rotateX(Math.PI / 2);
+const SPHERE = new THREE.SphereGeometry(0.7, 8, 6);
+
+/** Kilven paikka hahmon suhteen muodostelman koodin mukaan (hahmon +X = eteen, +Z = oikealle). */
+const SHIELD: Record<number, THREE.Matrix4> = (() => {
+  const mk = (x: number, y: number, z: number, ry: number, rz: number, s = 1) => new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, rz)), new THREE.Vector3(s, s, s));
+  return {
+    [SH_SIDE]: mk(0.12, 0.95, -0.3, 0.5, 0),
+    [SH_FRONT]: mk(0.36, 0.9, 0, 0, 0, 1.15),
+    [SH_ROOF]: mk(0, 1.85, 0, 0, Math.PI / 2, 1.2),
+    [SH_LEFT]: mk(0, 0.9, -0.34, Math.PI / 2, 0, 1.1),
+    [SH_RIGHT]: mk(0, 0.9, 0.34, Math.PI / 2, 0, 1.1),
+    [SH_BACK]: mk(-0.32, 0.9, 0, 0, 0, 1.1),
+  };
+})();
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+/** Väritetty kopio geometriasta (vertex colors), jotta osat voi yhdistää yhdeksi instanssimuodoksi. */
+function colored(geo: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const c = new THREE.Color(color), n = g.attributes.position.count, arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/** 3×3 keskiarvo (korkeusmallin puusto ja kohina pois). */
+function blur(n: number, v: Float32Array): Float32Array {
+  const out = new Float32Array(v.length);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let s = 0, k = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= n || yy >= n) continue;
+      s += v[yy * n + xx]; k++;
+    }
+    out[y * n + x] = s / k;
+  }
+  return out;
+}
+
+/** Maaston väripinta ruudukosta: pehmeät rajat ja hieman kohinaa, pohjoinen ylhäällä. */
+function terrainCanvas(grid: Grid): HTMLCanvasElement {
+  const n = grid.n, small = document.createElement('canvas');
+  small.width = small.height = n;
+  const sctx = small.getContext('2d')!, img = sctx.createImageData(n, n);
+  grid.cells.forEach((type, i) => {
+    const o = ((n - 1 - Math.floor(i / n)) * n + (i % n)) * 4, c = PALETTE[type] ?? PALETTE[T.OPEN], v = 0.94 + hash(i) * 0.12;
+    img.data.set([c[0] * v, c[1] * v, c[2] * v, 255], o);
+  });
+  sctx.putImageData(img, 0, 0);
+  const W = Math.min(2048, n * 12), big = document.createElement('canvas');
+  big.width = big.height = W;
+  const ctx = big.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, 0, 0, W, W);
+  // Tiet ja polut terävinä viivoina pehmeän pohjan päälle.
+  const px = W / n;
+  grid.cells.forEach((type, i) => {
+    if (type !== T.ROAD && type !== T.PATH) return;
+    const c = PALETTE[type], cx = (i % n + 0.5) * px, cy = (n - 1 - Math.floor(i / n) + 0.5) * px;
+    ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, px * (type === T.ROAD ? 0.42 : 0.3), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  // Kohina: ruohotupsuja ja varjoja.
+  for (let k = 0; k < W * W / 90; k++) {
+    const x = hash(k * 2 + 1) * W, y = hash(k * 2 + 7) * W, light = hash(k * 3 + 5) > 0.5;
+    ctx.fillStyle = light ? 'rgba(255,255,240,0.06)' : 'rgba(20,30,10,0.07)';
+    ctx.fillRect(x, y, 2 + hash(k) * 3, 2 + hash(k + 9) * 3);
+  }
+  return big;
+}
+
+const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",system-ui,sans-serif';
+
+function emojiCanvas(icon: string): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 96;
+  const ctx = c.getContext('2d')!;
+  ctx.font = `72px ${EMOJI_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(icon, 48, 84);
+  return c;
+}
+
+/** Joukon kuvake kaukaa: valtakunnan värinen pyöreä merkki. */
+function iconCanvas(icon: string, color: string, big: boolean): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 96;
+  const ctx = c.getContext('2d')!;
+  ctx.beginPath();
+  ctx.arc(48, 46, 40, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,248,230,0.92)';
+  ctx.fill();
+  ctx.lineWidth = big ? 9 : 7;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.font = `48px ${EMOJI_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(icon, 48, 50);
+  return c;
+}
+
+function buildingLabel(icon: string, color: string, wip: boolean, prog: number, bar: number, lvl: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 120;
+  const ctx = c.getContext('2d')!;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 80, 80, 18);
+  ctx.fillStyle = wip ? 'rgba(255,240,200,0.75)' : 'rgba(255,248,230,0.92)';
+  ctx.fill();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.font = `50px ${EMOJI_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.globalAlpha = wip ? 0.6 : 1;
+  ctx.fillText(icon, 48, 52);
+  ctx.globalAlpha = 1;
+  if (lvl > 1) {
+    ctx.beginPath();
+    ctx.arc(80, 14, 13, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd166';
+    ctx.fill();
+    ctx.fillStyle = '#2a1c0e';
+    ctx.font = 'bold 18px system-ui,sans-serif';
+    ctx.fillText(String(lvl), 80, 15);
+  }
+  if (bar >= 0) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(10, 98, 76, 14);
+    ctx.fillStyle = wip ? '#ffd166' : prog > 0.5 ? '#43d15c' : prog > 0.25 ? '#ffb020' : '#ff4b3e';
+    ctx.fillRect(12, 100, 72 * Math.max(0, Math.min(1, prog)), 10);
+  }
+  return c;
+}
+
+function siteLabel(icon: string, extra: string, taken?: boolean): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 120;
+  const ctx = c.getContext('2d')!;
+  ctx.globalAlpha = taken ? 0.45 : 1;
+  ctx.font = `60px ${EMOJI_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(icon, 48, 48);
+  if (extra) {
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.beginPath();
+    ctx.roundRect(10, 88, 76, 28, 10);
+    ctx.fill();
+    ctx.font = `20px ${EMOJI_FONT}`;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(extra, 48, 103);
+  }
+  return c;
+}
+
+/** Rakennuksen pienoismalli yksinkertaisista kappaleista; katto valtakunnan väriä. */
+function buildingModel(type: BuildingType, color: string, mat: (c: string) => THREE.Material): { group: THREE.Group; height: number } {
+  const g = new THREE.Group(), stone = mat('#b8ab93'), wood = mat('#8b5a2b'), roof = mat(color), dark = mat('#3b3530');
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, ry = 0) => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.set(x, y, z);
+    o.rotation.y = ry;
+    g.add(o);
+    return o;
+  };
+  const house = (x: number, z: number, w: number, d: number, h: number, ry = 0) => {
+    add(new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0), stone, x, 0, z, ry);
+    add(new THREE.ConeGeometry(Math.hypot(w, d) / 2 * 1.05, h * 0.75, 4).rotateY(Math.PI / 4).scale(w / Math.max(w, d), 1, d / Math.max(w, d)).translate(0, h + h * 0.375, 0), roof, x, 0, z, ry);
+  };
+  let height = 12;
+  switch (type) {
+    case 'castle': {
+      for (const [x, z] of [[-11, -11], [11, -11], [-11, 11], [11, 11]]) {
+        add(new THREE.CylinderGeometry(2.8, 3.1, 12, 10).translate(0, 6, 0), stone, x, 0, z);
+        add(new THREE.ConeGeometry(3.6, 6, 10).translate(0, 15, 0), roof, x, 0, z);
+      }
+      for (const [x, z, ry] of [[0, -11, 0], [0, 11, 0], [-11, 0, Math.PI / 2], [11, 0, Math.PI / 2]]) add(new THREE.BoxGeometry(19, 7, 1.8).translate(0, 3.5, 0), stone, x, 0, z, ry);
+      add(new THREE.BoxGeometry(4, 5, 0.5).translate(0, 2.5, 0), dark, 0, 0, 11.7);
+      add(new THREE.BoxGeometry(10, 15, 10).translate(0, 7.5, 0), stone);
+      add(new THREE.ConeGeometry(8, 8, 4).rotateY(Math.PI / 4).translate(0, 19, 0), roof);
+      add(new THREE.CylinderGeometry(0.15, 0.15, 8).translate(0, 26, 0), wood);
+      add(new THREE.BoxGeometry(0.2, 2.2, 3.6).translate(0, 28.5, 1.8), roof);
+      height = 30;
+      break;
+    }
+    case 'village':
+      house(-5, -3, 6, 5, 3.6, 0.3);
+      house(5, -2, 5, 6, 3.2, -0.2);
+      house(0, 6, 6, 5, 3.8, 0.1);
+      add(new THREE.CylinderGeometry(1.2, 1.2, 1, 10).translate(0, 0.5, 0), stone, 0, 0, 0);
+      height = 8;
+      break;
+    case 'mages':
+      add(new THREE.CylinderGeometry(2.4, 3, 16, 10).translate(0, 8, 0), stone);
+      add(new THREE.ConeGeometry(3.4, 8, 10).translate(0, 20, 0), roof);
+      add(new THREE.OctahedronGeometry(1).translate(0, 25, 0), mat('#b48cff'));
+      height = 26;
+      break;
+    case 'barracks':
+      for (const [x, z] of [[-4, -3], [4, -3], [0, 4]]) add(new THREE.ConeGeometry(3.4, 5, 6).translate(0, 2.5, 0), roof, x, 0, z);
+      add(new THREE.CylinderGeometry(0.12, 0.12, 9).translate(0, 4.5, 0), wood, 0, 0, 0);
+      height = 9;
+      break;
+    case 'mine':
+      add(new THREE.DodecahedronGeometry(5).scale(1.3, 0.8, 1).translate(0, 2, 0), mat('#7c746a'));
+      add(new THREE.BoxGeometry(3, 3.4, 1).translate(0, 1.7, 0), dark, 0, 0, 4.6);
+      add(new THREE.BoxGeometry(4, 0.6, 1.4).translate(0, 3.6, 0), roof, 0, 0, 4.8);
+      height = 7;
+      break;
+    case 'farm':
+      house(0, 0, 7, 5, 3.5);
+      for (let k = 0; k < 4; k++) add(new THREE.BoxGeometry(12, 0.3, 1.2).translate(0, 0.15, 0), mat('#c9a94a'), 0, 0, 5 + k * 2);
+      height = 7;
+      break;
+    case 'lumber':
+      house(0, 0, 6, 5, 3.4);
+      for (let k = 0; k < 3; k++) add(new THREE.CylinderGeometry(0.5, 0.5, 5, 7).rotateX(Math.PI / 2).translate(0, 0.5 + k * 0.9, 0), wood, 5 - k * 0.5, 0, 0);
+      height = 7;
+      break;
+    case 'workshop':
+      house(0, 0, 9, 7, 4.5);
+      add(new THREE.CylinderGeometry(0.7, 0.9, 7, 6).translate(0, 3.5, 0), dark, 3, 0, -2);
+      height = 9;
+      break;
+    case 'hive':
+      add(new THREE.SphereGeometry(4, 10, 8).scale(1, 1.3, 1).translate(0, 4.5, 0), mat('#c9a14a'));
+      add(new THREE.TorusGeometry(3.6, 0.5, 6, 16).rotateX(Math.PI / 2).translate(0, 3, 0), roof);
+      add(new THREE.TorusGeometry(3.2, 0.5, 6, 16).rotateX(Math.PI / 2).translate(0, 6, 0), roof);
+      height = 10;
+      break;
+    case 'range':
+      house(-3, 0, 6, 5, 3.4);
+      add(new THREE.CylinderGeometry(2, 2, 0.4, 16).rotateX(Math.PI / 2).translate(0, 2.4, 0), mat('#f2f2f2'), 5, 0, 0);
+      add(new THREE.CylinderGeometry(0.9, 0.9, 0.5, 16).rotateX(Math.PI / 2).translate(0, 2.4, 0), mat('#d93b3b'), 5, 0, 0);
+      height = 7;
+      break;
+    case 'stable':
+      house(0, 0, 11, 5, 3.6);
+      height = 7;
+      break;
+    case 'warschool':
+      house(0, 0, 8, 8, 5);
+      add(new THREE.CylinderGeometry(0.12, 0.12, 8).translate(0, 4, 0), wood, 5, 0, 5);
+      add(new THREE.BoxGeometry(0.2, 1.6, 2.6).translate(0, 7, 1.3), roof, 5, 0, 5);
+      height = 10;
+      break;
+    default:
+      house(0, 0, 7, 6, 4);
+      height = 8;
+  }
+  return { group: g, height };
+}
+
+function disposeDeep(o: THREE.Object3D): void {
+  o.traverse((ch) => {
+    const m = ch as THREE.Mesh;
+    if (m.geometry && m.geometry !== ARROW && m.geometry !== SPHERE) m.geometry.dispose();
+  });
+}

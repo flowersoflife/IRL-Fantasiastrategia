@@ -89,7 +89,7 @@ const hudRoot = document.getElementById('hud')!;
 const hud = new Hud(hudRoot, {
   build: () => void buildTower(),
   army: () => undefined,
-  recenter: () => (bots ? fitArea() : mapView.recenter()),
+  recenter: () => { if (!campaign?.recenter()) { if (bots) fitArea(); else mapView.recenter(); } },
   setAreaHere,
   toggleTeam: () => {
     player.team = player.team === 'red' ? 'blue' : 'red';
