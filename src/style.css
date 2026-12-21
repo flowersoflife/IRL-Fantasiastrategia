@@ -242,3 +242,5 @@ canvas.w3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0
 .cv-goal i { position: absolute; inset: 3px; border-radius: 50%; border: 3px dashed var(--c); background: rgba(255,217,26,.35); animation: cv-goal-spin 4s linear infinite; }
 .cv-goal span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 18px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
 @keyframes cv-goal-spin { to { transform: rotate(360deg); } }
+.cv-grid3 { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
+.cv-area .cv-tile { min-width: 46px; }

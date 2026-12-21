@@ -1,4 +1,4 @@
-import { GameArea } from '../core/gameArea';
+import { AREA_SHAPES, GameArea, type AreaShape } from '../core/gameArea';
 
 /** Laitteelle tallennettavat asetukset (localStorage). */
 const KEYS = {
@@ -33,10 +33,10 @@ export const Storage = {
 
   /** Pelialue tallennetaan pelikohtaisesti (palvelimen kopio, jotta kartta näkyy heti avattaessa). */
   loadArea(game: string): GameArea | null {
-    const a = read<{ lat: number; lon: number; size: number }>(`${KEYS.area}.${game}`);
-    return a && Number.isFinite(a.lat) && Number.isFinite(a.lon) ? new GameArea({ lat: a.lat, lon: a.lon }, a.size || 1000) : null;
+    const a = read<{ lat: number; lon: number; size: number; shape?: AreaShape }>(`${KEYS.area}.${game}`);
+    return a && Number.isFinite(a.lat) && Number.isFinite(a.lon) ? new GameArea({ lat: a.lat, lon: a.lon }, a.size || 1000, AREA_SHAPES.includes(a.shape as AreaShape) ? a.shape : 'square') : null;
   },
-  saveArea: (game: string, a: GameArea) => write(`${KEYS.area}.${game}`, { lat: a.center.lat, lon: a.center.lon, size: a.sizeMeters }),
+  saveArea: (game: string, a: GameArea) => write(`${KEYS.area}.${game}`, { lat: a.center.lat, lon: a.center.lon, size: a.sizeMeters, shape: a.shape }),
 
   loadPlayer: () => read<{ id: string; team: string }>(KEYS.player),
   savePlayer: (p: { id: string; team: string }) => write(KEYS.player, p),

@@ -2,6 +2,7 @@
 // pelin asetukset (yksinpeli ja bottiottelu) sekä loppuruutu. Kaikki napit ovat kuvakkeita;
 // suomenkielinen nimi ja selitys tulevat vihjeenä pitkällä painalluksella.
 import { h } from '../ui/dom';
+import type { AreaShape } from '../core/gameArea';
 import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
 import {
   BUILD_MENU, BUILDINGS, CASTLE_LEVELS, FORMATION_IDS, FORMATIONS, GROUP_IDS, GROUPS, RACE_IDS, RACES, RULES, SPELL_IDS, SPELLS,
@@ -58,7 +59,11 @@ export interface Host {
   panelChanged(): void;
 }
 
-export type PanelId = 'none' | 'msg' | 'setup' | 'bots' | 'build' | 'army' | 'spells' | 'kingdom' | 'building' | 'info' | 'pick' | 'end';
+/** Uuden alueen valinnat. pos = oma paikka 3×3-ruudukossa (0 = luode, 4 = keskellä, 8 = kaakko). */
+export interface AreaCfg { size: number; shape: AreaShape; pos: number }
+export const AREA_SIZES = [600, 1000, 1500, 2000];
+
+export type PanelId = 'none' | 'msg' | 'area' | 'setup' | 'bots' | 'build' | 'army' | 'spells' | 'kingdom' | 'building' | 'info' | 'pick' | 'end';
 
 export class Panels {
   readonly sheet = h('div', { class: 'cv-sheet hidden' });
@@ -502,6 +507,26 @@ export class Panels {
       this.countRow(cfg.rivals.length, 1, 3, setCount),
       ...this.rivalRows(cfg.rivals, 1),
       h('div', { class: 'cv-tiles wide' }, found, pick, ...(this.host.desktop ? [this.tile({ key: 'start:map', icon: '🧍🗺️👆', tip: () => 'Siirry toiseen paikkaan kartalla (tietokonetila): napsauta uutta aloituspaikkaa', on: () => this.host.desktop!.chooseStart() })] : [])),
+    );
+  }
+
+  /** Uuden alueen asetukset: koko, muoto ja oma paikka alueella. Kartalla näkyy esikatselu. */
+  area(cfg: AreaCfg, change: () => void, go: () => void): void {
+    this.start();
+    const pick = <T>(key: string, icon: string, tip: string, get: () => T, val: T, set: (v: T) => void) =>
+      this.tile({ key, icon, tip: () => tip, active: () => get() === val, on: () => { set(val); change(); this.live.run(); } });
+    const sizes = AREA_SIZES.map((s) => pick(`area:size:${s}`, `${String(s / 1000).replace('.', ',')} km`, `Alue ${s} m × ${s} m`, () => cfg.size, s, (v) => { cfg.size = v; }));
+    const shapes = ([['square', '⬛', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '⚪', 'Pyöreä']] as [AreaShape, string, string][])
+      .map(([s, icon, tip]) => pick(`area:shape:${s}`, icon, tip, () => cfg.shape, s, (v) => { cfg.shape = v; }));
+    const arrows = ['↖️', '⬆️', '↗️', '⬅️', '🎯', '➡️', '↙️', '⬇️', '↘️'];
+    const where = ['luoteiskulmassa', 'pohjoisreunalla', 'koilliskulmassa', 'länsireunalla', 'keskellä', 'itäreunalla', 'lounaiskulmassa', 'etelä­reunalla', 'kaakkoiskulmassa'];
+    const spots = arrows.map((icon, k) => pick(`area:pos:${k}`, icon, `Oma paikkasi alueen ${where[k]}`, () => cfg.pos, k, (v) => { cfg.pos = v; }));
+    const goTile = this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Luo alue ja aloita uusi peli', on: go });
+    this.open('area',
+      row('📐', 'Alueen koko (isompi = enemmän kävelyä, raskaampi puhelimelle)', this.host.tips, ...sizes),
+      row('🔷', 'Alueen muoto', this.host.tips, ...shapes),
+      row('🧍', 'Missä kohtaa aluetta itse olet (vastustajat asettuvat kauemmas)', this.host.tips, h('div', { class: 'cv-grid3' }, ...spots)),
+      h('div', { class: 'cv-tiles wide' }, goTile),
     );
   }
 

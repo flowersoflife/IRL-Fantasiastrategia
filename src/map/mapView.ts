@@ -59,11 +59,10 @@ export class MapView {
 
   setArea(area: GameArea): void {
     this.areaLayer.clearLayers();
-    const [sw, ne] = area.bounds();
     const world: L.LatLngTuple[] = [[-85, -180], [-85, 180], [85, 180], [85, -180]];
-    const hole: L.LatLngTuple[] = [ll(sw), [sw.lat, ne.lon], ll(ne), [ne.lat, sw.lon]];
+    const hole = area.outline().map(ll);
     L.polygon([world, hole], { stroke: false, fillColor: '#000', fillOpacity: 0.4, interactive: false }).addTo(this.areaLayer);
-    L.rectangle([ll(sw), ll(ne)], { color: '#19f2ff', weight: 3, fill: false, interactive: false }).addTo(this.areaLayer);
+    L.polygon(hole, { color: '#19f2ff', weight: 3, fill: false, interactive: false }).addTo(this.areaLayer);
   }
 
   fitArea(area: GameArea): void {

@@ -2,12 +2,13 @@
 // Paikalliset koordinaatit ovat metrejä alueen keskeltä: x = itä, y = pohjoinen.
 
 import { fromLocalMeters, toLocalMeters, type GeoCoordinate, type Vec2 } from '../core/geo';
+import { insideShape, type AreaShape } from '../core/gameArea';
 
 export const CELL = 10;
 /** Liikkeen kerroin korkeusluokan mukaan: tasainen, kukkula, vuori. */
 export const RELIEF_SPEED = [1, 0.85, 0.6];
 
-export const T = { OPEN: 0, ROAD: 1, PATH: 2, FIELD: 3, FOREST: 4, WETLAND: 5, DITCH: 6, WATER: 7, HOUSE: 8 };
+export const T = { OPEN: 0, ROAD: 1, PATH: 2, FIELD: 3, FOREST: 4, WETLAND: 5, DITCH: 6, WATER: 7, HOUSE: 8, OUT: 9 };
 
 // speed = liikkeen kerroin (0 = ei pääse)
 // def = puolustajan lisäpuolustus lähitaistelussa, shot = lisäys kaukohyökkäyksen osumarajaan (metsä suojaa)
@@ -22,7 +23,16 @@ export const TERRAIN = [
   { name: 'oja', speed: 0.3, def: -1, shot: 0, food: 0.2, hammers: 0, color: [90, 170, 220] },
   { name: 'vesi', speed: 0, def: 0, shot: 0, food: 0.8, hammers: 0, color: [40, 100, 200] },
   { name: 'rakennus', speed: 0, def: 0, shot: 0, food: 0, hammers: 0, color: [120, 90, 80] },
+  { name: 'reuna', speed: 0, def: 0, shot: 0, food: 0, hammers: 0, color: [30, 40, 30] },
 ];
+
+/** Alueen muoto ruudukkoon: muodon ulkopuoliset ruudut reunaksi (ei kulkua, ei rakentamista). */
+export function applyShape(cells: Uint8Array, size: number, shape: AreaShape): Uint8Array {
+  if (shape === 'square') return cells;
+  const g = new Grid(size, cells);
+  for (let i = 0; i < cells.length; i++) if (!insideShape(shape, g.size, g.center(i))) cells[i] = T.OUT;
+  return cells;
+}
 
 /** OpenStreetMapin kohde Overpass-vastauksessa (out geom). */
 type Geometry = ({ lat: number; lon: number } | null)[];

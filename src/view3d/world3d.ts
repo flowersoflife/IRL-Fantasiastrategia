@@ -66,6 +66,7 @@ PALETTE[T.WETLAND] = [112, 126, 88];
 PALETTE[T.DITCH] = [86, 146, 172];
 PALETTE[T.WATER] = [58, 108, 156];
 PALETTE[T.HOUSE] = [128, 118, 106];
+PALETTE[T.OUT] = [64, 82, 60];
 
 interface SquadState {
   sp: SquadSprite;
@@ -214,7 +215,11 @@ export class World3D {
     const smooth = blur(n, blur(n, raw));
     let min = Infinity;
     for (const v of smooth) if (v < min) min = v;
-    const cellH = smooth.map((v, i) => (v - min) * EXAGGERATION - (grid.cells[i] === T.WATER ? 1.5 : 0));
+    let min2 = Infinity;
+    smooth.forEach((v, i) => { if (grid.cells[i] !== T.OUT && v < min2) min2 = v; });
+    if (isFinite(min2)) min = min2;
+    // Alueen muodon ulkopuoli (reuna) laskee pöydän tasolle, joten alue erottuu omana saarenaan.
+    const cellH = smooth.map((v, i) => grid.cells[i] === T.OUT ? -9 : (v - min) * EXAGGERATION - (grid.cells[i] === T.WATER ? 1.5 : 0));
 
     // Kulmapisteiden korkeus viereisten ruutujen keskiarvona; veden reunalla matalin, jotta ranta laskee veteen.
     const m = n + 1, corner = (this.corner = new Float32Array(m * m));
@@ -223,11 +228,12 @@ export class World3D {
       for (const [ci, cj] of [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]]) {
         if (ci < 0 || cj < 0 || ci >= n || cj >= n) continue;
         const c = cj * n + ci, h = cellH[c];
+        if (grid.cells[c] === T.OUT) continue;
         s += h; k++;
         if (h < low) low = h;
         if (grid.cells[c] === T.WATER) wet = true;
       }
-      corner[j * m + i] = wet ? low : s / k;
+      corner[j * m + i] = !k ? -9 : wet ? low : s / k;
     }
 
     const pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx: number[] = [];

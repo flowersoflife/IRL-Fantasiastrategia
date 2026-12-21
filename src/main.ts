@@ -65,7 +65,9 @@ let loc: LocationProvider;
 let heading: HeadingProvider;
 let sim: SimulatedProvider | null = null;
 if (simulated) {
-  sim = new SimulatedProvider(area?.center ?? Storage.loadSimStart() ?? DEFAULT_SIM_START);
+  // Aloitus tallennetusta paikasta, jos se on alueella (oma paikka voi olla alueen reunalla), muuten alueen keskeltä.
+  const saved = Storage.loadSimStart();
+  sim = new SimulatedProvider(saved && (!area || area.contains(saved)) ? saved : area?.center ?? saved ?? DEFAULT_SIM_START);
   if (solo) {
     // Tietokonetila: ei GPS-kohinaa eikä suodatinviivettä, sijainti päivittyy joka kuvassa.
     sim.gpsNoise = 0;
@@ -133,10 +135,11 @@ const hud = new Hud(hudRoot, {
     if (!campaign) return;
     if (sim) return campaign.desktop?.chooseStart();
     // Oikealla GPS:llä: uusi alue ympärille paikan päällä, tai kaukaa valittuna tietokonetilassa.
-    campaign.chooseStartOnMap((c) => {
+    campaign.chooseAreaOnMap((c, a) => {
       const cur = loc.current;
       const near = cur && cur.accuracy <= 50 && Math.hypot((c.lat - cur.coord.lat) * 111000, (c.lon - cur.coord.lon) * 111000 * Math.cos((c.lat * Math.PI) / 180)) < 400;
-      if (near) return createArea(c);
+      useArea(a);
+      if (near) return;
       Storage.saveSimStart(c);
       Storage.saveSim(true);
       const url = new URL(location.href);
@@ -189,7 +192,10 @@ function applyArea(a: GameArea, store = true) {
 
 /** Asettaa pelialueen ja jakaa sen kaikille saman pelin pelaajille. */
 function createArea(center: GameArea['center']) {
-  const a = new GameArea(center, 1000);
+  useArea(new GameArea(center, 1000));
+}
+
+function useArea(a: GameArea) {
   applyArea(a);
   sync.publishArea(a.center, a.sizeMeters);
 }
@@ -198,6 +204,8 @@ function setAreaHere() {
   const cur = loc.current;
   if (!loc.hasFix || !cur) return hud.showToast('Ei sijaintia vielä');
   if (cur.accuracy > 50) return hud.showToast(`Sijainti liian epätarkka (±${Math.round(cur.accuracy)} m). Odota hetki.`);
+  // Strategiapelissä valitaan koko, muoto ja oma paikka alueella.
+  if (campaign && !bots) return campaign.areaSetup(cur.coord, (_, a) => useArea(a));
   createArea(cur.coord);
   if (!solo) hud.showToast('Pelialue asetettu kaikille: 1 km × 1 km ympärilläsi');
 }
@@ -293,10 +301,10 @@ if (sim && !bots) {
     campaign.desktop = {
       walkTo: (c) => sim!.walkTo(c),
       target: () => sim!.walkTarget,
-      chooseStart: () => campaign.chooseStartOnMap((c) => {
+      chooseStart: () => campaign.chooseAreaOnMap((c, a) => {
         sim!.teleport(c);
         Storage.saveSimStart(c);
-        createArea(c);
+        useArea(a);
         mapView.recenter();
       }),
     };
@@ -326,7 +334,7 @@ if (solo && !simulated && campaign) {
       location.href = url.toString();
     };
     campaign.offerDesktop(cur ? `📡 ±${Math.round(cur.accuracy)} m` : '📡❓', () => startDesktop(cur?.coord ?? null),
-      () => campaign.chooseStartOnMap((c) => startDesktop(c)));
+      () => campaign.chooseAreaOnMap((c, a) => { useArea(a); startDesktop(c); }));
   }, desktop ? 2500 : 12000);
 }
 
