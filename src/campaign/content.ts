@@ -139,7 +139,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   smithy: { name: 'Paja', icon: '⚒️', info: 'joukkojen päivitykset', cost: { gold: 80, hammers: 80 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, max: 1 },
   warschool: { name: 'Sotakoulu', icon: '🏫', info: 'muodostelmat: kilpimuuri ja legioona, tasolla 2 kiila', cost: { gold: 90, hammers: 90 }, hp: 12, time: 16, stats: { atk: 0, def: 1 }, up: { gold: 100, hammers: 80 }, upCastle: 2, max: 1 },
   circle: { name: 'Kutsupiiri', icon: '🌀', info: 'kutsutaiat, taiat latautuvat 25 % nopeammin', cost: { gold: 90, hammers: 60, mana: 20 }, hp: 10, time: 18, stats: { atk: 0, def: 1, resist: 2 }, max: 1 },
-  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas (🌫️ 210 m)', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
+  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas (🌫️ 500 m)', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
 };
 /** Rakennukset, jotka komentaja voi rakennuttaa linnan jälkeen, valikon järjestyksessä. */
 export const BUILD_MENU: BuildingType[] = ['village', 'farm', 'lumber', 'mine', 'barracks', 'range', 'stable', 'mages', 'hive', 'workshop', 'smithy', 'warschool', 'circle', 'tower'];
@@ -221,7 +221,7 @@ export const RULES = {
   trade: { gold: 50, hammers: 20 },
   spacing: 25, sight: 55,
   /** Näkyvyys (sumu 🌫️): kuinka kauas kukin näkee, m. */
-  vision: { commander: 130, castle: 160, tower: 210, village: 100, building: 75, unit: 65, fly: 100 },
+  vision: { commander: 130, castle: 160, tower: 500, village: 100, building: 75, unit: 65, fly: 100 },
   buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[],
   reviveRange: 35,
   captureTime: 8, captureRange: 30, treasureRange: 15,
