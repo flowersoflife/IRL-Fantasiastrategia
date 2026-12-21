@@ -88,6 +88,24 @@ export function classifyRelief(n: number, heights: Float32Array): Uint8Array {
   return out;
 }
 
+/** Maanpinnan korkeus liikkumista varten: tasoitettu (pintamallin puusto ei tee metsän reunasta mäkeä). */
+export function smoothGround(n: number, heights: Float32Array): Float32Array | null {
+  if (heights.length !== n * n || heights.some((h) => !isFinite(h))) return null;
+  return boxMean(n, boxMean(n, heights, 2), 1);
+}
+
+/** Korkeusluokat ja tasoitettu maanpinta yhdellä haulla. Virhe: tasainen maa ilman korkeuksia. */
+export async function fetchElevation(center: GeoCoordinate, size: number): Promise<{ relief: Uint8Array; ground: Float32Array | null }> {
+  const n = Math.round(size / CELL);
+  try {
+    const h = await fetchHeights(center, size);
+    return { relief: classifyRelief(n, h), ground: smoothGround(n, h) };
+  } catch (e) {
+    console.warn('Korkeusmallia ei saatu, maasto oletetaan tasaiseksi', e);
+    return { relief: new Uint8Array(n * n), ground: null };
+  }
+}
+
 /** Maaston korkeusluokat suoraan kartalta. Virhe palauttaa tasaisen maan, jotta peli toimii silti. */
 export async function fetchRelief(center: GeoCoordinate, size: number): Promise<Uint8Array> {
   const n = Math.round(size / CELL);
