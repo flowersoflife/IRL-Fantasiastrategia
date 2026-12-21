@@ -501,8 +501,33 @@ export class CampaignView implements Host {
   private startCb: ((c: GeoCoordinate) => void) | null = null;
   /** Seuraava karttanapsautus valitsee aloituspaikan. */
   chooseStartOnMap(cb: (c: GeoCoordinate) => void): void {
+    // Paikka valitaan tavalliselta kartalta: 3D pois ja kartta kauemmas, jotta toisen alueen löytää.
+    if (this.w3d) void this.toggle3D(false).then(() => { try { localStorage.setItem(PREF_3D, '1'); } catch { /* ei tallennusta */ } });
+    if (this.map.getZoom() > 13) this.map.setZoom(13);
     this.startCb = cb;
-    this.panels.message('👆🗺️');
+    const input = h('input', { class: 'cv-search', type: 'search', placeholder: '🔍 Livonsaari, Naantali…', enterKeyHint: 'search' }) as HTMLInputElement;
+    const go = () => void this.searchPlace(input.value);
+    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+    const btn = h('button', { class: 'btn cv-search-go' }, '🔍');
+    btn.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+    this.panels.message('👆🗺️', h('div', { class: 'cv-search-row' }, input, btn));
+  }
+
+  /** Paikannimen haku (OpenStreetMap Nominatim): kartta siirtyy paikkaan, josta voi napauttaa tarkan kohdan. */
+  private async searchPlace(q: string): Promise<void> {
+    q = q.trim();
+    if (!q) return;
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fi&countrycodes=fi&q=${encodeURIComponent(q)}`;
+      let r = (await (await fetch(url)).json()) as { lat: string; lon: string }[];
+      if (!r.length) r = (await (await fetch(url.replace('&countrycodes=fi', ''))).json()) as { lat: string; lon: string }[];
+      if (!r.length) return this.toast('🔍❓');
+      this.map.setView([Number(r[0].lat), Number(r[0].lon)], 15);
+      this.toast('👆🗺️', 3000);
+    } catch (e) {
+      console.warn('Paikkahaku epäonnistui', e);
+      this.toast('🔍❌');
+    }
   }
 
   gpsProblem(): string | null {
@@ -618,6 +643,7 @@ export class CampaignView implements Host {
   // ---------- Kartan napautus ----------
 
   private onMapClick(latlng: L.LatLng): void {
+    if (this.startCb && this.panels.id !== 'msg') this.startCb = null;   // valinta peruttiin sulkemalla paneeli
     if (this.startCb) {
       const cb = this.startCb;
       this.startCb = null;

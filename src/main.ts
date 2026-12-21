@@ -129,6 +129,21 @@ const hud = new Hud(hudRoot, {
     url.searchParams.set('tila', solo ? 'moni' : 'yksin');
     location.href = url.toString();
   },
+  newArea: () => {
+    if (!campaign) return;
+    if (sim) return campaign.desktop?.chooseStart();
+    // Oikealla GPS:llä: uusi alue ympärille paikan päällä, tai kaukaa valittuna tietokonetilassa.
+    campaign.chooseStartOnMap((c) => {
+      const cur = loc.current;
+      const near = cur && cur.accuracy <= 50 && Math.hypot((c.lat - cur.coord.lat) * 111000, (c.lon - cur.coord.lon) * 111000 * Math.cos((c.lat * Math.PI) / 180)) < 400;
+      if (near) return createArea(c);
+      Storage.saveSimStart(c);
+      Storage.saveSim(true);
+      const url = new URL(location.href);
+      url.searchParams.delete('sim');
+      location.href = url.toString();
+    });
+  },
   toggleBots: () => {
     const url = new URL(location.href);
     url.searchParams.set('tila', bots ? 'yksin' : 'botit');
