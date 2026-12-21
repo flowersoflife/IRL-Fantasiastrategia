@@ -2,6 +2,8 @@
 // jotta kerran ladattu alue toimii myös heikolla mobiiliyhteydellä.
 const APP_CACHE = 'app-v1';
 const TILE_CACHE = 'tiles-v1';
+// 3D-mallit (public/models) välimuistista ensin: ne muuttuvat harvoin. Vaihda nimi, kun malleja päivitetään.
+const MODEL_CACHE = 'models-v1';
 const MAX_TILES = 3000;
 
 self.addEventListener('install', (e) => {
@@ -11,7 +13,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== APP_CACHE && k !== TILE_CACHE).map((k) => caches.delete(k))))
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== APP_CACHE && k !== TILE_CACHE && k !== MODEL_CACHE).map((k) => caches.delete(k))))
   );
   self.clients.claim();
 });
@@ -36,6 +38,19 @@ self.addEventListener('fetch', (e) => {
           cache.put(e.request, res.clone());
           cache.keys().then((keys) => { if (keys.length > MAX_TILES) cache.delete(keys[0]); });
         }
+        return res;
+      })
+    );
+    return;
+  }
+
+  if (url.origin === self.location.origin && url.pathname.includes('/models/')) {
+    e.respondWith(
+      caches.open(MODEL_CACHE).then(async (cache) => {
+        const hit = await cache.match(e.request);
+        if (hit) return hit;
+        const res = await fetch(e.request);
+        if (res.ok) cache.put(e.request, res.clone());
         return res;
       })
     );

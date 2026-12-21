@@ -6,6 +6,9 @@
 // rakennukset, kohteet ja efektit. Joukon hahmot piirretään instansseina (yksi piirtokutsu per osa), joten
 // tuhannet pikkumiehet liikkuvat kevyesti.
 //
+// Hahmot, kaupungintalot ja puut ovat Kingdoms of Magicin teksturoituja malleja (models.ts), kun ne ovat latautuneet:
+// jokainen malli ja tarkkuustaso on oma instanssiosansa, ja kaukaiset hahmot ja puut piirretään kevyempinä.
+//
 // Koordinaatit: pelin x = itä, y = pohjoinen (metriä alueen keskeltä). Three.js: X = itä, Y = ylös, Z = etelä.
 
 import * as THREE from 'three';
@@ -18,6 +21,7 @@ import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH
 import { CELL, T, type Grid } from '../campaign/terrain';
 import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
 import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
+import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
 
 /** Korkeuserojen liioittelu: Suomessa maasto on matalaa, joten mäet korostetaan. */
 export const EXAGGERATION = 1.7;
@@ -78,27 +82,58 @@ interface SquadState {
   x: number; y: number; hd: number; speed: number;
 }
 
-interface BuildingView { group: THREE.Group; label: THREE.Sprite; key: string; type: BuildingType; height: number }
+interface BuildingView { group: THREE.Group; label: THREE.Sprite; key: string; type: BuildingType; height: number; modeled: boolean }
+interface TreeSpot { x: number; z: number; m: THREE.Matrix4; sp: number }
+
+/** Puulajit (Kingdoms of Magicin mallit), osuus metsästä ja kaukaisen kartion väri. */
+const TREES: { name: ModelName; share: number; far: string }[] = [
+  { name: 'tree_spruce', share: 0.4, far: '#2c5428' },
+  { name: 'tree_pine', share: 0.3, far: '#3d6a32' },
+  { name: 'tree_birch', share: 0.24, far: '#6f9a45' },
+  { name: 'tree_oak', share: 0.06, far: '#4f7a36' },
+];
+/** Kaupungintalomallit: kylä, kaupungintalo ja pääkaupunki, korkeus metreinä. */
+const HALLS: Partial<Record<BuildingType, { name: ModelName; h: number }>> = {
+  village: { name: 'hall1', h: 14 }, hall: { name: 'hall2', h: 17 }, capitol: { name: 'hall3', h: 22 },
+};
 interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null }
 interface Effect { update(t: number): boolean; obj: THREE.Object3D }
 
 /** Instanssiosa: yksi InstancedMesh, jonka paikat täytetään joka kuvassa. */
 class Part {
-  readonly mesh: THREE.InstancedMesh;
+  mesh: THREE.InstancedMesh;
   count = 0;
-  private readonly max: number;
-  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, max: number, scene: THREE.Scene, shadows: boolean) {
+  private max: number;
+  /** growable: tila kaksinkertaistuu tarvittaessa (mallit aloittavat pienestä, jotta muistia ei varata turhaan). */
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, max: number, private readonly scene: THREE.Object3D, shadows: boolean, private readonly growable = false) {
     this.max = max;
-    this.mesh = new THREE.InstancedMesh(geo, mat, max);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.setColorAt(0, new THREE.Color(1, 1, 1));
-    this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.castShadow = shadows;
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
+    this.mesh = this.make(geo, mat, max, shadows);
+  }
+  private make(geo: THREE.BufferGeometry, mat: THREE.Material, max: number, shadows: boolean): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geo, mat, max);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = shadows && this.growable;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    return mesh;
+  }
+  private grow(): void {
+    const old = this.mesh;
+    this.max *= 2;
+    this.mesh = this.make(old.geometry, old.material as THREE.Material, this.max, old.castShadow);
+    this.mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+    this.mesh.instanceColor!.array.set(old.instanceColor!.array);
+    this.scene.remove(old);
+    old.dispose();
   }
   add(m: THREE.Matrix4, c: THREE.Color): void {
-    if (this.count >= this.max) return;
+    if (this.count >= this.max) {
+      if (!this.growable || this.max >= MAX_FIGS) return;
+      this.grow();
+    }
     this.mesh.setMatrixAt(this.count, m);
     this.mesh.setColorAt(this.count, c);
     this.count++;
@@ -154,6 +189,12 @@ export class World3D {
   private readonly textures = new Map<string, THREE.Texture>();
   private readonly mats = new Map<string, THREE.Material>();
   private readonly slotCache = new Map<string, Float32Array>();
+  /** Puhelin tai tabletti: mallit kevyempinä ja ilman varjoja. */
+  private readonly mobile: boolean;
+  private readonly treeParts = new Map<string, Part>();
+  private trees: TreeSpot[] = [];
+  private treeCones: THREE.InstancedMesh | null = null;
+  private treeKey = '';
   private disposed = false;
   private down: { x: number; y: number; t: number; button: number } | null = null;
 
@@ -161,7 +202,8 @@ export class World3D {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'w3d';
     after.after(this.canvas);
-    this.shadows = !matchMedia('(pointer: coarse)').matches;
+    this.mobile = matchMedia('(pointer: coarse)').matches;
+    this.shadows = !this.mobile;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -199,6 +241,8 @@ export class World3D {
     this.controls.addEventListener('change', () => this.clampTarget());
 
     this.makeParts();
+    // Mallin latauduttua puut ja rakennukset vaihdetaan malleihin (hahmot vaihtuvat itsestään seuraavassa kuvassa).
+    onModelLoaded(() => { this.treeKey = ''; for (const v of this.buildings.values()) v.key = ''; });
     this.bindPointer();
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(this.canvas);
@@ -324,32 +368,97 @@ export class World3D {
     this.world.add(mesh);
   }
 
-  /** Metsät: kartiokuusia, 1–2 per ruutu, sijainti ja koko vaihtelevat. */
+  /**
+   * Metsät: 1–2 puuta per ruutu, sijainti, koko ja laji vaihtelevat. Kaukaiset puut ovat kartioita (yksi instanssi-
+   * verkko), lähimmät Kingdoms of Magicin puumalleja; jako päivitetään, kun kamera liikkuu (updateTrees).
+   */
   private addTrees(grid: Grid): void {
-    const spots: { x: number; y: number; s: number; k: number }[] = [];
+    const spots: TreeSpot[] = [];
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     grid.cells.forEach((c, i) => {
       if (c !== T.FOREST) return;
       const p = grid.center(i);
       for (let k = 0; k < 2; k++) {
         if (k && hash(i * 17 + 9) < 0.7) continue;
-        spots.push({ x: p.x + (hash(i * 13 + k) - 0.5) * CELL * 0.8, y: p.y + (hash(i * 19 + k + 5) - 0.5) * CELL * 0.8, s: hash(i * 23 + k), k: i * 2 + k });
+        const x = p.x + (hash(i * 13 + k) - 0.5) * CELL * 0.8, y = p.y + (hash(i * 19 + k + 5) - 0.5) * CELL * 0.8, s = hash(i * 23 + k);
+        let r = hash(i * 29 + k * 3 + 1), sp = 0;
+        while (sp < TREES.length - 1 && r > TREES[sp].share) { r -= TREES[sp].share; sp++; }
+        const hgt = 6.5 + s * 5;
+        q.setFromAxisAngle(up, hash(i * 31 + k) * Math.PI * 2);
+        const pos = new THREE.Vector3(x, this.heightAt(x, y) - 0.3, -y);
+        spots.push({ x: pos.x, z: pos.z, m: new THREE.Matrix4().compose(pos, q, new THREE.Vector3(hgt, hgt, hgt)), sp });
       }
     });
+    this.trees = spots;
+    this.treeKey = '';
     if (!spots.length) return;
-    const crown = new THREE.ConeGeometry(1, 1, 7).translate(0, 0.62, 0);
-    const trunk = new THREE.CylinderGeometry(0.12, 0.16, 0.3, 5).translate(0, 0.15, 0);
+    const crown = new THREE.ConeGeometry(0.36, 0.85, 7).translate(0, 0.55, 0);
+    const trunk = new THREE.CylinderGeometry(0.04, 0.05, 0.2, 5).translate(0, 0.1, 0);
     const geo = mergeGeometries([colored(crown, '#ffffff'), colored(trunk, '#5a3d24')])!;
     const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), spots.length);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), greens = ['#2f5e2a', '#3a6b2f', '#28522a', '#456f34', '#335f36'];
-    spots.forEach((t, k) => {
-      const hgt = 5.5 + t.s * 4.5, r = 1.9 + t.s * 1.2;
-      m.compose(new THREE.Vector3(t.x, this.heightAt(t.x, t.y) - 0.3, -t.y), q, new THREE.Vector3(r, hgt, r));
-      mesh.setMatrixAt(k, m);
-      mesh.setColorAt(k, c.set(greens[t.k % greens.length]));
-    });
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    const c = new THREE.Color();
+    spots.forEach((t, k) => { mesh.setMatrixAt(k, t.m); mesh.setColorAt(k, c.set(TREES[t.sp].far)); });
     mesh.castShadow = this.shadows;
     mesh.receiveShadow = this.shadows;
+    this.treeCones = mesh;
     this.world.add(mesh);
+  }
+
+  /** Lähimmät puut malleina, muut kartioina. Lasketaan uudelleen vain, kun kamera on siirtynyt selvästi. */
+  private updateTrees(): void {
+    if (!this.trees.length || !this.treeCones) return;
+    const cam = this.camera.position, step = 25;
+    const key = `${Math.round(cam.x / step)}|${Math.round(cam.y / step)}|${Math.round(cam.z / step)}`;
+    if (key === this.treeKey) return;
+    this.treeKey = key;
+    // Puhelimella mallipuita vähemmän ja aina kevyempinä.
+    const near0 = this.mobile ? 0 : 110, near1 = this.mobile ? 220 : 340;
+    const models = TREES.map((t) => model(t.name));
+    for (const p of this.treeParts.values()) p.count = 0;
+    const cones = this.treeCones, c = new THREE.Color();
+    let n = 0;
+    for (const t of this.trees) {
+      const d = Math.hypot(t.x - cam.x, t.z - cam.z, cam.y > 0 ? cam.y * 0.5 : 0), mdl = models[t.sp];
+      if (mdl && d < near1) {
+        const lod = d < near0 ? 0 : 1, name = TREES[t.sp].name, k = `${name}|${lod}`;
+        let part = this.treeParts.get(k);
+        if (!part) {
+          // Varjon heittävät vain lähimmät (tarkat) puut: varjokuva piirtää kaiken uudestaan.
+          part = new Part(mdl.lods[lod], this.treeMat(name, mdl), 256, this.scene, this.shadows && lod === 0, true);
+          this.treeParts.set(k, part);
+        }
+        part.add(t.m, c.setRGB(1, 1, 1));
+      } else {
+        cones.setMatrixAt(n, t.m);
+        cones.setColorAt(n, c.set(TREES[t.sp].far));
+        n++;
+      }
+    }
+    cones.count = n;
+    cones.instanceMatrix.needsUpdate = true;
+    if (cones.instanceColor) cones.instanceColor.needsUpdate = true;
+    for (const p of this.treeParts.values()) p.flush();
+  }
+
+  private treeMat(name: ModelName, m: Model): THREE.Material {
+    const key = `tree|${name}`;
+    let mat = this.mats.get(key);
+    if (!mat) { mat = new THREE.MeshLambertMaterial({ map: m.tex, side: THREE.DoubleSide }); this.mats.set(key, mat); }
+    return mat;
+  }
+
+  /** Hahmomallin instanssiosa (malli ja tarkkuus), luodaan ensimmäisellä käytöllä. */
+  private modelPart(name: ModelName, lod: number, m: Model): Part {
+    const key = `m|${name}|${lod}`;
+    let part = this.parts[key];
+    if (!part) {
+      let mat = this.mats.get(`unit|${name}`);
+      if (!mat) { mat = modelMaterial(m); this.mats.set(`unit|${name}`, mat); }
+      part = this.parts[key] = new Part(m.lods[lod], mat, 64, this.scene, this.shadows && lod < 2, true);
+    }
+    return part;
   }
 
   private clearWorld(): void {
@@ -358,6 +467,9 @@ export class World3D {
       disposeDeep(o);
     }
     this.terrain = null;
+    this.trees = [];
+    this.treeCones = null;
+    for (const p of this.treeParts.values()) { p.count = 0; p.flush(); }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -404,6 +516,9 @@ export class World3D {
     mk('flyA', colored(new THREE.CylinderGeometry(0.27, 0.27, 0.16, 8).rotateZ(Math.PI / 2).translate(-0.25, 0, 0), '#ffffff'), 2500);
     // Kilpi: ohut levy, väri valtakunnan.
     mk('shield', colored(new THREE.BoxGeometry(0.06, 0.82, 0.62), '#ffffff'));
+    // Valtakunnan värinen kiekko mallihahmon jalkoihin (örkeissä ja olennoissa ei ole sinistä kangasta värjättäväksi).
+    const discMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    this.parts.disc = new Part(new THREE.RingGeometry(0.2, 0.36, 14).rotateX(-Math.PI / 2), discMat, MAX_FIGS, this.scene, false);
     // Varjo lentäjille.
     const shadowMat = new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.22, depthWrite: false });
     this.parts.shade = new Part(new THREE.CircleGeometry(0.7, 10).rotateX(-Math.PI / 2), shadowMat, 2500, this.scene, false);
@@ -456,6 +571,14 @@ export class World3D {
       const F = { x: Math.cos(s.hd), y: Math.sin(s.hd) }, R = { x: Math.sin(s.hd), y: -Math.cos(s.hd) };
       const size = FIG * look.size * (EXTRA[kind] ?? 1), lift = FLY_HEIGHT[kind] ?? 0;
       q.setFromAxisAngle(up, s.hd);
+      // Valmis malli, jos se on latautunut. Tarkkuus kameran etäisyyden mukaan; puhelimella aina kevyempi.
+      const um = UNIT_MODEL[kind], mdl = um ? model(um.name) : null;
+      let part: Part | null = null;
+      if (mdl && um) {
+        const d = this.camera.position.distanceTo(pos.set(s.x, this.heightAt(s.x, s.y) + lift, -s.y));
+        const lod = this.mobile ? (d < 160 ? 1 : 2) : d < 150 ? 0 : d < 500 ? 1 : 2;
+        part = this.modelPart(um.name, lod, mdl);
+      }
       for (let i = 0; i < count; i++) {
         const f = slots[i * 3], r = slots[i * 3 + 1], code = slots[i * 3 + 2], ph = hash(id * 31 + i) * 6.28;
         let x = s.x + (F.x * f + R.x * r) * gap, y = s.y + (F.y * f + R.y * r) * gap, bob = 0;
@@ -465,7 +588,16 @@ export class World3D {
         pos.set(x, ground + bob + (lift ? lift + Math.sin(t * 2 + ph) * 1.2 : 0), -y);
         scl.setScalar(size);
         m.compose(pos, q, scl);
-        if (body === 'foot') {
+        if (part && um) {
+          part.add(m.compose(pos, q, scl.setScalar(size * um.h)), team);
+          if (lift) {
+            pos.set(x, ground + 0.15, -y);
+            this.parts.shade.add(m.compose(pos, q, scl.setScalar(size * (kind === 'dragon' ? 1.2 : 0.9))), white);
+          } else {
+            pos.y = ground + 0.12;
+            this.parts.disc.add(m.compose(pos, q, scl.setScalar(size * (body === 'foot' ? 1 : 1.6))), team);
+          }
+        } else if (body === 'foot') {
           this.parts.footA.add(m, team);
           this.parts.footB.add(m, tint);
           if (look.shield && code) this.parts.shield.add(sm.multiplyMatrices(m, SHIELD[code] ?? SHIELD[SH_SIDE]), team);
@@ -545,12 +677,13 @@ export class World3D {
         label.center.set(0.5, 0);
         label.renderOrder = 11;
         this.pieces.add(group, label);
-        v = { group, label, key: '', type: b.type, height };
+        v = { group, label, key: '', type: b.type, height, modeled: false };
         this.buildings.set(b.id, v);
       }
       const key = `${Math.round(prog * 30)}|${wip ? 1 : 0}|${lvl}|${hp < 0.995 ? 1 : 0}`;
       if (v.key !== key) {
         v.key = key;
+        if (!v.modeled) this.modelBuilding(v, color);
         v.group.scale.set(1, wip ? 0.2 + 0.8 * prog : 1, 1);
         const mat = v.label.material as THREE.SpriteMaterial;
         mat.map?.dispose();
@@ -573,6 +706,22 @@ export class World3D {
     this.syncFlags(o.fid !== null ? g.f(o.fid).orders : null);
     const f = o.fid !== null ? g.f(o.fid) : null;
     this.syncGoal(f && !f.commander.down ? o.goal ?? null : null, f?.commander ?? null, f?.color ?? '#ffd91a');
+  }
+
+  /** Kylä, kaupungintalo ja pääkaupunki Kingdoms of Magicin kaupungintalomalleina (katot valtakunnan värissä). */
+  private modelBuilding(v: BuildingView, color: string): void {
+    const h = HALLS[v.type], m = h ? model(h.name) : null;
+    if (!h || !m) return;
+    const key = `hall|${h.name}|${color}`;
+    let mat = this.mats.get(key);
+    if (!mat) { mat = modelMaterial(m, color); this.mats.set(key, mat); }
+    for (const ch of [...v.group.children]) { v.group.remove(ch); disposeDeep(ch); }
+    const mesh = new THREE.Mesh(m.lods[this.mobile ? 1 : 0], mat);
+    mesh.scale.setScalar(h.h);
+    mesh.castShadow = mesh.receiveShadow = this.shadows;
+    v.group.add(mesh);
+    v.height = h.h;
+    v.modeled = true;
   }
 
   /** Komentajan kävelykohde: kruunumerkki, rengas maassa ja katkoviiva komentajasta (eri kuin joukkojen 📍). */
@@ -914,6 +1063,7 @@ export class World3D {
     this.controls.update();
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
+    this.updateTrees();
     this.effects = this.effects.filter((e) => {
       const alive = e.update(now);
       if (!alive) this.fxGroup.remove(e.obj);
@@ -968,6 +1118,7 @@ export class World3D {
 
   dispose(): void {
     this.disposed = true;
+    onModelLoaded(null);
     this.resize.disconnect();
     this.controls.dispose();
     this.clearWorld();
