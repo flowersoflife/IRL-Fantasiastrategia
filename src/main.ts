@@ -131,6 +131,7 @@ const hud = new Hud(hudRoot, {
     url.searchParams.set('tila', solo ? 'moni' : 'yksin');
     location.href = url.toString();
   },
+  library: () => campaign?.library(),
   newArea: () => {
     if (!campaign) return;
     if (sim) return campaign.desktop?.chooseStart();

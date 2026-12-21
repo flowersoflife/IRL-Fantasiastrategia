@@ -5,6 +5,7 @@ import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
 import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
 import { FogLayer } from './fogLayer';
+import { openLibrary } from './library';
 import { FxLayer } from './fxLayer';
 import { fetchHeights, fetchRelief } from './relief';
 import {
@@ -499,6 +500,12 @@ export class CampaignView implements Host {
       this.drawNow();
       this.panels.end(!solo);
     }
+  }
+
+  /** 📖 Kirjasto: rakennuspolut, yksiköt ja taiat (oma rotu ja tilanne, jos peli on käynnissä). */
+  library(): void {
+    const g = this.game, f = g && this.fid >= 0 ? g.f(this.fid) : null;
+    openLibrary({ game: this.mode === 'solo' ? g : null, fid: this.mode === 'solo' ? this.fid : -1, race: f?.race ?? this.soloCfg.race });
   }
 
   /** Näkyvyys 🌫️: oman valtakunnan näköpisteet, jos sumu on päällä (yksinpelissä, kunnes peli loppuu). */
