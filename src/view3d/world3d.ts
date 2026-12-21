@@ -83,13 +83,16 @@ interface SquadState {
 }
 
 interface BuildingView { group: THREE.Group; label: THREE.Sprite; key: string; type: BuildingType; height: number; modeled: boolean }
-interface TreeSpot { x: number; z: number; m: THREE.Matrix4; sp: number }
+/** fade = puun oma kynnys (0–1): mallipuista kartioihin vaihdetaan vähitellen eikä yhdellä terävällä rajalla. */
+interface TreeSpot { x: number; z: number; m: THREE.Matrix4; sp: number; fade: number }
+/** Ruudun puiden paikat (ruudun leveyksinä keskeltä). */
+const TREE_SLOTS: [number, number][] = [[-0.22, -0.2], [0.24, -0.08], [-0.02, 0.26]];
 
 /** Puulajit (Kingdoms of Magicin mallit), osuus metsästä ja kaukaisen kartion väri. */
 const TREES: { name: ModelName; share: number; far: string }[] = [
-  { name: 'tree_spruce', share: 0.4, far: '#2c5428' },
-  { name: 'tree_pine', share: 0.3, far: '#3d6a32' },
-  { name: 'tree_birch', share: 0.24, far: '#6f9a45' },
+  { name: 'tree_spruce', share: 0.5, far: '#2c5428' },
+  { name: 'tree_pine', share: 0.25, far: '#3d6a32' },
+  { name: 'tree_birch', share: 0.19, far: '#6f9a45' },
   { name: 'tree_oak', share: 0.06, far: '#4f7a36' },
 ];
 /** Kaupungintalomallit: kylä, kaupungintalo ja pääkaupunki, korkeus metreinä. */
@@ -378,15 +381,18 @@ export class World3D {
     grid.cells.forEach((c, i) => {
       if (c !== T.FOREST) return;
       const p = grid.center(i);
-      for (let k = 0; k < 2; k++) {
-        if (k && hash(i * 17 + 9) < 0.7) continue;
-        const x = p.x + (hash(i * 13 + k) - 0.5) * CELL * 0.8, y = p.y + (hash(i * 19 + k + 5) - 0.5) * CELL * 0.8, s = hash(i * 23 + k);
+      // 1–3 puuta per ruutu (keskimäärin 2,2), kukin omalla kolmanneksellaan ruutua, jotta ne eivät mene päällekkäin.
+      for (let k = 0; k < 3; k++) {
+        if (k && hash(i * 17 + k * 7 + 9) < (k === 1 ? 0.2 : 0.6)) continue;
+        const [ox, oy] = TREE_SLOTS[(k + Math.floor(hash(i * 37) * 3)) % 3];
+        const x = p.x + (ox + (hash(i * 13 + k) - 0.5) * 0.4) * CELL, y = p.y + (oy + (hash(i * 19 + k + 5) - 0.5) * 0.4) * CELL, s = hash(i * 23 + k);
         let r = hash(i * 29 + k * 3 + 1), sp = 0;
         while (sp < TREES.length - 1 && r > TREES[sp].share) { r -= TREES[sp].share; sp++; }
+        // Hieman leveämpiä kuin mallit sellaisenaan, jotta lähimetsä on yhtä tuuhea kuin kaukainen kartiometsä.
         const hgt = 6.5 + s * 5;
         q.setFromAxisAngle(up, hash(i * 31 + k) * Math.PI * 2);
         const pos = new THREE.Vector3(x, this.heightAt(x, y) - 0.3, -y);
-        spots.push({ x: pos.x, z: pos.z, m: new THREE.Matrix4().compose(pos, q, new THREE.Vector3(hgt, hgt, hgt)), sp });
+        spots.push({ x: pos.x, z: pos.z, m: new THREE.Matrix4().compose(pos, q, new THREE.Vector3(hgt * 1.25, hgt, hgt * 1.25)), sp, fade: hash(i * 41 + k * 11 + 3) });
       }
     });
     this.trees = spots;
@@ -421,7 +427,8 @@ export class World3D {
     let n = 0;
     for (const t of this.trees) {
       const d = Math.hypot(t.x - cam.x, t.z - cam.z, cam.y > 0 ? cam.y * 0.5 : 0), mdl = models[t.sp];
-      if (mdl && d < near1) {
+      // Vaihtoraja vaihtelee puittain 0,7–1,3 × near1, joten mallimetsä liukenee kartiometsään vähitellen.
+      if (mdl && d < near1 * (0.7 + 0.6 * t.fade)) {
         const lod = d < near0 ? 0 : 1, name = TREES[t.sp].name, k = `${name}|${lod}`;
         let part = this.treeParts.get(k);
         if (!part) {

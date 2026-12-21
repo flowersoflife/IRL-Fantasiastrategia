@@ -115,7 +115,7 @@ Hahmot, kylät, kaupungintalot, pääkaupungit ja puut ovat Kingdoms of Magicin 
 (`public/models/`, `src/view3d/models.ts`). Mallit ladataan vasta, kun 3D avataan (yhteensä noin 2,5 Mt, sen jälkeen
 välimuistista); siihen asti näkyvät yksinkertaiset muodot. Mallien siniset kankaat ja katot värjätään valtakunnan
 värillä, ja jokaisen hahmon jaloissa on värirengas. Jokaisesta mallista on kolme tarkkuutta: kaukaiset hahmot ja
-puut piirretään kevyempinä, kaukaisimmat puut kartioina, ja puhelimella käytetään aina kevyempää tasoa ilman varjoja.
+puut piirretään kevyempinä, kaukaisimmat puut kartioina (vaihto liukuu puittain, ei terävää rajaa; metsässä 1–3 puuta per ruutu), ja puhelimella käytetään aina kevyempää tasoa ilman varjoja.
 Mallit pakataan Kingdoms of Magic -reposta komennolla `node tools/pack-models.mjs <kingdoms-of-magic/public/models>`
 (kääntää mallit kulkusuuntaan, tekee tarkkuustasot ja pienentää tekstuurit 256 px:iin).
 
