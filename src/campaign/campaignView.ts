@@ -1,5 +1,6 @@
 import L from 'leaflet';
-import { GameArea } from '../core/gameArea';
+import { GameArea, shapeHalf } from '../core/gameArea';
+import { fromLocalMeters } from '../core/geo';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
 import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
@@ -12,11 +13,11 @@ import {
 import { SCENARIOS, type Site } from './scenario';
 import { Sfx } from './sfx';
 import { SquadLayer } from './squadLayer';
-import { CELL, Grid } from './terrain';
+import { applyShape, CELL, Grid } from './terrain';
 import { fetchTerrain } from './vectorTiles';
 import { clock, meter, Tips, Toasts } from './viewKit';
 import { MapPieces } from './viewMap';
-import { Panels, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
+import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
 import type { World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
@@ -27,7 +28,7 @@ const MAX_STEPS = 8, STEP_BUDGET_MS = 14;
 const SPEEDS = [0, 1, 4, 16];
 /** 3D-näkymän valinta laitteella. */
 const PREF_3D = 'tornipeli.3d';
-const TERRAIN_ICONS: Record<string, string> = { avomaa: '🟩', tie: '🛣️', polku: '🥾', pelto: '🌾', metsä: '🌲', suo: '🟫', oja: '〰️', vesi: '💧', rakennus: '🏠' };
+const TERRAIN_ICONS: Record<string, string> = { avomaa: '🟩', tie: '🛣️', polku: '🥾', pelto: '🌾', metsä: '🌲', suo: '🟫', oja: '〰️', vesi: '💧', rakennus: '🏠', reuna: '🚫' };
 
 export interface ViewOptions {
   /** solo = oma peli GPS:llä, bots = bottiottelu katsottavana. */
@@ -160,7 +161,7 @@ export class CampaignView implements Host {
         this.panels.loading();
         try {
           const [grid, relief] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchRelief(area.center, area.sizeMeters)]);
-          saved.cells = grid.cells.join('');
+          saved.cells = applyShape(grid.cells, area.sizeMeters, area.shape).join('');
           saved.relief = relief.join('');
           saved.terrain = TERRAIN_VERSION;
         } catch (e) {
@@ -199,6 +200,7 @@ export class CampaignView implements Host {
 
   /** Maasto luettu: yksinpelissä asetukset ja linnan perustus, bottiottelussa ottelun asetukset. */
   private ready(cells: Uint8Array, relief: Uint8Array): void {
+    if (this.area) applyShape(cells, this.area.sizeMeters, this.area.shape);
     this.flat = { cells, relief };
     if (this.mode === 'bots') {
       this.after3d();
@@ -518,6 +520,41 @@ export class CampaignView implements Host {
     const btn = h('button', { class: 'btn cv-search-go' }, '🔍');
     btn.addEventListener('click', (e) => { e.stopPropagation(); go(); });
     this.panels.message('👆🗺️', h('div', { class: 'cv-search-row' }, input, btn));
+  }
+
+  /**
+   * Uusi alue: ensin aloituspaikka kartalta, sitten koko, muoto ja oma paikka alueella (esikatselu kartalla).
+   * done saa aloituspaikan ja alueen.
+   */
+  chooseAreaOnMap(done: (start: GeoCoordinate, area: GameArea) => void): void {
+    this.chooseStartOnMap((c) => this.areaSetup(c, done));
+  }
+
+  /** Alueen asetukset annetusta aloituspaikasta (myös GPS:llä "Aseta pelialue tähän"). */
+  areaSetup(start: GeoCoordinate, done: (start: GeoCoordinate, area: GameArea) => void): void {
+    if (this.w3d) void this.toggle3D(false).then(() => { try { localStorage.setItem(PREF_3D, '1'); } catch { /* ei tallennusta */ } });
+    const cfg = loadAreaCfg();
+    const preview = L.layerGroup().addTo(this.map);
+    const draw = (fit: boolean) => {
+      preview.clearLayers();
+      const a = areaFor(start, cfg), ring = a.outline().map((p) => [p.lat, p.lon] as L.LatLngTuple);
+      L.polygon(ring, { color: '#ffd91a', weight: 3, dashArray: '8 6', fillColor: '#ffd91a', fillOpacity: 0.12, interactive: false }).addTo(preview);
+      L.marker([start.lat, start.lon], { icon: L.divIcon({ className: 'cv-flag', html: '<span>🧍</span>', iconSize: [28, 28] }), interactive: false }).addTo(preview);
+      if (fit) this.map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
+    };
+    draw(true);
+    let lastSize = cfg.size;
+    this.panels.area(cfg, () => {
+      try { localStorage.setItem(AREA_KEY, JSON.stringify(cfg)); } catch { /* ei tallennusta */ }
+      draw(cfg.size !== lastSize);
+      lastSize = cfg.size;
+    }, () => {
+      preview.remove();
+      this.panels.close();
+      done(start, areaFor(start, cfg));
+    });
+    const stop = () => { if (this.panels.id !== 'area') { preview.remove(); clearInterval(t); } };
+    const t = setInterval(stop, 500);
   }
 
   /** Paikannimen haku (OpenStreetMap Nominatim): kartta siirtyy paikkaan, josta voi napauttaa tarkan kohdan. */
@@ -1033,12 +1070,32 @@ export class CampaignView implements Host {
 // ---------- Tallennus ----------
 
 /** Tallennus samalta alueelta: current = nykyinen moottori (v 3), muuten vain maasto kelpaa. */
+const AREA_KEY = 'irl-strategia.alue';
+
+function loadAreaCfg(): AreaCfg {
+  try {
+    const c = JSON.parse(localStorage.getItem(AREA_KEY) ?? 'null') as AreaCfg | null;
+    if (c && AREA_SIZES.includes(c.size) && ['square', 'wide', 'tall', 'round'].includes(c.shape) && c.pos >= 0 && c.pos <= 8) return c;
+  } catch { /* oletukset */ }
+  return { size: 1000, shape: 'square', pos: 4 };
+}
+
+/** Alue, jossa aloituspaikka on valitussa kohdassa (kulma, reuna tai keskellä), noin 150 m reunasta. */
+export function areaFor(start: GeoCoordinate, cfg: AreaCfg): GameArea {
+  const { hx, hy } = shapeHalf(cfg.shape, cfg.size), m = Math.min(150, 0.3 * Math.min(hx, hy));
+  const px = (cfg.pos % 3) - 1, py = 1 - Math.floor(cfg.pos / 3);
+  let ox = px * (hx - m), oy = py * (hy - m);
+  if (cfg.shape === 'round' && px && py) { ox *= Math.SQRT1_2; oy *= Math.SQRT1_2; }
+  return new GameArea(fromLocalMeters(start, { x: -ox, y: -oy }), cfg.size, cfg.shape);
+}
+
 function loadRaw(key: string, area: GameArea): { state: Partial<CampaignState> & { cells: string }; current: boolean } | null {
   try {
     const s = JSON.parse(localStorage.getItem(key) ?? 'null') as (Partial<CampaignState> & { v?: number }) | null;
     if (!s || !s.center || s.center.lat !== area.center.lat || s.center.lon !== area.center.lon || s.size !== area.sizeMeters) return null;
     const n = Math.round(area.sizeMeters / CELL);
     if (typeof s.cells !== 'string' || s.cells.length !== n * n) return null;
+    if (s.cells.includes('9') !== (area.shape !== 'square')) return null;   // eri muotoinen alue samassa paikassa
     const current = s.v === 3 && Array.isArray(s.factions) && s.factions.length > 0;
     return { state: s as Partial<CampaignState> & { cells: string }, current };
   } catch {
