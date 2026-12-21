@@ -292,6 +292,7 @@ if (sim && !bots) {
     // Hiirellä: napsautus tyhjään maastoon kävelee komentajan siihen; aloituspaikan voi valita kartalta.
     campaign.desktop = {
       walkTo: (c) => sim!.walkTo(c),
+      target: () => sim!.walkTarget,
       chooseStart: () => campaign.chooseStartOnMap((c) => {
         sim!.teleport(c);
         Storage.saveSimStart(c);

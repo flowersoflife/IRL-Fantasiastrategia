@@ -37,6 +37,7 @@ export interface Sync {
   placing: boolean;
   spellRange: number;
   showRange: boolean;
+  goal?: Vec2 | null;
 }
 
 export interface Pt { x: number; y: number }
@@ -143,6 +144,8 @@ export class World3D {
   private range: THREE.Line | null = null;
   private spell: THREE.Line | null = null;
   private player: THREE.Sprite | null = null;
+  private goal: THREE.Group | null = null;
+  private goalLine: THREE.Line | null = null;
   private ghost: { group: THREE.Group; type: BuildingType; ok: boolean } | null = null;
   private effects: Effect[] = [];
   private readonly textures = new Map<string, THREE.Texture>();
@@ -559,6 +562,35 @@ export class World3D {
     for (const site of s.sites) this.site(g, site);
     this.syncRings(g, o);
     this.syncFlags(o.fid !== null ? g.f(o.fid).orders : null);
+    const f = o.fid !== null ? g.f(o.fid) : null;
+    this.syncGoal(f && !f.commander.down ? o.goal ?? null : null, f?.commander ?? null, f?.color ?? '#ffd91a');
+  }
+
+  /** Komentajan kävelykohde: kruunumerkki, rengas maassa ja katkoviiva komentajasta (eri kuin joukkojen 📍). */
+  private syncGoal(p: Vec2 | null, from: Vec2 | null, color: string): void {
+    if (this.goalLine) { this.pieces.remove(this.goalLine); disposeDeep(this.goalLine); this.goalLine = null; }
+    if (!p || !from) { if (this.goal) this.goal.visible = false; return; }
+    if (!this.goal) {
+      this.goal = new THREE.Group();
+      const s = new THREE.Sprite(this.spriteMat(`goal|${color}`, () => goalCanvas(color)));
+      s.center.set(0.5, 0);
+      s.scale.set(0.05, 0.05, 1);
+      s.renderOrder = 12;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.6, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffd91a', transparent: true, opacity: 0.9, depthWrite: false }));
+      ring.position.y = 0.6;
+      this.goal.add(s, ring);
+      this.pieces.add(this.goal);
+    }
+    this.goal.visible = true;
+    this.goal.position.set(p.x, this.heightAt(p.x, p.y), -p.y);
+    const pts: THREE.Vector3[] = [], d = Math.hypot(p.x - from.x, p.y - from.y), n = Math.max(2, Math.ceil(d / 6));
+    for (let k = 0; k <= n; k++) {
+      const x = from.x + ((p.x - from.x) * k) / n, y = from.y + ((p.y - from.y) * k) / n;
+      pts.push(new THREE.Vector3(x, this.heightAt(x, y) + 0.8, -y));
+    }
+    this.goalLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: '#ffd91a', dashSize: 2, gapSize: 3 }));
+    this.goalLine.computeLineDistances();
+    this.pieces.add(this.goalLine);
   }
 
   private site(g: Game, site: Game['s']['sites'][number]): void {
@@ -700,6 +732,7 @@ export class World3D {
     this.effects = [];
     this.ringKey = '';
     this.range = this.spell = null;
+    this.syncGoal(null, null, '');
     this.setGhost(null, null, false);
   }
 
@@ -1068,6 +1101,32 @@ function emojiCanvas(icon: string): HTMLCanvasElement {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(icon, 48, 84);
+  return c;
+}
+
+/** Komentajan kohde: kruunu valtakunnan värisessä renkaassa. */
+function goalCanvas(color: string): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 96;
+  const ctx = c.getContext('2d')!;
+  ctx.beginPath();
+  ctx.moveTo(48, 94);
+  ctx.lineTo(30, 62);
+  ctx.lineTo(66, 62);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(48, 40, 34, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffd91a';
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.font = `40px ${EMOJI_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('👑', 48, 43);
   return c;
 }
 
