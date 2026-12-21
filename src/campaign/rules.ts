@@ -16,7 +16,7 @@ import type { FigureKind, FormationId, Fx, SquadSprite, Weapon } from './visualT
 export * from './content';
 
 /** Kasvaa, kun maaston luku paranee: vanhempien tallennusten maasto luetaan uudelleen. 3 = korkeuserot mukaan. */
-export const TERRAIN_VERSION = 3;
+export const TERRAIN_VERSION = 4;
 /** Tallennusmuoto. 3 = useita valtakuntia. */
 export const STATE_VERSION = 3;
 

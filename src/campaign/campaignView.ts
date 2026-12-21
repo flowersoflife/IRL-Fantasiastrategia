@@ -99,6 +99,9 @@ export class CampaignView implements Host {
     this.squads = new SquadLayer((p) => this.latLng(p)).addTo(map);
     this.fx = new FxLayer((p) => this.latLng(p)).addTo(map);
     map.on('click', (e: L.LeafletMouseEvent) => this.onMapClick(e.latlng));
+    // Hiirellä rakennettaessa haamu kursorin kohdalla: ✅ tai syy, miksi tähän ei voi rakentaa.
+    map.on('mousemove', (e: L.LeafletMouseEvent) => this.ghostAt(e.latlng));
+    map.on('mouseout', () => this.ghostAt(null));
     // Koko 1 km alue mahtuu puhelimen ruudulle vain murtolukuzoomilla; kaukaa rakennukset pienempinä.
     map.options.zoomSnap = 0.25;
     const zoomClass = () => map.getContainer().classList.toggle('cv-far', map.getZoom() < 16);
@@ -477,9 +480,22 @@ export class CampaignView implements Host {
     this.drawNow();
   }
 
+  private ghost: L.Marker | null = null;
+  private ghostAt(latlng: L.LatLng | null): void {
+    const g = this.game, pk = this.picking;
+    if (!latlng || !g || !this.area || !pk || pk.kind !== 'build') { this.ghost?.remove(); this.ghost = null; return; }
+    const p = this.area.toLocal({ lat: latlng.lat, lon: latlng.lng });
+    const why = this.gpsProblem() ?? g.whyNotBuild(this.fid, pk.type, p);
+    const html = `<div class="cv-ghost ${why ? 'bad' : 'ok'}"><b>${BUILDINGS[pk.type].icon}</b><i>${why ? escapeHtml(why) : '✅'}</i></div>`;
+    const icon = L.divIcon({ className: 'cv-ghost-wrap', html, iconSize: [0, 0] });
+    if (!this.ghost) this.ghost = L.marker(latlng, { icon, interactive: false, keyboard: false }).addTo(this.map);
+    else { this.ghost.setLatLng(latlng); this.ghost.setIcon(icon); }
+  }
+
   private endPick(): void {
     const was = this.picking;
     this.picking = null;
+    this.ghostAt(null);
     if (was?.kind === 'castle' && this.game?.s.phase === 'setup') this.panels.setup(this.soloCfg);
     else this.panels.close();
     this.drawNow();
@@ -867,4 +883,8 @@ function saveCfg(key: string, v: unknown): void {
 
 function pickStyle(r: Rival): BotStyle {
   return r.style === 'random' ? BOT_STYLE_IDS[Math.floor(Math.random() * BOT_STYLE_IDS.length)] : r.style;
+}
+
+function escapeHtml(t: string): string {
+  return t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
