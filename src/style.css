@@ -229,3 +229,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-ghost b { font-size: 26px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; background: rgba(255,255,255,.75); border: 3px solid #16a34a; opacity: .9; }
 .cv-ghost.bad b { border-color: #dc2626; filter: grayscale(.4); }
 .cv-ghost i { font-style: normal; margin-top: 3px; padding: 2px 7px; border-radius: 8px; background: rgba(0,0,0,.75); color: #fff; font-size: 13px; }
+
+/* 3D-näkymä: kartan päällä oma canvas, Leafletin tasot piiloon. */
+canvas.w3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; display: block; touch-action: none; outline: none; }
+#map.cv-3d-on .leaflet-pane, #map.cv-3d-on .leaflet-control-container, #map.cv-3d-on::after { visibility: hidden; }
+.cv-3d-btn { position: absolute; z-index: 2; right: 8px; top: calc(env(safe-area-inset-top, 0px) + 64px); width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 22px; }
+.cv-ghost-3d { position: fixed; z-index: 5; width: 0; height: 0; }
