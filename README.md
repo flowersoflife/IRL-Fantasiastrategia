@@ -87,7 +87,7 @@ kulmista: kulmia raahataan, napautus lisää kulman lähimmälle sivulle ja ↩�
 Sama valinta avautuu GPS:llä ☰ → Aseta pelialue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: ☰ → Simulaatio.
 
 **Aloitusasetukset** (ennen linnaa): 🌫️ näkyvyys (sumu: viholliset näkyvät vain omien joukkojen, rakennusten ja
-komentajan lähellä; 👁️ = kaikki näkyy), oma linna 📍 tähän / 👆 kartalta / 🎲 arvottu (arvonta ja kaukainen valinta
+komentajan lähellä; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
 tietokonetilassa) ja bottien linnat ⚖️ kauas / 🎲 arvotut / 🤝 samasta paikasta lähelle / 👆 itse valitut (napautetaan
 jokaiselle botille paikka). Sumussa näkee kauas 🗼 vartiotornista (500 m), 👁️ paljastus -taika näyttää kaukaisen alueen
 30 sekunniksi ja 🧿 näkyorbi jättää pysyvän silmän (enintään 2). Nähdyt vihollisen rakennukset jäävät muistiin.

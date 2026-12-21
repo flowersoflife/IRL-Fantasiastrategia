@@ -52,7 +52,9 @@ export interface Host {
   placeHere(type: BuildingType): void;
   cast(id: SpellId): void;
   order(order: Order, who: Group | 'all'): void;
-  found(cfg: SoloSetup, here: boolean): void;
+  found(cfg: SoloSetup, here: boolean, at?: Vec2): void;
+  /** Aloitusasetuksissa kartalta valittu oma linnan paikka. */
+  ownSpot(): Vec2 | null;
   saveSetup(): void;
   startBots(cfg: BotSetup): void;
   botAgain(): void;
@@ -507,14 +509,18 @@ export class Panels {
     const desk = !!this.host.desktop;
     const set = (f: () => void) => () => { f(); this.host.saveSetup(); this.setup(cfg); };
     const own = (v: OwnStart, icon: string, tip: string, why?: () => string | null) =>
-      this.tile({ key: `own:${v}`, icon, tip: () => tip, active: () => cfg.own === v, why, on: set(() => { cfg.own = v; }) });
+      this.tile({ key: `own:${v}`, icon, tip: () => tip, active: () => cfg.own === v, why, on: set(() => { cfg.own = v; if (v === 'map') this.host.toast('👆🗺️ 🏰', 2500); }) });
     const bot = (v: BotStartMode, icon: string, tip: string) =>
       this.tile({ key: `botstart:${v}`, icon, tip: () => tip, active: () => cfg.bots === v, on: set(() => { cfg.bots = v; }) });
     if (!desk && cfg.own === 'random') cfg.own = 'here';
     const goIcon = { here: '🏰📍', map: '🏰👆', random: '🏰🎲' }[cfg.own] + (cfg.bots === 'manual' ? '🤖👆' : '');
     const found = this.tile({
       key: 'found:here', icon: goIcon, cls: 'go', tip: () => 'Aloita: perusta linnat valituilla paikoilla', why: () => this.host.gpsProblem(),
-      on: () => (cfg.own === 'map' ? this.host.pick({ kind: 'castle', cfg }) : this.host.found(cfg, cfg.own === 'here')),
+      on: () => {
+        if (cfg.own !== 'map') return this.host.found(cfg, cfg.own === 'here');
+        const at = this.host.ownSpot();
+        return at ? this.host.found(cfg, false, at) : this.host.pick({ kind: 'castle', cfg });
+      },
     });
     this.open('setup',
       this.scenarioRow(cfg),
@@ -527,7 +533,7 @@ export class Panels {
       h('div', { class: 'cv-sect' }, '📍🏰'),
       row('🧍', 'Sinun linnasi paikka', this.host.tips,
         own('here', '📍', 'Tähän, missä komentaja seisoo'),
-        own('map', '👆', desk ? 'Valitse kartalta mistä tahansa alueelta' : 'Valitse kartalta (käskyn kantaman sisältä)'),
+        own('map', '👆', desk ? 'Napauta karttaa: linnan paikka mistä tahansa alueelta' : 'Napauta karttaa: linnan paikka käskyn kantaman sisältä'),
         own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
       row('🤖', 'Bottien linnat', this.host.tips,
         bot('far', '⚖️', 'Kauas, tasaisesti alueen reunoille'),
