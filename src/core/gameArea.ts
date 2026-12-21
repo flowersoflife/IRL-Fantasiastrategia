@@ -65,6 +65,19 @@ export class GameArea {
     return insideShape(this.shape, this.sizeMeters, this.toLocal(p), this.poly);
   }
 
+  /** Alueen sisällä oleva piste, mahdollisimman lähellä keskipistettä (oma muoto voi olla kovera). */
+  innerPoint(): GeoCoordinate {
+    if (this.contains(this.center)) return this.center;
+    const h = this.halfSize, inside = (v: Vec2) => insideShape(this.shape, this.sizeMeters, v, this.poly);
+    for (let r = 20; r <= h; r += 20) {
+      for (let k = 0; k < 24; k++) {
+        const v = { x: Math.cos((k / 24) * Math.PI * 2) * r, y: Math.sin((k / 24) * Math.PI * 2) * r };
+        if (inside(v)) return this.toGeo(v);
+      }
+    }
+    return this.center;
+  }
+
   /** Lounais- ja koillisnurkka (Leafletin rajoja varten). */
   bounds(): [GeoCoordinate, GeoCoordinate] {
     const h = this.halfSize;

@@ -135,17 +135,18 @@ const hud = new Hud(hudRoot, {
     if (!campaign) return;
     if (sim) return campaign.desktop?.chooseStart();
     // Oikealla GPS:llä: uusi alue ympärille paikan päällä, tai kaukaa valittuna tietokonetilassa.
-    campaign.chooseAreaOnMap((c, a) => {
+    const here = loc.current && loc.current.accuracy <= 50 ? loc.current.coord : undefined;
+    campaign.newAreaFlow((a) => {
       const cur = loc.current;
-      const near = cur && cur.accuracy <= 50 && Math.hypot((c.lat - cur.coord.lat) * 111000, (c.lon - cur.coord.lon) * 111000 * Math.cos((c.lat * Math.PI) / 180)) < 400;
       useArea(a);
-      if (near) return;
-      Storage.saveSimStart(c);
+      // Olet alueella: pelataan GPS:llä. Muuten alue pelataan tietokonetilassa sen keskeltä.
+      if (cur && cur.accuracy <= 50 && a.contains(cur.coord)) return;
+      Storage.saveSimStart(a.innerPoint());
       Storage.saveSim(true);
       const url = new URL(location.href);
       url.searchParams.delete('sim');
       location.href = url.toString();
-    });
+    }, here);
   },
   toggleBots: () => {
     const url = new URL(location.href);
@@ -205,7 +206,7 @@ function setAreaHere() {
   if (!loc.hasFix || !cur) return hud.showToast('Ei sijaintia vielä');
   if (cur.accuracy > 50) return hud.showToast(`Sijainti liian epätarkka (±${Math.round(cur.accuracy)} m). Odota hetki.`);
   // Strategiapelissä valitaan koko, muoto ja oma paikka alueella.
-  if (campaign && !bots) return campaign.areaSetup(cur.coord, (_, a) => useArea(a));
+  if (campaign && !bots) return campaign.newAreaFlow((a) => useArea(a), cur.coord);
   createArea(cur.coord);
   if (!solo) hud.showToast('Pelialue asetettu kaikille: 1 km × 1 km ympärilläsi');
 }
@@ -301,7 +302,11 @@ if (sim && !bots) {
     campaign.desktop = {
       walkTo: (c) => sim!.walkTo(c),
       target: () => sim!.walkTarget,
-      chooseStart: () => campaign.chooseAreaOnMap((c, a) => {
+      teleport: (c) => { sim!.teleport(c); Storage.saveSimStart(c); },
+      chooseStart: () => campaign.newAreaFlow((a) => {
+        // Komentaja alueen keskelle; tarkka oma paikka valitaan aloitusasetuksissa.
+        const p = sim!.current?.coord;
+        const c = p && a.contains(p) ? p : a.innerPoint();
         sim!.teleport(c);
         Storage.saveSimStart(c);
         useArea(a);
@@ -334,7 +339,7 @@ if (solo && !simulated && campaign) {
       location.href = url.toString();
     };
     campaign.offerDesktop(cur ? `📡 ±${Math.round(cur.accuracy)} m` : '📡❓', () => startDesktop(cur?.coord ?? null),
-      () => campaign.chooseAreaOnMap((c, a) => { useArea(a); startDesktop(c); }));
+      () => campaign.newAreaFlow((a) => { useArea(a); startDesktop(a.innerPoint()); }));
   }, desktop ? 2500 : 12000);
 }
 

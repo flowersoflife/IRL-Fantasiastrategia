@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../core/geo';
-import { BUILDINGS, MONSTER_COLOR, RULES, type BuildingType, type Game, type Order } from '../campaign/rules';
+import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Game, type Order } from '../campaign/rules';
 import { SITES } from '../campaign/scenario';
 import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
 import { CELL, T, type Grid } from '../campaign/terrain';
@@ -38,6 +38,8 @@ export interface Sync {
   spellRange: number;
   showRange: boolean;
   goal?: Vec2 | null;
+  /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
+  shown?: (b: Building) => boolean;
 }
 
 export interface Pt { x: number; y: number }
@@ -528,6 +530,7 @@ export class World3D {
   sync(g: Game, o: Sync): void {
     const s = g.s, seen = new Set<number>();
     for (const b of s.buildings) {
+      if (o.shown && !o.shown(b)) continue;
       seen.add(b.id);
       const d = BUILDINGS[b.type], color = b.side >= 0 ? g.f(b.side).color : MONSTER_COLOR;
       const hp = Math.max(0, b.hp / g.maxHpOf(b)), wip = b.left > 0, prog = wip ? 1 - b.left / d.time : hp;

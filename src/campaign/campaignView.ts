@@ -1,14 +1,15 @@
 import L from 'leaflet';
-import { GameArea, shapeHalf } from '../core/gameArea';
+import { GameArea } from '../core/gameArea';
 import { fromLocalMeters, toLocalMeters } from '../core/geo';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
 import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
+import { FogLayer } from './fogLayer';
 import { FxLayer } from './fxLayer';
 import { fetchHeights, fetchRelief } from './relief';
 import {
   BUILDINGS, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
-  type Building, type BuildingType, type CampaignState, type FactionSetup, type Group, type Order, type SpellId,
+  type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId,
 } from './rules';
 import { SCENARIOS, type Site } from './scenario';
 import { Sfx } from './sfx';
@@ -111,6 +112,7 @@ export class CampaignView implements Host {
     this.btn3d.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btn3d)) return; this.tips.hide(); void this.toggle3D(); });
     this.tips.attach(this.btn3d, () => (this.w3d ? '🗺️ Kartta' : '🏔️ 3D-näkymä (vasen veto siirtää, oikea kääntää, rulla zoomaa)'));
     this.pieces = new MapPieces(map, (p) => this.ll(p));
+    this.fogLayer = new FogLayer(map, (p) => this.ll(p));
     this.squads = this.newSquads();
     this.fx = new FxLayer((p) => this.latLng(p)).addTo(map);
     map.on('click', (e: L.LeafletMouseEvent) => this.onMapClick(e.latlng));
@@ -228,6 +230,7 @@ export class CampaignView implements Host {
     this.owed = 0;
     this.picking = null;
     this.peak.clear();
+    this.known.clear();
     this.fid = game.human?.id ?? -1;
     this.bots = game.s.factions.filter((f) => f.bot).map((f) => new Bot(game, f.id));
     this.squads.remove();
@@ -293,21 +296,72 @@ export class CampaignView implements Host {
     saveCfg('irl-strategia.botit.asetukset', this.botCfg);
   }
 
-  /** Linnan perustus: peli luodaan valituilla asetuksilla ja linna rakennetaan komentajan kohdalle tai valittuun paikkaan. */
-  found(cfg: SoloSetup, here: boolean, at?: Vec2): void {
+  /**
+   * Linnan perustus: peli luodaan valituilla asetuksilla. Oma linna komentajan kohdalle (here), kartalta valittuun
+   * paikkaan (at) tai arvottuun paikkaan. Botit asettuvat valitulla tavalla; 👆 = ensin valitaan jokaisen botin paikka.
+   */
+  found(cfg: SoloSetup, here: boolean, at?: Vec2, spots?: Vec2[]): void {
     const why = this.gpsProblem();
     if (why) return this.toast(why);
     const old = this.game, a = this.area;
     if (!old || !a || !this.pos) return;
     const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo');
+    state.fog = cfg.fog;
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
-    const spot = here ? this.findSpot(g, 0, 'castle') : at!;
-    const err = g.build(0, 'castle', spot);
+    let spot = here ? this.findSpot(g, 0, 'castle') : at ?? this.randomSpot(g);
+    if (!spot) return this.toast('🎲❌');
+    // Tietokonetilassa komentaja siirtyy kauas valittuun paikkaan; GPS:llä paikka on käskyn kantamalla.
+    if (!here && this.desktop?.teleport) {
+      const c = g.grid.center(g.grid.nearestPassable(g.grid.index(spot)));
+      spot = c;
+      g.moveCommander(0, c);
+    }
+    const err = g.whyNotBuild(0, 'castle', spot);
     if (err) return this.toast(err);
+    if (cfg.bots === 'manual' && !spots && cfg.rivals.length) {
+      this.picking = null;
+      return this.pick({ kind: 'botspot', cfg, own: spot, spots: [] });
+    }
+    g.botStarts = { mode: cfg.bots, spots };
+    g.build(0, 'castle', spot);
+    if (!here && this.desktop?.teleport) this.desktop.teleport(a.toGeo(spot));
+    this.spotMarks.clearLayers();
     this.saveSetup();
     this.begin(g);
     this.toast(`🏰🚧 ${g.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ')}`, 4000);
+  }
+
+  /** Bottien itse valitut paikat näkyvät kartalla valinnan ajan. */
+  private spotMarks = L.layerGroup();
+
+  /** Botin paikan napautus: kun kaikki on valittu, linnat perustetaan. */
+  private botSpot(pk: Extract<Pick, { kind: 'botspot' }>, g: Game, p: Vec2): void {
+    const all = [pk.own, ...pk.spots];
+    if (!g.grid.passable(g.grid.index(p))) return this.toast(`⛔ ${g.grid.info(p).name}`);
+    if (all.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 50)) return this.toast('↔️❌ 50 m');
+    pk.spots.push(p);
+    const n = pk.spots.length, f = g.s.factions[n];
+    this.spotMarks.addTo(this.map);
+    if (n === 1) L.marker(this.ll(pk.own), { interactive: false, icon: L.divIcon({ className: 'cv-flag', html: '<span>🏰</span>', iconSize: [30, 30] }) }).addTo(this.spotMarks);
+    L.marker(this.ll(p), { interactive: false, icon: L.divIcon({ className: 'cv-flag', html: `<span>${f?.icon ?? '🤖'}</span>`, iconSize: [30, 30] }) }).addTo(this.spotMarks);
+    if (n < pk.cfg.rivals.length) return this.panels.pickBar(pk);
+    this.picking = null;
+    this.panels.close();
+    const at = pk.cfg.own === 'here' ? undefined : pk.own;
+    this.found(pk.cfg, pk.cfg.own === 'here', at ?? pk.own, pk.spots);
+  }
+
+  /** Arvottu kuljettava paikka alueelta (vähintään 30 m reunasta). */
+  private randomSpot(g: Game): Vec2 | null {
+    const gr = g.grid;
+    for (let k = 0; k < 600; k++) {
+      const i = Math.floor(Math.random() * gr.cells.length);
+      if (!gr.passable(i)) continue;
+      const p = gr.center(i);
+      if (Math.abs(p.x) < gr.size / 2 - 80 && Math.abs(p.y) < gr.size / 2 - 80) return p;
+    }
+    return null;
   }
 
   startBots(cfg: BotSetup): void {
@@ -378,8 +432,10 @@ export class CampaignView implements Host {
     if (this.owed > STEP * MAX_STEPS) this.owed = 0;   // hidas laite: ei kerätä jonoa
     if (g.s.phase !== 'play') this.owed = 0;
     if (steps) {
-      const sprites = g.sprites(this.selection(g));
-      const ev = g.fx.splice(0);
+      const fog = this.fogOf(g);
+      const sprites = g.sprites(this.selection(g), fog ?? undefined);
+      let ev = g.fx.splice(0);
+      if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || Game.seen(fog.eyes, e));
       if (this.w3d) {
         this.w3d.setSquads(sprites, STEP * steps);
         this.w3d.pushFx(ev);
@@ -412,6 +468,16 @@ export class CampaignView implements Host {
       this.panels.end(!solo);
     }
   }
+
+  /** Näkyvyys 🌫️: oman valtakunnan näköpisteet, jos sumu on päällä (yksinpelissä, kunnes peli loppuu). */
+  private fogOf(g: Game): { fid: number; eyes: Eye[] } | null {
+    if (!g.s.fog || this.mode !== 'solo' || this.fid < 0 || g.s.phase !== 'play') return null;
+    return { fid: this.fid, eyes: g.eyes(this.fid) };
+  }
+
+  /** Sumussa: vihollisen rakennukset, jotka on joskus nähty (pysyvät kartalla muistissa). */
+  private readonly known = new Set<number>();
+  private fogLayer!: FogLayer;
 
   /** Komentajan kävelykohde (tietokonetilan napautus), paikallisina metreinä. */
   private commanderGoal(): Vec2 | null {
@@ -453,7 +519,11 @@ export class CampaignView implements Host {
       if (n > (this.peak.get(this.fid) ?? 0)) this.peak.set(this.fid, n);
     }
     const p = this.picking;
+    const fog = this.fogOf(g);
+    if (fog) for (const b of g.s.buildings) if (b.side !== fog.fid && !this.known.has(b.id) && Game.seen(fog.eyes, b)) this.known.add(b.id);
+    this.fogLayer.set(fog && !this.w3d ? fog.eyes : null, this.area?.outlineLocal() ?? []);
     const opts = {
+      shown: fog ? (b: Building) => b.side === fog.fid || this.known.has(b.id) : undefined,
       fid: this.mode === 'solo' ? this.fid : this.follow,
       placing: !!p && p.kind === 'build',
       spellRange: p && p.kind === 'spell' ? SPELLS[p.id].range : 0,
@@ -506,7 +576,7 @@ export class CampaignView implements Host {
   }
 
   /** Tietokonetila (main.ts asettaa): hiirikävely ja aloituspaikan valinta kartalta. */
-  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void; target?(): GeoCoordinate | null } | null = null;
+  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void; target?(): GeoCoordinate | null; teleport?(c: GeoCoordinate): void } | null = null;
   private startCb: ((c: GeoCoordinate) => void) | null = null;
   /** Seuraava karttanapsautus valitsee aloituspaikan. */
   chooseStartOnMap(cb: (c: GeoCoordinate) => void): void {
@@ -523,66 +593,101 @@ export class CampaignView implements Host {
   }
 
   /**
-   * Uusi alue: ensin aloituspaikka kartalta, sitten koko, muoto ja oma paikka alueella (esikatselu kartalla).
-   * done saa aloituspaikan ja alueen.
+   * Uusi alue: napautus kartalle asettaa alueen (koko ja muoto valitaan paneelista), raahaus siirtää sitä.
+   * Oma muoto ✏️: napautukset lisäävät kulmia, kulmia ja koko muotoa voi raahata. ▶️ antaa alueen done-kutsulle.
+   * initial = alueen keskipiste valmiiksi (esim. GPS-sijainti).
    */
-  chooseAreaOnMap(done: (start: GeoCoordinate, area: GameArea) => void): void {
-    this.chooseStartOnMap((c) => this.areaSetup(c, done));
-  }
-
-  /** Alueen asetukset annetusta aloituspaikasta (myös GPS:llä "Aseta pelialue tähän"). */
-  areaSetup(start: GeoCoordinate, done: (start: GeoCoordinate, area: GameArea) => void): void {
+  newAreaFlow(done: (area: GameArea) => void, initial?: GeoCoordinate): void {
     if (this.w3d) void this.toggle3D(false).then(() => { try { localStorage.setItem(PREF_3D, '1'); } catch { /* ei tallennusta */ } });
+    if (!initial && this.map.getZoom() > 14) this.map.setZoom(14);
     const cfg = loadAreaCfg();
+    if (cfg.shape === 'custom') cfg.shape = 'square';
+    let center: GeoCoordinate | null = initial ?? null;
     let poly: GeoCoordinate[] = [];
-    if (cfg.shape === 'custom') cfg.shape = 'square';   // oma muoto piirretään joka kerta uudelleen
-    const preview = L.layerGroup().addTo(this.map);
-    const area = () => cfg.shape === 'custom' ? customArea(start, poly) ?? areaFor(start, { ...cfg, shape: 'square' }) : areaFor(start, cfg);
-    const draw = (fit: boolean) => {
-      preview.clearLayers();
-      const ring = (this.panels.id === 'draw' ? poly : area().outline()).map((p) => [p.lat, p.lon] as L.LatLngTuple);
-      if (ring.length >= 2) L.polygon(ring, { color: '#ffd91a', weight: 3, dashArray: '8 6', fillColor: '#ffd91a', fillOpacity: 0.12, interactive: false }).addTo(preview);
-      if (this.panels.id === 'draw') for (const p of ring) L.circleMarker(p, { radius: 6, color: '#2a1c0e', weight: 2, fillColor: '#ffd91a', fillOpacity: 1, interactive: false }).addTo(preview);
-      L.marker([start.lat, start.lon], { icon: L.divIcon({ className: 'cv-flag', html: '<span>🧍</span>', iconSize: [28, 28] }), interactive: false }).addTo(preview);
-      if (fit && ring.length >= 3) this.map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
+    /** Lisättyjen kulmien paikat (↩️ poistaa viimeksi lisätyn). */
+    const added: number[] = [];
+    const map = this.map, layer = L.layerGroup().addTo(map);
+    const area = (): GameArea | null => cfg.shape === 'custom' ? customArea(poly[0], poly) : center ? new GameArea(center, cfg.size, cfg.shape) : null;
+    const ll = (c: GeoCoordinate) => [c.lat, c.lon] as L.LatLngTuple;
+    const geo = (l: L.LatLng): GeoCoordinate => ({ lat: l.lat, lon: l.lng });
+    const shift = (c: GeoCoordinate, d: { lat: number; lon: number }) => ({ lat: c.lat + d.lat, lon: c.lon + d.lon });
+    let shape: L.Polygon | null = null;
+    const redraw = (fit = false) => {
+      layer.clearLayers();
+      shape = null;
+      const a = area(), ring = cfg.shape === 'custom' ? poly.map(ll) : a ? a.outline().map(ll) : [];
+      if (ring.length >= 2) {
+        shape = L.polygon(ring, { color: '#ffd91a', weight: 3, dashArray: '8 6', fillColor: '#ffd91a', fillOpacity: 0.16, className: 'cv-area-drag' }).addTo(layer);
+        // Koko alueen raahaus hiirellä tai sormella.
+        shape.on('mousedown', (e: L.LeafletMouseEvent) => {
+          L.DomEvent.stop(e);
+          map.dragging.disable();
+          let last = e.latlng;
+          const move = (m: L.LeafletMouseEvent) => {
+            const d = { lat: m.latlng.lat - last.lat, lon: m.latlng.lng - last.lng };
+            last = m.latlng;
+            if (center) center = shift(center, d);
+            poly = poly.map((c) => shift(c, d));
+            shape?.setLatLngs((cfg.shape === 'custom' ? poly : area()?.outline() ?? []).map(ll));
+          };
+          const up = () => { map.off('mousemove', move); map.off('mouseup', up); map.dragging.enable(); redraw(); };
+          map.on('mousemove', move);
+          map.on('mouseup', up);
+        });
+      }
+      if (cfg.shape === 'custom') {
+        poly.forEach((c, k) => {
+          const m = L.marker(ll(c), { draggable: true, icon: L.divIcon({ className: 'cv-vertex', html: '<i></i>', iconSize: [22, 22] }) }).addTo(layer);
+          m.on('drag', () => { poly[k] = geo(m.getLatLng()); shape?.setLatLngs(poly.map(ll)); });
+          m.on('dragend', () => redraw());
+        });
+      } else if (center) {
+        const m = L.marker(ll(center), { draggable: true, icon: L.divIcon({ className: 'cv-flag cv-move', html: '<span>✥</span>', iconSize: [34, 34] }) }).addTo(layer);
+        m.on('drag', () => { center = geo(m.getLatLng()); shape?.setLatLngs(area()!.outline().map(ll)); });
+        m.on('dragend', () => redraw());
+      }
+      if (fit && ring.length >= 3) map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
+      panel();
     };
-    let lastSize = cfg.size;
-    const options = () => this.panels.area(cfg, () => {
+    const panel = () => this.panels.area(cfg, cfg.shape === 'custom' ? poly.length : center ? 1 : 0, () => {
       try { localStorage.setItem(AREA_KEY, JSON.stringify({ ...cfg, shape: cfg.shape === 'custom' ? 'square' : cfg.shape })); } catch { /* ei tallennusta */ }
-      draw(cfg.size !== lastSize);
-      lastSize = cfg.size;
-    }, () => {
-      preview.remove();
+      if (cfg.shape === 'custom' && !poly.length && center) {
+        // Oma muoto alkaa nykyisen alueen kulmista, joita voi raahata ja joihin voi lisätä.
+        const a = new GameArea(center, cfg.size, 'square');
+        poly = a.outline();
+      }
+      redraw();
+    }, () => { const k = added.pop(); poly.splice(k ?? poly.length - 1, 1); redraw(); }, () => {
+      const a = area();
+      if (!a) return this.toast(cfg.shape === 'custom' ? '✏️ 3+ 📍' : '👆🗺️', 2500);
+      layer.remove();
+      this.areaTap = null;
       this.panels.close();
-      done(start, area());
-    }, () => drawMode());
-    // ✏️ Oma muoto: napautukset lisäävät kulmapisteitä, ↩️ poistaa viimeisen, ✅ valmis.
-    const drawMode = () => {
-      poly = [];
-      const refresh = () => {
-        this.panels.drawArea(poly.length, () => { poly.pop(); refresh(); }, () => {
-          if (poly.length < 3) return this.toast('✏️ 3+ 📍', 2500);
-          const a = customArea(start, poly);
-          if (!a) return this.toast('📐 ≤ 2 km', 3000);
-          if (!a.contains(start)) return this.toast('🧍❌ ✏️', 3000);
-          cfg.shape = 'custom';
-          this.drawCb = null;
-          options();
-          draw(true);
-        }, () => { this.drawCb = null; cfg.shape = cfg.shape === 'custom' ? 'square' : cfg.shape; options(); draw(false); });
-        draw(false);
-      };
-      this.drawCb = (c) => { poly.push(c); refresh(); };
-      refresh();
+      done(a);
+    });
+    this.areaTap = (c) => {
+      if (cfg.shape === 'custom') {
+        // Uusi kulma lähimmälle sivulle (pienin lisäys kehään), jotta muoto ei mene ristiin.
+        let at = poly.length;
+        if (poly.length >= 3) {
+          const d = (a: GeoCoordinate, b: GeoCoordinate) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos((a.lat * Math.PI) / 180));
+          let best = Infinity;
+          poly.forEach((p, k) => { const q = poly[(k + 1) % poly.length], add = d(p, c) + d(c, q) - d(p, q); if (add < best) { best = add; at = k + 1; } });
+        }
+        poly.splice(at, 0, c);
+        if (poly.length >= 3 && !customArea(poly[0], poly)) { poly.splice(at, 1); return this.toast('📐 ≤ 2 km', 2500); }
+        added.push(at);
+      } else center = c;
+      redraw();
     };
-    options();
-    draw(true);
-    const stop = () => { if (this.panels.id !== 'area' && this.panels.id !== 'draw') { preview.remove(); this.drawCb = null; clearInterval(t); } };
+    redraw(!!initial);
+    const stop = () => { if (this.panels.id !== 'area') { layer.remove(); this.areaTap = null; clearInterval(t); } };
     const t = setInterval(stop, 500);
   }
 
-  /** Oman muodon piirron napautukset. */
-  private drawCb: ((c: GeoCoordinate) => void) | null = null;
+  /** Alueen asetuksen napautukset kartalle. */
+  private areaTap: ((c: GeoCoordinate) => void) | null = null;
+
 
   /** Paikannimen haku (OpenStreetMap Nominatim): kartta siirtyy paikkaan, josta voi napauttaa tarkan kohdan. */
   private async searchPlace(q: string): Promise<void> {
@@ -653,7 +758,8 @@ export class CampaignView implements Host {
     const was = this.picking;
     this.picking = null;
     this.ghostAt(null);
-    if (was?.kind === 'castle' && this.game?.s.phase === 'setup') this.panels.setup(this.soloCfg);
+    this.spotMarks.clearLayers();
+    if ((was?.kind === 'castle' || was?.kind === 'botspot') && this.game?.s.phase === 'setup') this.panels.setup(this.soloCfg);
     else this.panels.close();
     this.drawNow();
   }
@@ -714,9 +820,9 @@ export class CampaignView implements Host {
   // ---------- Kartan napautus ----------
 
   private onMapClick(latlng: L.LatLng): void {
-    if (this.drawCb) {
-      if (this.panels.id === 'draw') return this.drawCb({ lat: latlng.lat, lon: latlng.lng });
-      this.drawCb = null;
+    if (this.areaTap) {
+      if (this.panels.id === 'area') return this.areaTap({ lat: latlng.lat, lon: latlng.lng });
+      this.areaTap = null;
     }
     if (this.startCb && this.panels.id !== 'msg') this.startCb = null;   // valinta peruttiin sulkemalla paneeli
     if (this.startCb) {
@@ -775,6 +881,8 @@ export class CampaignView implements Host {
         return this.order({ type: 'move', x: p.x, y: p.y }, pk.group);
       case 'castle':
         return this.found(pk.cfg, false, p);
+      case 'botspot':
+        return this.botSpot(pk, g, p);
     }
   }
 
@@ -795,7 +903,9 @@ export class CampaignView implements Host {
   private hitBuilding(g: Game, latlng: L.LatLng): Building | null {
     const cp = this.clickPoint(latlng), at = this.w3d && this.area ? this.area.toLocal({ lat: latlng.lat, lon: latlng.lng }) : null;
     let best: Building | null = null, bd = 26;
+    const fog = this.fogOf(g);
     for (const b of g.s.buildings) {
+      if (fog && b.side !== fog.fid && !this.known.has(b.id)) continue;
       if (at && Math.hypot(b.x - at.x, b.y - at.y) < (b.type === 'castle' ? 15 : 8)) return b;
       const q = this.screen(b);
       if (!q) continue;
@@ -1106,18 +1216,9 @@ const AREA_KEY = 'irl-strategia.alue';
 function loadAreaCfg(): AreaCfg {
   try {
     const c = JSON.parse(localStorage.getItem(AREA_KEY) ?? 'null') as AreaCfg | null;
-    if (c && AREA_SIZES.includes(c.size) && ['square', 'wide', 'tall', 'round', 'custom'].includes(c.shape) && c.pos >= 0 && c.pos <= 8) return c;
+    if (c && AREA_SIZES.includes(c.size) && ['square', 'wide', 'tall', 'round', 'custom'].includes(c.shape) ) return c;
   } catch { /* oletukset */ }
-  return { size: 1000, shape: 'square', pos: 4 };
-}
-
-/** Alue, jossa aloituspaikka on valitussa kohdassa (kulma, reuna tai keskellä), noin 150 m reunasta. */
-export function areaFor(start: GeoCoordinate, cfg: AreaCfg): GameArea {
-  const { hx, hy } = shapeHalf(cfg.shape, cfg.size), m = Math.min(150, 0.3 * Math.min(hx, hy));
-  const px = (cfg.pos % 3) - 1, py = 1 - Math.floor(cfg.pos / 3);
-  let ox = px * (hx - m), oy = py * (hy - m);
-  if (cfg.shape === 'round' && px && py) { ox *= Math.SQRT1_2; oy *= Math.SQRT1_2; }
-  return new GameArea(fromLocalMeters(start, { x: -ox, y: -oy }), cfg.size, cfg.shape);
+  return { size: 1000, shape: 'square' };
 }
 
 /** Piirretystä monikulmiosta alue: keskipiste rajojen keskeltä, ruudukon sivu pisimmän mitan mukaan (enintään 2 km). */
@@ -1169,6 +1270,9 @@ function loadSolo(): SoloSetup {
     scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as SoloSetup['scenario']) : 'mixed',
     race: RACE_IDS.includes(v.race as SoloSetup['race']) ? (v.race as SoloSetup['race']) : 'human',
     rivals: rivals(v.rivals, 1, 3, [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }]),
+    fog: v.fog !== false,
+    own: v.own === 'map' || v.own === 'random' ? v.own : 'here',
+    bots: ['random', 'together', 'manual'].includes(v.bots as string) ? (v.bots as SoloSetup['bots']) : 'far',
   };
 }
 

@@ -55,7 +55,8 @@ export interface Unit extends Vec2 {
   cd?: number; guard?: number; expires?: number; ft?: number; run?: number; by?: number;
   stone?: number; haste?: number; fire?: number;
 }
-export interface Zone extends Vec2 { side: number; r: number; until: number; kind: 'storm' }
+/** storm = myrskymuuri, eye = paljastus (hetken), orb = näkyorbi (pysyvä). */
+export interface Zone extends Vec2 { side: number; r: number; until: number; kind: 'storm' | 'eye' | 'orb' }
 export interface FactionSetup { race: RaceId; bot: boolean; style?: string; name?: string }
 export interface CampaignState {
   v: 3; terrain?: number; center: GeoCoordinate; size: number; cells: string; relief?: string;
@@ -67,8 +68,16 @@ export interface CampaignState {
   nextId: number; scenario: ScenarioId;
   /** Simulaatiossa: peli päättyy viimeistään tähän (s), voittaja pisteillä. */
   maxTime?: number;
+  /** Näkyvyys 🌫️: viholliset näkyvät vain omien näkösäteellä. */
+  fog?: boolean;
 }
+
+/** Näköpiste: paikka ja säde (m). */
+export interface Eye extends Vec2 { r: number }
 export interface GameEvent { text: string; fid: number }
+/** Bottien aloituspaikat: kaukana toisistaan, satunnaiset, samasta paikasta (ihmisen linnan ympärillä) tai itse valitut. */
+export type BotStartMode = 'far' | 'random' | 'together' | 'manual';
+export interface BotStarts { mode: BotStartMode; spots?: Vec2[] }
 type Target = Unit | Building | Commander;
 type Attacker = Vec2 & { side: number };
 
@@ -383,16 +392,72 @@ export class Game {
     return null;
   }
 
-  /** Linnan paikka ratkaisee, minne muut asettuvat. Soolopelissä botit sijoittuvat kauas ihmisen linnasta. */
+  /** Bottien aloituspaikat soolopelissä (asetetaan ennen ihmisen linnaa; ei tallennu). */
+  botStarts: BotStarts = { mode: 'far' };
+
+  /** Linnan paikka ratkaisee, minne muut asettuvat: kauas, satunnaisesti, samaan paikkaan tai itse valittuihin. */
   private castleFounded(fid: number, castle: Building): void {
     const f = this.f(fid);
     Object.assign(f.commander, { down: false, hp: this.commanderMaxHp(fid) });
     if (this.s.phase !== 'setup') return;
     if (this.s.mode === 'solo' && !f.bot) {
-      for (const o of this.s.factions) if (o.id !== fid && !this.castleOf(o.id)) this.autoCastle(o.id);
+      const st = this.botStarts;
+      let k = 0;
+      for (const o of this.s.factions) {
+        if (o.id === fid || this.castleOf(o.id)) continue;
+        const spot = st.mode === 'manual' ? st.spots?.[k++] : undefined;
+        if (spot) this.castleAt(o.id, spot);
+        else if (st.mode === 'random') this.randomCastle(o.id);
+        else if (st.mode === 'together') this.nearCastle(o.id, castle);
+        else this.autoCastle(o.id);
+      }
       this.begin();
     }
-    void castle;
+  }
+
+  /** Linna annettuun paikkaan (lähin kuljettava ruutu). */
+  castleAt(fid: number, p: Vec2): void {
+    const g = this.grid, i = g.nearestPassable(g.index(p));
+    this.placeCastle(fid, g.center(i < 0 ? g.index({ x: 0, y: 0 }) : i));
+  }
+
+  /** Satunnainen paikka: kuljettava, yhteydessä muihin ja vähintään 80 m muista linnoista. */
+  randomCastle(fid: number): void {
+    const g = this.grid, others = this.s.buildings.filter((b) => b.type === 'castle');
+    for (let tries = 0; tries < 800; tries++) {
+      const i = Math.floor(this.random() * g.cells.length);
+      if (!g.passable(i)) continue;
+      const p = g.center(i);
+      if (Math.abs(p.x) > g.size / 2 - 30 || Math.abs(p.y) > g.size / 2 - 30) continue;
+      if (others.some((o) => dist(o, p) < 80) || (others.length && !this.reachable(others[0], p))) continue;
+      return this.placeCastle(fid, p);
+    }
+    this.autoCastle(fid);
+  }
+
+  /** Samasta paikasta: linnat rinkiin toisen linnan ympärille (noin 90 m). */
+  nearCastle(fid: number, at: Vec2): void {
+    const g = this.grid, others = this.s.buildings.filter((b) => b.type === 'castle');
+    const base = this.random() * Math.PI * 2;
+    for (let r = 90; r <= 260; r += 30) {
+      for (let k = 0; k < 24; k++) {
+        const a = base + (k / 24) * Math.PI * 2, p = { x: at.x + Math.cos(a) * r, y: at.y + Math.sin(a) * r };
+        if (!g.inside(p)) continue;
+        const i = g.index(p);
+        if (!g.passable(i) || others.some((o) => dist(o, p) < 75) || !this.reachable(at, p)) continue;
+        return this.placeCastle(fid, g.center(i));
+      }
+    }
+    this.randomCastle(fid);
+  }
+
+  private placeCastle(fid: number, p: Vec2): void {
+    const f = this.f(fid);
+    Object.assign(f.commander, { x: p.x, y: p.y });
+    f.trail = { x: p.x, y: p.y };
+    const b = this.addBuilding('castle', fid, p);
+    b.left = 0;
+    b.hp = this.maxHpOf(b);
   }
 
   /** Sijoittaa kaikkien linnat (bottiottelu) tasaisesti alueen ympärille ja aloittaa. */
@@ -424,12 +489,7 @@ export class Game {
       if (v > score) { score = v; best = i; }
     }
     if (best < 0) best = g.nearestPassable(g.index({ x: 0, y: 0 }));
-    const p = g.center(best), f = this.f(fid);
-    Object.assign(f.commander, { x: p.x, y: p.y });
-    f.trail = { x: p.x, y: p.y };
-    const b = this.addBuilding('castle', fid, p);
-    b.left = 0;
-    b.hp = this.maxHpOf(b);
+    this.placeCastle(fid, g.center(best));
   }
 
   private begin(): void {
@@ -631,6 +691,14 @@ export class Game {
       case 'haste': for (const u of own(d.radius)) { u.haste = s.time + d.time!; n++; } break;
       case 'flamingArrows': for (const u of own(d.radius)) if (UNITS[u.type].stats.ranged) { u.fire = s.time + d.time!; n++; } break;
       case 'stormWall': s.zones.push({ kind: 'storm', side: fid, x: at.x, y: at.y, r: d.radius, until: s.time + d.time! }); n = 1; break;
+      case 'reveal': s.zones.push({ kind: 'eye', side: fid, x: at.x, y: at.y, r: d.radius, until: s.time + d.time! }); n = 1; break;
+      case 'orb': {
+        const mine = s.zones.filter((z) => z.kind === 'orb' && z.side === fid);
+        if (mine.length >= 2) s.zones.splice(s.zones.indexOf(mine[0]), 1);
+        s.zones.push({ kind: 'orb', side: fid, x: at.x, y: at.y, r: d.radius, until: 1e9 });
+        n = 1;
+        break;
+      }
       case 'summon': {
         const count = 2;
         for (let k = 0; k < count; k++) { const u = this.spawn('elemental', fid, c); u.expires = s.time + d.time!; n++; }
@@ -926,7 +994,7 @@ export class Game {
       if (n >= R.legionMin) atkBonus += n >= R.legionBig ? 2 : 1;
     }
     // Myrskymuuri: nuolet eivät juuri osu suojattuihin.
-    for (const z of this.s.zones) if (z.side === to.side && dist(z, to) < z.r) rangedNeed += 2;
+    for (const z of this.s.zones) if (z.kind === 'storm' && z.side === to.side && dist(z, to) < z.r) rangedNeed += 2;
     return { defBonus: fromStats.ranged || fromStats.sp ? 0 : defBonus, rangedNeed, atkBonus, defenderBonus: { def: defenderDef, armor: armorBonus } };
   }
 
@@ -1290,9 +1358,28 @@ export class Game {
   // ---------- Piirto ----------
 
   /** Joukot ja komentajat piirtokerrokselle. */
-  sprites(selected?: Set<number>): SquadSprite[] {
+  /** Valtakunnan näköpisteet: komentaja, rakennukset ja joukot. */
+  eyes(fid: number): Eye[] {
+    const s = this.s, V = RULES.vision, out: Eye[] = [], f = this.f(fid);
+    if (f.alive && !f.commander.down) out.push({ x: f.commander.x, y: f.commander.y, r: V.commander });
+    for (const b of s.buildings) if (b.side === fid) out.push({ x: b.x, y: b.y, r: b.type === 'castle' ? V.castle : b.type === 'tower' ? V.tower : b.type === 'village' ? V.village : V.building });
+    for (const u of s.units) if (u.side === fid) out.push({ x: u.x, y: u.y, r: UNITS[u.type].fly ? V.fly : V.unit });
+    for (const z of s.zones) if (z.side === fid && z.kind !== 'storm') out.push({ x: z.x, y: z.y, r: z.r });
+    return out;
+  }
+
+  /** Näkyykö piste näköpisteistä. */
+  static seen(eyes: Eye[], p: Vec2): boolean {
+    for (const e of eyes) { const dx = e.x - p.x, dy = e.y - p.y; if (dx * dx + dy * dy <= e.r * e.r) return true; }
+    return false;
+  }
+
+  /** Joukot ja komentajat piirrettäviksi. eyes = sumu: muiden joukot vain näköpisteiden säteellä (oma valtakunta fid aina). */
+  sprites(selected?: Set<number>, fog?: { fid: number; eyes: Eye[] }): SquadSprite[] {
     const s = this.s, out: SquadSprite[] = [];
+    const hidden = (side: number, p: Vec2) => !!fog && side !== fog.fid && !Game.seen(fog.eyes, p);
     for (const u of s.units) {
+      if (hidden(u.side, u)) continue;
       const d = UNITS[u.type], look = this.look(u.type, u.side), f = u.side >= 0 ? this.f(u.side) : null;
       out.push({
         id: u.id, x: u.x, y: u.y, hd: u.hd, kind: look.kind, n: figuresAlive(u), max: d.figs, color: f?.color ?? MONSTER_COLOR, icon: look.icon,
@@ -1302,6 +1389,7 @@ export class Game {
     for (const f of s.factions) {
       if (!f.alive || f.commander.down || s.phase === 'setup' && !this.castleOf(f.id)) continue;
       const c = f.commander;
+      if (hidden(f.id, c)) continue;
       out.push({ id: 1_000_000 + f.id, x: c.x, y: c.y, hd: c.hd ?? 0, kind: 'commander', n: 1, max: 1, color: f.color, icon: f.icon, formation: 'loose', fighting: (c.cd ?? 0) > ROUND - 1, fly: false });
     }
     return out;

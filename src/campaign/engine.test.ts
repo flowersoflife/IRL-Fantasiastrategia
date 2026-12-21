@@ -321,3 +321,58 @@ test('ratsut ja katapultit kulkevat metsässä suhteessa hitaammin kuin jalkavä
   assert.ok(ratio('catapult') < ratio('spear') * 0.6);
   assert.equal(roughOf('wasp'), null);
 });
+
+test('bottien aloitustavat: samasta paikasta lähelle, itse valitut paikat, arvotut erilleen', () => {
+  const setups: FactionSetup[] = [{ race: 'human', bot: false }, { race: 'orc', bot: true }, { race: 'elf', bot: true }];
+  const castles = (g: Game) => g.s.factions.map((f) => g.castleOf(f.id)!);
+  const near = start(new Uint8Array(2500), undefined, 500, setups);
+  near.botStarts = { mode: 'together' };
+  found(near, { x: -150, y: -150 });
+  const [me, a, b] = castles(near);
+  for (const c of [a, b]) assert.ok(Math.hypot(c.x - me.x, c.y - me.y) < 280 && Math.hypot(c.x - me.x, c.y - me.y) >= 75);
+  assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 75);
+
+  const manual = start(new Uint8Array(2500), undefined, 500, setups);
+  manual.botStarts = { mode: 'manual', spots: [{ x: 150, y: 0 }, { x: 0, y: 150 }] };
+  found(manual);
+  const [, m1, m2] = castles(manual);
+  assert.ok(Math.hypot(m1.x - 150, m1.y) < 10 && Math.hypot(m2.x, m2.y - 150) < 10);
+
+  const random = start(new Uint8Array(2500), undefined, 500, setups);
+  random.botStarts = { mode: 'random' };
+  found(random);
+  const all = castles(random);
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.ok(Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y) >= 80);
+  assert.equal(random.s.phase, 'play');
+});
+
+test('näkyvyys: sumussa vihollisen komentaja näkyy vain omien näkösäteellä', () => {
+  const g = start();
+  found(g);
+  const enemy = g.f(1).commander, fog = { fid: 0, eyes: g.eyes(0) };
+  const ids = (list: ReturnType<Game['sprites']>) => list.map((s) => s.id);
+  assert.ok(ids(g.sprites()).includes(1_000_001));
+  assert.ok(!Game.seen(fog.eyes, enemy));
+  assert.ok(!ids(g.sprites(undefined, fog)).includes(1_000_001), 'kaukainen vihollinen piilossa');
+  assert.ok(ids(g.sprites(undefined, fog)).includes(1_000_000), 'oma komentaja näkyy');
+  g.moveCommander(1, { x: 40, y: 0 });
+  assert.ok(ids(g.sprites(undefined, { fid: 0, eyes: g.eyes(0) })).includes(1_000_001), 'lähellä näkyy');
+});
+
+test('paljastus näyttää alueen hetkeksi, näkyorbi pysyvästi (enintään kaksi)', () => {
+  const g = start();
+  found(g);
+  rich(g);
+  const far = { x: 0, y: 220 };
+  assert.ok(!Game.seen(g.eyes(0), far));
+  assert.equal(g.cast(0, 'reveal', far), null);
+  assert.ok(Game.seen(g.eyes(0), far));
+  run(g, 31);
+  assert.ok(!Game.seen(g.eyes(0), far), 'paljastus loppuu');
+  g.f(0).xp = 9999;
+  for (const y of [-150, 150, 0]) { g.f(0).spellCd.orb = 0; rich(g); assert.equal(g.cast(0, 'orb', { x: 120, y }), null); }
+  run(g, 60);
+  const orbs = g.s.zones.filter((z) => z.kind === 'orb');
+  assert.equal(orbs.length, 2);
+  assert.ok(!orbs.some((z) => z.y === -150), 'vanhin orbi katosi');
+});

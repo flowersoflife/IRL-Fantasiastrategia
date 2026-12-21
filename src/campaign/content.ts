@@ -139,7 +139,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   smithy: { name: 'Paja', icon: '⚒️', info: 'joukkojen päivitykset', cost: { gold: 80, hammers: 80 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, max: 1 },
   warschool: { name: 'Sotakoulu', icon: '🏫', info: 'muodostelmat: kilpimuuri ja legioona, tasolla 2 kiila', cost: { gold: 90, hammers: 90 }, hp: 12, time: 16, stats: { atk: 0, def: 1 }, up: { gold: 100, hammers: 80 }, upCastle: 2, max: 1 },
   circle: { name: 'Kutsupiiri', icon: '🌀', info: 'kutsutaiat, taiat latautuvat 25 % nopeammin', cost: { gold: 90, hammers: 60, mana: 20 }, hp: 10, time: 18, stats: { atk: 0, def: 1, resist: 2 }, max: 1 },
-  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas kukkulalta', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
+  tower: { name: 'Vartiotorni', icon: '🗼', info: 'ampuu lähestyviä, näkee kauas (🌫️ 210 m)', cost: { gold: 50, hammers: 60 }, hp: 15, time: 12, stats: shooter(1, 2, 2, 1), range: 90 },
 };
 /** Rakennukset, jotka komentaja voi rakennuttaa linnan jälkeen, valikon järjestyksessä. */
 export const BUILD_MENU: BuildingType[] = ['village', 'farm', 'lumber', 'mine', 'barracks', 'range', 'stable', 'mages', 'hive', 'workshop', 'smithy', 'warschool', 'circle', 'tower'];
@@ -159,7 +159,7 @@ export const XP_LEVELS = [0, 60, 160, 320, 550, 850];
 /** Komentajan läsnäolo: omat joukot tämän säteen sisällä saavat +1 hyökkäys ja +1 puolustus. */
 export const AURA = { range: 35, atk: 1, def: 1 };
 
-export type SpellId = 'fireball' | 'heal' | 'stoneSkin' | 'lightning' | 'flamingArrows' | 'haste' | 'stormWall' | 'summon' | 'chainLightning' | 'meteor';
+export type SpellId = 'fireball' | 'heal' | 'stoneSkin' | 'lightning' | 'flamingArrows' | 'haste' | 'stormWall' | 'summon' | 'chainLightning' | 'meteor' | 'reveal' | 'orb';
 /**
  * level = komentajan taso, jolla taika aukeaa. range = kantama komentajasta (0 = komentajan ympärille),
  * radius = vaikutusalue, time = kesto. circle = vaatii kutsupiirin.
@@ -175,6 +175,8 @@ export const SPELLS: Record<SpellId, SpellDef> = {
   stormWall: { name: 'Myrskymuuri', icon: '🌪️', school: 'Ilma', info: 'nuolet eivät juuri osu alueella oleviin omiin 30 s', level: 4, mana: 20, cooldown: 60, range: 60, radius: 35, time: 30, kind: 'zone' },
   summon: { name: 'Maaelementaali', icon: '🗿', school: 'Maa', info: 'kutsuu maaelementaalin 90 s (kutsupiiri: kaksi)', level: 3, mana: 30, cooldown: 90, range: 0, radius: 0, time: 90, circle: true, kind: 'summon' },
   chainLightning: { name: 'Ketjusalama', icon: '🌩️', school: 'Ilma', info: 'salama enintään viiteen viholliseen', level: 5, mana: 25, cooldown: 25, range: 90, radius: 30, kind: 'damage' },
+  reveal: { name: 'Paljastus', icon: '👁️', school: 'Ilma', info: 'näyttää kaukaisen alueen 30 s (🌫️ näkyvyys)', level: 1, mana: 10, cooldown: 25, range: 320, radius: 110, time: 30, kind: 'zone' },
+  orb: { name: 'Näkyorbi', icon: '🧿', school: 'Vesi', info: 'pysyvä silmä alueelle (enintään 2, vanhin katoaa) (🌫️ näkyvyys)', level: 2, mana: 30, cooldown: 60, range: 200, radius: 85, kind: 'zone' },
   meteor: { name: 'Meteori', icon: '🌠', school: 'Maa', info: 'kuusi iskua kaikkeen alueella, myös rakennuksiin', level: 6, mana: 40, cooldown: 60, range: 100, radius: 16, kind: 'damage' },
 };
 export const SPELL_IDS = Object.keys(SPELLS) as SpellId[];
@@ -218,6 +220,8 @@ export const RULES = {
   /** Linnan kauppa: kultaa hakuiksi (huono kurssi, mutta kulta ei jää käyttämättä). */
   trade: { gold: 50, hammers: 20 },
   spacing: 25, sight: 55,
+  /** Näkyvyys (sumu 🌫️): kuinka kauas kukin näkee, m. */
+  vision: { commander: 130, castle: 160, tower: 210, village: 100, building: 75, unit: 65, fly: 100 },
   buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[],
   reviveRange: 35,
   captureTime: 8, captureRange: 30, treasureRange: 15,

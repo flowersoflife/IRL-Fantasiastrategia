@@ -244,3 +244,14 @@ canvas.w3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0
 @keyframes cv-goal-spin { to { transform: rotate(360deg); } }
 .cv-grid3 { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
 .cv-area .cv-tile { min-width: 46px; }
+.cv-vertex { background: none; border: 0; }
+.cv-vertex i { position: absolute; inset: 3px; border-radius: 50%; background: #ffd91a; border: 3px solid #2a1c0e; box-shadow: 0 1px 4px rgba(0,0,0,.5); cursor: grab; }
+.cv-move span { font-size: 26px; color: #2a1c0e; text-shadow: 0 0 4px #ffd91a, 0 0 8px #ffd91a; cursor: grab; }
+path.cv-area-drag { cursor: move; }
+.cv-msg.small { font-size: 22px; padding: 2px; }
+.cv-sect { font-size: 18px; text-align: center; opacity: .8; border-top: 1px solid rgba(80,50,20,.35); margin-top: 4px; padding-top: 3px; }
+canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-events: none; }
+#map.cv-3d-on canvas.cv-fog { display: none !important; }
+.cv-orb span { opacity: .85; filter: drop-shadow(0 0 6px #c77dff); }
+/* Pitkän paneelin aloitusnapit pysyvät näkyvissä alareunassa. */
+.cv-sheet > .cv-tiles.wide:last-child { position: sticky; bottom: -8px; z-index: 2; background: var(--panel); margin: 0 -8px -8px; padding: 6px 8px 8px; box-shadow: 0 -8px 10px -8px rgba(0,0,0,.6); }
