@@ -287,7 +287,7 @@ export class Panels {
         },
       });
     });
-    children.push(row('🏫', 'Muodostelma (Sotakoulu)', this.host.tips, ...forms));
+    children.push(row(BUILDINGS.warschool.icon, 'Muodostelma (Sotakoulu)', this.host.tips, ...forms));
     this.open('army', ...children);
     this.live.add(() => { if (present() !== shown) this.army(); });
   }

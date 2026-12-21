@@ -55,6 +55,8 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   vartioivat hirviöleirit. Kohde vallataan rakentamalla viereen tai pitämällä joukkoja paikalla 8 s. Komentaja noutaa aarteen.
 - Komentajan taika: tulipallo (20 🔮), yksi taikaisku jokaiseen viholliseen alueella.
 - Kasarmi, ampumarata, ratsutalli ja velhotorni tuottavat joukkoja itsestään. Kaivos tuo lisää kultaa, vartiotorni ampuu.
+  Rakennuksen kuvake näyttää mitä se tuottaa tai tekee: 🪙 kultakaivos, 🪵 puunhakkuu, 🛡️ kasarmi, 🏹 ampumarata,
+  🧙 velhotorni, 🪨 piirityspaja, 🐝 hyönteispesä, 🎖️ sotakoulu (muodostelmat), 🗿 kutsupiiri, 🔭 vartiotorni.
 - 2–4 valtakuntaa (ihmiset 🤴 +15 % kultaa, örkit 👺 nopeampi koulutus, haltiat 🧝‍♀️ pidemmät jouset, metsä ei hidasta).
   Botit käyttävät samoja sääntöjä kuin pelaaja; tyylit tasapainoinen, ryntäys, kilpikonna, liikkuva ja taikuri.
 - Into 🔥: komentajan kävely nostaa intoa, ja into kasvattaa tuloja ja taistelua. Paikallaan istuminen laskee sitä.
@@ -70,7 +72,7 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 ### Käyttöliittymä (symbolit ensin)
 
 - Napit ovat kuvakkeita. Pitkä painallus (tai hiiri napin päällä) näyttää suomenkielisen nimen, selityksen ja hinnan.
-  Hinnat näkyvät symboleina (`60💰 40🔨`), puuttuva resurssi punaisena. Lukittu nappi näyttää lukon ja vaatimuksen (`🔒⭐3`, `🔒🏫`);
+  Hinnat näkyvät symboleina (`60💰 40🔨`), puuttuva resurssi punaisena. Lukittu nappi näyttää lukon ja vaatimuksen (`🔒⭐3`, `🔒🎖️`);
   napautus lukittuun tai liian kalliiseen näyttää syyn ilmoituksena.
 - Ylärivi: 💰🔨🌾🔮 ja tuotto minuutissa, ⭐ taso ja kokemuspalkki, 🔥 into, ❤️ komentaja, ⚔️ joukot, 🏰 linna, vastustajat, 🔊/🔇.
 - Alarivi: 🏗️ rakenna (valitse ja napauta karttaa; kylä 🏘️ rakennetaan aina siihen, missä seisot), ⚔️ joukot (ryhmä, käsky 🚩🏰⚔️📍,
@@ -92,7 +94,7 @@ Sama valinta avautuu GPS:llä ☰ → Aseta pelialue tähän. Muodon ulkopuoli o
 **Aloitusasetukset** (ennen linnaa): 🌫️ näkyvyys (sumu: viholliset näkyvät vain omien joukkojen, rakennusten ja
 komentajan lähellä; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
 tietokonetilassa) ja bottien linnat ⚖️ kauas / 🎲 arvotut / 🤝 samasta paikasta lähelle / 👆 itse valitut (napautetaan
-jokaiselle botille paikka). Sumussa näkee kauas 🗼 vartiotornista (500 m), 👁️ paljastus -taika näyttää kaukaisen alueen
+jokaiselle botille paikka). Sumussa näkee kauas 🔭 vartiotornista (500 m), 👁️ paljastus -taika näyttää kaukaisen alueen
 30 sekunniksi ja 🧿 näkyorbi jättää pysyvän silmän (enintään 2). Nähdyt vihollisen rakennukset jäävät muistiin.
 
 **Linnan ja kylän rakennusalue**: linnan ympärille (70 / 90 / 110 m linnan tason mukaan) ja valmiin kylän ympärille (katkoviivaympyrä) voi rakentaa, vaikka komentaja on kaukana.
