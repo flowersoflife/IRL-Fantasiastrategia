@@ -129,6 +129,10 @@ export class CampaignView implements Host {
     const unlock = () => { if (!this.sfx.ready) this.sfx.unlock(); };
     document.addEventListener('pointerdown', unlock, true);
     document.addEventListener('click', unlock, true);
+    // Napin painallukseen hiljainen naksahdus (ei karttaa napautettaessa).
+    document.addEventListener('click', (e) => {
+      if ((e.target as Element | null)?.closest?.('button')) this.sfx.ui('click');
+    }, true);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.save();
       else { void this.keepAwake(); this.last = performance.now(); }
@@ -610,6 +614,7 @@ export class CampaignView implements Host {
   // ---------- Host: toiminnot paneeleille ----------
 
   toast(text: string, ms = 2800): void {
+    if (text.includes('❌')) this.sfx.ui('deny');
     this.toasts.push(text, ms);
   }
 

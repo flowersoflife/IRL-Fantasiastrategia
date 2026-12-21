@@ -1,4 +1,6 @@
-// Pelin äänet syntetisoituina WebAudiolla: ei äänitiedostoja, ei latauksia.
+// Pelin äänet: oikeat äänitteet (public/sfx/*.mp3, lyhyet monopätkät Sonnissin GDC-paketista, rojaltivapaa)
+// ja niiden rinnalla WebAudio-synteesi. Äänitteet ladataan taustalla ensimmäisen napautuksen jälkeen; siihen asti
+// ja jos lataus epäonnistuu, soi syntetisoitu versio. Jousi, varsijousi ja surina ovat yhä syntetisoituja.
 //
 // Näkymä antaa samat Fx-tapahtumat kuin efektikerrokselle: sfx.play(game.fx, kameranKeskipiste).
 // Ääni vaimenee etäisyyden mukaan ja panoroituu vasemmalle/oikealle sen mukaan, missä tapahtuma on kameraan nähden.
@@ -126,6 +128,47 @@ const VOL: Record<string, number> = {
   summon: 0.55, storm: 0.6, flames: 0.45, spell: 0.4, hammer: 0.5, levelup: 0.55, capture: 0.55, chime: 0.45, gong: 0.8, horn: 0.6,
 };
 
+/**
+ * Mitkä äänitteet kuuluvat millekin äänelle (public/sfx/<nimi>.mp3). Useampi = arvotaan joka kerta, ettei toistu.
+ * Erikoistapaukset: tulipallo (suhahdus + räjähdys), katapultti (synteettinen narahdus + 'boulder'-jysähdys
+ * perillä) ja vasara (kolme naputusta) kootaan voice()-funktiossa.
+ */
+export const SAMPLES: Record<string, readonly string[]> = {
+  clash: ['clash1', 'clash2', 'clash3', 'clash4'],
+  thud: ['thud1', 'thud2', 'thud3'],
+  thwack: ['thwack1', 'thwack2', 'thwack3'],
+  tink: ['tink'],
+  death: ['death'],
+  collapse: ['collapse'],
+  zap: ['zap'],
+  firebolt: ['firebolt'],
+  fireball: ['whoosh', 'explosion'],
+  catapult: ['boulder'],
+  lightning: ['lightning'],
+  ice: ['ice'],
+  stone: ['stone'],
+  haste: ['haste'],
+  heal: ['heal'],
+  summon: ['summon'],
+  storm: ['storm'],
+  flames: ['flames'],
+  spell: ['spell'],
+  hammer: ['hammer1', 'hammer2', 'hammer3'],
+  levelup: ['levelup'],
+  capture: ['capture'],
+  chime: ['chime'],
+  gong: ['gong'],
+  horn: ['horn'],
+  click: ['click'],
+  deny: ['deny'],
+};
+/** Äänitteiden tasoitus suhteessa VOL-taulukkoon (äänitteet on normalisoitu huippuun, osumat ovat terävämpiä). */
+const SAMPLE_TRIM: Record<string, number> = { clash: 1.3, thwack: 1.1, tink: 1.2, zap: 1.3, gong: 0.9, horn: 0.9, flames: 0.8, storm: 0.8, summon: 0.8 };
+/** Äänet, joiden äänitettä voi hieman sävelkorkeudeltaan vaihdella (lyhyet osumat). */
+const VARY = new Set(['clash', 'thud', 'thwack', 'tink', 'death', 'zap', 'firebolt', 'hammer', 'click']);
+/** Käyttöliittymän äänet: eivät riipu kartasta. */
+export type UiSound = 'click' | 'deny';
+
 type Ctor = new () => BaseAudioContext;
 
 /** Ääniväylä yhdelle äänelle: voimakkuus ja panorointi. */
@@ -139,9 +182,15 @@ export class Sfx {
   /** Luotu oikeasta AudioContextista (ei OfflineAudioContext testissä). */
   private live = false;
   readonly limiter = new VoiceLimiter(6, 0.1, 24);
+  /** Ladatut äänitteet nimen mukaan. */
+  private readonly buffers = new Map<string, AudioBuffer>();
+  private loading = false;
 
-  /** make: valinnainen äänikontekstin luoja testejä varten (esim. OfflineAudioContext). */
-  constructor(private readonly make?: () => BaseAudioContext) {
+  /**
+   * make: valinnainen äänikontekstin luoja testejä varten (esim. OfflineAudioContext).
+   * fetchClip: äänitteen lataaja (oletus: fetch ./sfx/<nimi>.mp3). Ilman oikeaa AudioContextia ja ilman tätä äänitteitä ei ladata.
+   */
+  constructor(private readonly make?: () => BaseAudioContext, private readonly fetchClip?: (name: string) => Promise<ArrayBuffer>) {
     try {
       this._muted = typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEY) === '1';
     } catch {
@@ -187,6 +236,7 @@ export class Sfx {
         }
         this.ctx = ctx;
         this.build(ctx);
+        this.loadSamples();
       }
       const ctx = this.ctx as AudioContext;
       if (this.live && ctx.state !== 'running' && typeof ctx.resume === 'function') void ctx.resume().catch(() => undefined);
@@ -220,6 +270,75 @@ export class Sfx {
     const d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     this.noise = buf;
+  }
+
+  /** Montako äänitettä on ladattu (testit ja vianetsintä). */
+  get samplesLoaded(): number {
+    return this.buffers.size;
+  }
+
+  /** Lataa kaikki äänitteet taustalla. Epäonnistunut lataus jättää äänen syntetisoiduksi. */
+  private loadSamples(): void {
+    if (this.loading || !this.ctx) return;
+    const get = this.fetchClip ?? (this.live && typeof fetch === 'function'
+      ? (n: string) => fetch(`./sfx/${n}.mp3`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+      : null);
+    if (!get) return;
+    this.loading = true;
+    const ctx = this.ctx;
+    const names = [...new Set(Object.values(SAMPLES).flat())];
+    for (const n of names) {
+      void get(n)
+        .then((data) => new Promise<AudioBuffer>((ok, fail) => {
+          // Vanha Safari tuntee vain takaisinkutsumuodon.
+          const p = ctx.decodeAudioData(data, ok, fail) as Promise<AudioBuffer> | undefined;
+          if (p && typeof p.then === 'function') p.then(ok, fail);
+        }))
+        .then((b) => { this.buffers.set(n, b); })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Arpoo äänelle ladatun äänitteen (indeksi i = tietty). null = ei ladattu. */
+  private pick(type: string, i?: number): AudioBuffer | null {
+    const list = SAMPLES[type];
+    if (!list) return null;
+    if (i !== undefined) return this.buffers.get(list[i]) ?? null;
+    const ok = list.map((n) => this.buffers.get(n)).filter((b): b is AudioBuffer => !!b);
+    return ok.length ? ok[Math.floor(Math.random() * ok.length)] : null;
+  }
+
+  /** Soittaa äänitteen väylään. rate = toistonopeus (sävelkorkeus). */
+  private sample(b: Bus, buf: AudioBuffer, t: number, gain = 1, rate = 1): void {
+    const src = b.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    let node: AudioNode = src;
+    if (gain !== 1) {
+      const g = b.ctx.createGain();
+      g.gain.value = gain;
+      src.connect(g);
+      node = g;
+    }
+    node.connect(b.out);
+    src.start(t);
+  }
+
+  /** Käyttöliittymän ääni (napin painallus, virhe). Ei paikkaa, hiljainen. */
+  ui(kind: UiSound): void {
+    if (!this.ctx || !this.master || this._muted) return;
+    if (this.live && this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      if (!this.limiter.tryStart(kind, now, 0.15)) return;
+      const buf = this.pick(kind);
+      const b = this.bus(now + 0.005, kind === 'click' ? 0.22 : 0.35, 0);
+      if (buf) this.sample(b, buf, b.t, 1, kind === 'click' ? 0.95 + Math.random() * 0.1 : 1);
+      else if (kind === 'click') this.tone(b, 'sine', 1800, 1200, b.t, 0.001, 0.03, 0.3);
+      else this.tone(b, 'square', 220, 160, b.t, 0.005, 0.18, 0.2);
+    } catch {
+      /* ääni ei saa koskaan kaataa peliä */
+    }
   }
 
   /**
@@ -322,6 +441,7 @@ export class Sfx {
   private voice(type: string, e: Fx, t: number, gain: number, pan: number, listener: Vec2, hearing: number): void {
     const b = this.bus(t, gain, pan);
     const v = (x: number) => x * (0.92 + Math.random() * 0.16); // pieni vaihtelu, ettei toistu konemaisesti
+    if (this.voiceSample(type, e, b, listener, hearing)) return;
     switch (type) {
       case 'clash': {
         // Miekka: epäharmoniset metalliset osasävelet + napsahdus.
@@ -526,6 +646,53 @@ export class Sfx {
         this.brass(b, 147, t, 1.1, 0.7, 0.92);
         this.brass(b, 220, t + 0.02, 1.05, 0.25, 0.92);
         break;
+    }
+  }
+
+  /** Soittaa äänen äänitteenä, jos se on ladattu. false = ei äänitettä, käytä synteesiä. */
+  private voiceSample(type: string, e: Fx, b: Bus, listener: Vec2, hearing: number): boolean {
+    const t = b.t;
+    const rate = () => (VARY.has(type) ? 0.93 + Math.random() * 0.14 : 1);
+    switch (type) {
+      case 'fireball': {
+        // Suhahdus taivaalta ja räjähdys samaan aikaan kuin efektin pamaus.
+        const boom = this.pick('fireball', 1);
+        if (!boom) return false;
+        const whoosh = this.pick('fireball', 0);
+        if (whoosh) this.sample(b, whoosh, Math.max(0, t - 0.1), 0.5, 1.15);
+        this.sample(b, boom, t + FIREBALL_FALL);
+        return true;
+      }
+      case 'catapult': {
+        // Heiton narahdus pysyy syntetisoituna; perillä oikea jysähdys lentoajan päästä osuman kohdalla.
+        const hit = this.pick('catapult');
+        if (!hit) return false;
+        const o = this.tone(b, 'sawtooth', 75, 95, t, 0.02, 0.32, 0.25, 0.3);
+        this.lfo(o.frequency, b, 17, 18, t, 0.34);
+        this.noiseBurst(b, 'bandpass', 600, 450, 8, t, 0.02, 0.3, 0.6);
+        if (e.from) {
+          const ft = flightTime('boulder', Math.hypot(e.x - e.from.x, e.y - e.from.y));
+          const dx = e.x - listener.x, dy = e.y - listener.y;
+          const g2 = distanceGain(Math.hypot(dx, dy), hearing) * (VOL.thud ?? 0.6);
+          if (g2 > 0.01) this.sample(this.bus(t + ft, g2, stereoPan(dx, hearing)), hit, t + ft, 1, 0.9 + Math.random() * 0.15);
+        }
+        return true;
+      }
+      case 'hammer': {
+        // Kolme naputusta 0.2 s välein (sama tahti kuin efektissä), joka kerta eri puunkopautus.
+        if (!this.pick('hammer')) return false;
+        for (let i = 0; i < 3; i++) {
+          const buf = this.pick('hammer');
+          if (buf) this.sample(b, buf, t + i * 0.2, 1, rate());
+        }
+        return true;
+      }
+      default: {
+        const buf = this.pick(type);
+        if (!buf) return false;
+        this.sample(b, buf, t, SAMPLE_TRIM[type] ?? 1, rate());
+        return true;
+      }
     }
   }
 
