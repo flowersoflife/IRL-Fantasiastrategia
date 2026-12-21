@@ -376,3 +376,29 @@ test('paljastus näyttää alueen hetkeksi, näkyorbi pysyvästi (enintään kak
   assert.equal(orbs.length, 2);
   assert.ok(!orbs.some((z) => z.y === -150), 'vanhin orbi katosi');
 });
+
+test('kylän oma rakennusalue: rakentaa ilman komentajaa, kaupungintalo ja pääkaupunki kasvattavat', () => {
+  const g = start(new Uint8Array(40000), undefined, 2000);
+  found(g);
+  rich(g);
+  g.moveCommander(0, { x: 0, y: 395 });
+  assert.equal(g.build(0, 'village', { x: 0, y: 400 }), null);
+  run(g, 13);
+  rich(g);
+  g.moveCommander(0, { x: 0, y: 0 });   // komentaja kotona linnalla, kylä 400 m päässä
+  assert.equal(g.whyNotBuild(0, 'farm', { x: 40, y: 400 }), null, 'kylän alueelle voi rakentaa kaukaa');
+  assert.match(g.whyNotBuild(0, 'farm', { x: 60, y: 400 }) ?? '', /📏/, 'perusalue 45 m');
+  assert.match(g.whyNotBuild(0, 'capitol', { x: 0, y: 430 }) ?? '', /🔒/);
+  assert.equal(g.build(0, 'hall', { x: 0, y: 430 }), null);
+  assert.match(g.whyNotBuild(0, 'hall', { x: -30, y: 420 }) ?? '', /🏛️✅/, 'yksi kaupungintalo per kylä');
+  run(g, 15);
+  rich(g);
+  assert.equal(g.whyNotBuild(0, 'farm', { x: 70, y: 400 }), null, 'kaupungintalo: 75 m');
+  g.f(0).castleLevel = 2;
+  assert.equal(g.build(0, 'capitol', { x: 30, y: 375 }), null);
+  run(g, 21);
+  rich(g);
+  assert.equal(g.villageZone(g.s.buildings.find((b) => b.type === 'village')!), RULES.villageZone.capitol);
+  assert.equal(g.whyNotBuild(0, 'farm', { x: -100, y: 400 }), null, 'pääkaupunki: 110 m');
+  assert.match(g.whyNotBuild(0, 'capitol', { x: -30, y: 380 }) ?? '', /1\/1/, 'yksi pääkaupunki per pelaaja');
+});

@@ -4,7 +4,7 @@ import { assert, beforeEach, test, vi } from 'vitest';
 import { GameArea } from '../core/gameArea';
 import { CampaignView } from './campaignView';
 import { Grid } from './terrain';
-import type { CampaignState } from './rules';
+import { BUILD_MENU, type CampaignState } from './rules';
 
 vi.mock('./vectorTiles', () => ({ fetchTerrain: async (_: unknown, size: number) => new Grid(size) }));
 vi.mock('./relief', async (orig) => ({ ...(await orig<typeof import('./relief')>()), fetchRelief: async (_: unknown, size: number) => new Uint8Array((size / 10) ** 2) }));
@@ -50,7 +50,7 @@ test('asetukset, linnan perustus, rakennusvalikko ja rakennuksen paikka kartalta
   assert.match(document.querySelector('.cv-top')!.textContent!, /💰/);
   press('a:build');
   assert.ok(document.querySelector('.cv-build'));
-  assert.equal(document.querySelectorAll('.cv-build [data-k^="b:"]').length, 14);
+  assert.equal(document.querySelectorAll('.cv-build [data-k^="b:"]').length, BUILD_MENU.length);
   press('b:farm');
   assert.ok(document.querySelector('.cv-pick'), 'paikan valinta');
   tap(0, 300);

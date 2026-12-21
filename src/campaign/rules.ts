@@ -334,7 +334,8 @@ export class Game {
     if (!this.grid.inside(p)) return '🗺️❌';
     const away = dist(c, p);
     if (type === 'village' && away > RULES.villageAt) return `🚶 ${Math.round(away)}/${RULES.villageAt} m`;
-    if (away > this.buildRange(fid)) return `📏 ${Math.round(away)}/${this.buildRange(fid)} m`;
+    // Kylän oma rakennusalue: sinne voi rakentaa, vaikka komentaja on kaukana (ei uusia kyliä).
+    if (away > this.buildRange(fid) && (type === 'village' || !this.inVillageZone(fid, p))) return `📏 ${Math.round(away)}/${this.buildRange(fid)} m`;
     if (!this.grid.passable(this.grid.index(p))) return `⛔ ${this.grid.info(p).name}`;
     if (s.buildings.some((b) => dist(b, p) < RULES.spacing)) return '↔️❌';
     if (d.max && s.buildings.filter((b) => b.side === fid && b.type === type).length >= d.max) return `${d.icon} ${d.max}/${d.max}`;
@@ -342,10 +343,40 @@ export class Game {
       if (away > RULES.villageAt) return `🚶 ${Math.round(away)}/${RULES.villageAt} m`;
       const near = s.buildings.find((b) => b.side === fid && (b.type === 'castle' || b.type === 'village') && dist(b, p) < RULES.villageGap);
       if (near) return `${BUILDINGS[near.type].icon}↔️ ${Math.round(dist(near, p))}/${RULES.villageGap} m`;
-    } else if (type !== 'castle' && !this.inTerritory(fid, p)) {
+    } else if (type === 'hall' || type === 'capitol') {
+      const v = this.villageNear(fid, p, RULES.villageZone.base);
+      if (!v) return `🏘️📏 ${RULES.villageZone.base} m`;
+      const civic = this.civicOf(v), any = this.civicOf(v, true);
+      if (type === 'hall' && any.hall) return '🏛️✅';
+      if (type === 'capitol' && !civic.hall) return '🔒🏛️';
+    } else if (type !== 'castle' && !this.inTerritory(fid, p) && !this.inVillageZone(fid, p)) {
       return `🏘️📏 ${RULES.territory} m`;
     }
     return this.missing(fid, d.cost);
+  }
+  /** Lähin oma valmis kylä säteellä r. */
+  villageNear(fid: number, p: Vec2, r: number): Building | null {
+    let best: Building | null = null, bd = r;
+    for (const b of this.s.buildings) if (b.side === fid && b.type === 'village' && b.left <= 0 && dist(b, p) <= bd) { best = b; bd = dist(b, p); }
+    return best;
+  }
+  /** Kylän kaupungintalo ja pääkaupunki (rakennettu kylän viereen). */
+  civicOf(v: Building, unfinished = false): { hall: boolean; capitol: boolean } {
+    let hall = false, capitol = false;
+    for (const b of this.s.buildings) {
+      if (b.side !== v.side || (!unfinished && b.left > 0) || dist(b, v) > RULES.villageZone.base) continue;
+      if (b.type === 'hall') hall = true;
+      if (b.type === 'capitol') capitol = true;
+    }
+    return { hall, capitol };
+  }
+  /** Kylän oma rakennusalue (m). */
+  villageZone(v: Building): number {
+    const c = this.civicOf(v), Z = RULES.villageZone;
+    return c.capitol ? Z.capitol : c.hall ? Z.hall : Z.base;
+  }
+  inVillageZone(fid: number, p: Vec2): boolean {
+    return this.s.buildings.some((b) => b.side === fid && b.type === 'village' && b.left <= 0 && dist(b, p) <= this.villageZone(b));
   }
   inTerritory(fid: number, p: Vec2) { return this.s.buildings.some((b) => b.side === fid && (b.type === 'castle' || b.type === 'village') && dist(b, p) <= RULES.territory); }
 
