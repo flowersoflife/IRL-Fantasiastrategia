@@ -277,6 +277,11 @@ export class Sfx {
     return this.buffers.size;
   }
 
+  /** Montako äänitettä on kaikkiaan. */
+  get samplesTotal(): number {
+    return new Set(Object.values(SAMPLES).flat()).size;
+  }
+
   /** Lataa kaikki äänitteet taustalla. Epäonnistunut lataus jättää äänen syntetisoiduksi. */
   private loadSamples(): void {
     if (this.loading || !this.ctx) return;

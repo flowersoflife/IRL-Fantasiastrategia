@@ -1253,7 +1253,7 @@ export class CampaignView implements Host {
     sound.dataset.k = 'sound';
     const set = () => { sound.textContent = this.sfx.muted ? '🔇' : '🔊'; };
     sound.addEventListener('click', (e) => { e.stopPropagation(); this.sfx.unlock(); this.sfx.muted = !this.sfx.muted; set(); });
-    this.tips.attach(sound, () => (this.sfx.muted ? 'Äänet pois' : 'Äänet päällä'));
+    this.tips.attach(sound, () => (this.sfx.muted ? 'Äänet pois' : `Äänet päällä · äänitteitä ladattu ${this.sfx.samplesLoaded}/${this.sfx.samplesTotal}`));
     set();
     return sound;
   }

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Äänitesti – IRL-Fantasiastrategia</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#2b2418;color:#f3e7c9;margin:0;padding:16px;max-width:640px;margin:auto}
+h1{font-size:1.3em} p{opacity:.85}
+.row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #4a3f2c;flex-wrap:wrap}
+.row span{flex:1;min-width:180px}
+button{font-size:1em;padding:8px 12px;border-radius:8px;border:1px solid #8a7550;background:#5a4a30;color:#fff;cursor:pointer}
+button:active{background:#7a6440} small{opacity:.6}
+#st{margin:8px 0;font-weight:bold} a{color:#ffd77a}
+</style></head><body>
+<h1>🔊 Äänitesti</h1>
+<p>Napauta ääntä kuullaksesi sen. Numeronapit soittavat yksittäiset vaihtoehdot, ▶ arpoo kuten pelissä.
+Jos jokin kuulostaa väärältä, kerro sen nimi.</p>
+<div id="st">Ladataan…</div>
+<div id="list"></div>
+<p><a href="./">← Takaisin peliin</a> <small>· äänet: Sonniss GDC 2026, ks. sfx/LÄHTEET.md</small></p>
+<script>
+const ROWS = [["⚔️ Miekat kalahtavat (lähitaistelu)", ["clash1", "clash2", "clash3", "clash4"]], ["💥 Raskas isku (iso osuma)", ["thud1", "thud2", "thud3"]], ["🏹 Nuoli osuu", ["thwack1", "thwack2", "thwack3"]], ["🛡️ Kilpi torjuu", ["tink"]], ["💀 Hahmo kaatuu", ["death"]], ["🏚️ Rakennus sortuu", ["collapse"]], ["✨ Taikanuoli", ["zap"]], ["🔥 Tulinuoli", ["firebolt"]], ["☄️ Tulipallo (suhahdus + räjähdys)", ["whoosh", "explosion"]], ["🪨 Katapultin kivi osuu", ["boulder"]], ["⚡ Salama", ["lightning"]], ["❄️ Jääpanssari", ["ice"]], ["🗿 Kivinahka", ["stone"]], ["💨 Kiire", ["haste"]], ["💚 Parannus", ["heal"]], ["👹 Manaus", ["summon"]], ["🌪️ Myrskymuuri", ["storm"]], ["🔥 Liekkinuolet", ["flames"]], ["🔮 Muu taika", ["spell"]], ["🔨 Rakentaminen", ["hammer1", "hammer2", "hammer3"]], ["⭐ Tasonnousu", ["levelup"]], ["🚩 Valtaus", ["capture"]], ["💰 Aarre", ["chime"]], ["🔔 Valtakunta putoaa", ["gong"]], ["📯 Sotatorvi", ["horn"]], ["🖱️ Napin painallus", ["click"]], ["❌ Virhe", ["deny"]]];
+const st = document.getElementById('st'), list = document.getElementById('list');
+let ctx = null; const bufs = new Map(); let ok = 0, fail = 0;
+const names = [...new Set(ROWS.flatMap((r) => r[1]))];
+function ensure() {
+  if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); load(); }
+  if (ctx.state !== 'running') ctx.resume();
+}
+function load() {
+  for (const n of names) fetch('./sfx/' + n + '.mp3', { cache: 'no-store' })
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then((d) => new Promise((res, rej) => ctx.decodeAudioData(d, res, rej)))
+    .then((b) => { bufs.set(n, b); ok++; show(); })
+    .catch(() => { fail++; show(); });
+}
+function show() { st.textContent = 'Äänitteitä ladattu ' + ok + ' / ' + names.length + (fail ? ' · ' + fail + ' epäonnistui' : ''); }
+function play(n, at = 0) {
+  const b = bufs.get(n); if (!b) return false;
+  const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(ctx.currentTime + at); return true;
+}
+function playRow(label, clips) {
+  if (clips[0] === 'whoosh') { play('whoosh'); play('explosion', 0.28); return; }
+  if (clips[0].startsWith('hammer')) { for (let i = 0; i < 3; i++) play(clips[Math.floor(Math.random() * clips.length)], i * 0.2); return; }
+  play(clips[Math.floor(Math.random() * clips.length)]);
+}
+for (const [label, clips] of ROWS) {
+  const row = document.createElement('div'); row.className = 'row';
+  const t = document.createElement('span'); t.textContent = label; row.append(t);
+  const b = document.createElement('button'); b.textContent = '▶'; row.append(b);
+  b.addEventListener('click', () => { ensure(); setTimeout(() => playRow(label, clips), bufs.size ? 0 : 600); });
+  if (clips.length > 1) clips.forEach((c, i) => {
+    const v = document.createElement('button'); v.textContent = String(i + 1); v.title = c; row.append(v);
+    v.addEventListener('click', () => { ensure(); setTimeout(() => play(c), bufs.size ? 0 : 600); });
+  });
+  list.append(row);
+}
+st.textContent = 'Napauta mitä tahansa ääntä aloittaaksesi (' + names.length + ' äänitettä).';
+</script></body></html>
