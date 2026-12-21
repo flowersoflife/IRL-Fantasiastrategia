@@ -235,6 +235,8 @@ export const RULES = {
   territory: 90,
   /** Kylän oma rakennusalue (m): siihen voi rakentaa ilman komentajaa. Kaupungintalo ja pääkaupunki kasvattavat. */
   villageZone: { base: 45, hall: 75, capitol: 110 },
+  /** Linnan oma rakennusalue linnan tason mukaan (taso 1, 2, 3). */
+  castleZone: [70, 90, 110],
   /** Kävely: matka lasketaan vasta, kun komentaja on siirtynyt näin paljon (GPS-värinä), ja hyppyjä ei lasketa. */
   trailStep: 8, trailJump: 60,
   /** Kävely kerryttää manaa: 1 mana / näin monta metriä. */

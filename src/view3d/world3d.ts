@@ -804,7 +804,7 @@ export class World3D {
 
   private syncRings(g: Game, o: Sync): void {
     const list = g.s.buildings.filter((b) => (b.type === 'castle' || b.type === 'village') && (o.fid === null || b.side === o.fid));
-    const zones = o.fid === null ? [] : list.filter((b) => b.type === 'village' && b.left <= 0).map((b) => [b, g.villageZone(b)] as const);
+    const zones = o.fid === null ? [] : list.map((b) => [b, g.zoneOf(b)] as const).filter(([, r]) => r > 0);
     const key = `${o.placing ? 1 : 0}|` + list.map((b) => b.id).join(',') + '|' + zones.map(([b, r]) => `${b.id}:${r}`).join(',');
     if (key !== this.ringKey) {
       this.ringKey = key;
