@@ -33,10 +33,16 @@ export const Storage = {
 
   /** Pelialue tallennetaan pelikohtaisesti (palvelimen kopio, jotta kartta näkyy heti avattaessa). */
   loadArea(game: string): GameArea | null {
-    const a = read<{ lat: number; lon: number; size: number; shape?: AreaShape }>(`${KEYS.area}.${game}`);
-    return a && Number.isFinite(a.lat) && Number.isFinite(a.lon) ? new GameArea({ lat: a.lat, lon: a.lon }, a.size || 1000, AREA_SHAPES.includes(a.shape as AreaShape) ? a.shape : 'square') : null;
+    const a = read<{ lat: number; lon: number; size: number; shape?: AreaShape; poly?: [number, number][] }>(`${KEYS.area}.${game}`);
+    if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) return null;
+    const poly = Array.isArray(a.poly) && a.poly.length >= 3 ? a.poly.map(([x, y]) => ({ x, y })) : null;
+    const shape = AREA_SHAPES.includes(a.shape as AreaShape) && (a.shape !== 'custom' || poly) ? a.shape! : 'square';
+    return new GameArea({ lat: a.lat, lon: a.lon }, a.size || 1000, shape, shape === 'custom' ? poly : null);
   },
-  saveArea: (game: string, a: GameArea) => write(`${KEYS.area}.${game}`, { lat: a.center.lat, lon: a.center.lon, size: a.sizeMeters, shape: a.shape }),
+  saveArea: (game: string, a: GameArea) => write(`${KEYS.area}.${game}`, {
+    lat: a.center.lat, lon: a.center.lon, size: a.sizeMeters, shape: a.shape,
+    poly: a.poly?.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]),
+  }),
 
   loadPlayer: () => read<{ id: string; team: string }>(KEYS.player),
   savePlayer: (p: { id: string; team: string }) => write(KEYS.player, p),
