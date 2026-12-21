@@ -73,6 +73,15 @@ type Target = Unit | Building | Commander;
 type Attacker = Vec2 & { side: number };
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+/** Ratsut ja katapultit kulkevat metsässä ja suolla vielä jalkaväkeä hitaammin (kerroin maaston päälle). */
+const ROUGH_HORSE: Partial<Record<number, number>> = { [T.FOREST]: 0.45, [T.WETLAND]: 0.6 };
+const ROUGH_SIEGE: Partial<Record<number, number>> = { [T.FOREST]: 0.5, [T.WETLAND]: 0.5, [T.DITCH]: 0.6 };
+export function roughOf(type: UnitType): Partial<Record<number, number>> | null {
+  const d = UNITS[type];
+  if (d.fly) return null;
+  return d.stats.horse ? ROUGH_HORSE : d.group === 'siege' ? ROUGH_SIEGE : null;
+}
+
 export const isBuilding = (t: Target): t is Building => 'lvl' in t;
 export const isUnit = (t: Target): t is Unit => 'home' in t;
 export const isCommander = (t: Target): t is Commander => 'down' in t;
@@ -840,7 +849,7 @@ export class Game {
     const form = u.side >= 0 ? FORMATIONS[this.f(u.side).formation[d.group]].speed : 1;
     const haste = (u.haste ?? 0) > s.time ? 1.5 : 1;
     const before = { x: u.x, y: u.y };
-    this.stepTowards(u, goal.p, d.speed * form * haste * dt, d.fly, u.side >= 0 && RACES[this.f(u.side).race].forest);
+    this.stepTowards(u, goal.p, d.speed * form * haste * dt, d.fly, u.side >= 0 && RACES[this.f(u.side).race].forest, roughOf(u.type));
     u.run = (u.run ?? 0) + dist(before, u);
   }
 
@@ -1199,9 +1208,17 @@ export class Game {
     return true;
   }
 
-  stepTowards(u: Vec2 & { hd?: number }, p: Vec2, move: number, fly = false, forest = false): void {
+  /**
+   * Askel kohti pistettä maaston mukaan. forest = rodun joukot kulkevat metsässä esteettä (haltiat).
+   * rough = joukkotyypin lisäkerroin maastotyypeittäin (ratsut ja katapultit metsässä ja suolla).
+   */
+  stepTowards(u: Vec2 & { hd?: number }, p: Vec2, move: number, fly = false, forest = false, rough: Partial<Record<number, number>> | null = null): void {
     const g = this.grid, away = dist(u, p);
-    const speedAt = (i: number) => { const v = g.speedAt(i) || 0.3; return forest && g.cells[i] === T.FOREST ? Math.max(v, 1) : v; };
+    const speedAt = (i: number) => {
+      const c = g.cells[i], v = g.speedAt(i) || 0.3;
+      if (forest && c === T.FOREST) return Math.max(v, 1);
+      return rough && rough[c] ? v * rough[c]! : v;
+    };
     if (away < 0.01) return;
     if (fly || (away < RULES.sight && this.clearLine(u, p))) {
       const step = Math.min(away, move * (fly ? 1 : speedAt(g.index(u))));

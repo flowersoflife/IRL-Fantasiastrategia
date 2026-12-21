@@ -3,7 +3,7 @@ import { assert, test } from 'vitest';
 import { Bot } from './ai';
 import { expectedDamage, swarmBonus } from './combat';
 import { classifyRelief, RELIEF } from './relief';
-import { BUILDINGS, Game, maxHp, newGame, RULES, SPELLS, UNITS, type FactionSetup } from './rules';
+import { BUILDINGS, Game, maxHp, newGame, roughOf, RULES, SPELLS, UNITS, type FactionSetup } from './rules';
 import { runMatch, seeded } from './sim';
 import { Grid, T } from './terrain';
 
@@ -306,4 +306,18 @@ test('kolmen botin ottelu päättyy ja tuottaa tuloksen', () => {
 test('ruudukko: koko ja rakennusten määrät', () => {
   assert.equal(new Grid(1000).n, 100);
   assert.equal(BUILDINGS.mine.max, 3);
+});
+
+test('ratsut ja katapultit kulkevat metsässä suhteessa hitaammin kuin jalkaväki', () => {
+  const g = start(new Uint8Array(2500).fill(T.FOREST));
+  const walk = (type: 'spear' | 'rider' | 'catapult', forest: boolean) => {
+    if (!forest) g.grid.cells.fill(T.OPEN); else g.grid.cells.fill(T.FOREST);
+    const u = { x: 0, y: 0 };
+    for (let k = 0; k < 20; k++) g.stepTowards(u, { x: 0, y: 200 }, UNITS[type].speed * 0.25, false, false, roughOf(type));
+    return u.y;
+  };
+  const ratio = (t: 'spear' | 'rider' | 'catapult') => walk(t, true) / walk(t, false);
+  assert.ok(ratio('rider') < ratio('spear') * 0.6, `ratsu ${ratio('rider')} vs jalka ${ratio('spear')}`);
+  assert.ok(ratio('catapult') < ratio('spear') * 0.6);
+  assert.equal(roughOf('wasp'), null);
 });
