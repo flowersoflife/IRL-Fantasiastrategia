@@ -29,7 +29,12 @@ export const EXAGGERATION = 1.7;
 const FIG = 2.4;
 /** Hahmojen väli löysässä rivissä (m), ennen hahmotyypin kerrointa. */
 const SPACING = 1.25 * FIG;
-/** Tätä kauempaa (m) joukot näytetään myös kuvakkeina. */
+/**
+ * Tätä kauempaa (m) joukot näytetään myös kuvakkeina, jotta ne eivät huku metsään tai pienuuteensa (Veikko 21.12.).
+ * Vain aivan lähellä kuvakkeet piilotetaan, koska hahmot näkyvät silloin itse.
+ */
+const NEAR_ICONS = 110;
+/** Tätä kauempaa kuvakkeet ovat täysikokoisia, lähempänä pienempiä. */
 const FAR = 650;
 /** Tätä pidempi hyppy (m) siirretään suoraan eikä liu'uteta. */
 const SNAP = 120;
@@ -562,7 +567,7 @@ export class World3D {
     for (const p of Object.values(this.parts)) p.count = 0;
     const m = new THREE.Matrix4(), sm = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const pos = new THREE.Vector3(), scl = new THREE.Vector3(), team = new THREE.Color(), tint = new THREE.Color(), white = new THREE.Color(1, 1, 1);
-    const t = now / 1000, showFar = camDist > FAR;
+    const t = now / 1000, showIcons = camDist > NEAR_ICONS, small = camDist < FAR;
     for (const [id, s] of this.squads) {
       const k = Math.min(1, (now - s.t0) / s.dur);
       s.x = s.fx + (s.tx - s.fx) * k;
@@ -622,8 +627,8 @@ export class World3D {
           this.parts.shade.add(m.compose(pos, q, scl), white);
         }
       }
-      // Kaukaa joukot erottuvat kuvakkeina; komentaja aina.
-      const wantIcon = showFar || kind === 'commander';
+      // Joukot erottuvat kuvakkeina aina, paitsi aivan läheltä katsottuna; komentaja aina.
+      const wantIcon = showIcons || kind === 'commander';
       let icon = this.far.get(id);
       if (wantIcon) {
         if (!icon) {
@@ -633,9 +638,10 @@ export class World3D {
           this.far.set(id, icon);
           this.pieces.add(icon);
         }
-        const sz = kind === 'commander' ? 0.055 : 0.032;
+        const sz = (kind === 'commander' ? 0.055 : 0.032) * (small ? 0.8 : 1);
         icon.scale.set(sz, sz, 1);
-        icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + size * 2.4, -s.y);
+        // Kuvake puiden latvojen yläpuolelle, ettei se näytä uppoavan metsään.
+        icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + Math.max(size * 2.4, 14), -s.y);
         icon.visible = true;
       } else if (icon) icon.visible = false;
     }
