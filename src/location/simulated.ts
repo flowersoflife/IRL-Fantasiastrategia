@@ -79,6 +79,11 @@ export class SimulatedProvider implements LocationProvider, HeadingProvider {
     this.emitGps();
   }
 
+  /** Hiirikävelyn kohde, tai null kun komentaja ei ole matkalla. */
+  get walkTarget(): GeoCoordinate | null {
+    return this.target ? fromLocalMeters(this.origin, this.target) : null;
+  }
+
   /** Kävele kohti pistettä (hiiren oikea painike / pitkä painallus). */
   walkTo(p: GeoCoordinate): void {
     this.target = toLocalMeters(this.origin, p);

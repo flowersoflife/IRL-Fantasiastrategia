@@ -18,6 +18,8 @@ export interface DrawOpts {
   spellRange: number;
   /** Näytetäänkö käskyn kantama. */
   showRange: boolean;
+  /** Komentajan oma kävelykohde (eri merkki kuin joukkojen 📍), tai null. */
+  goal?: Vec2 | null;
 }
 
 export class MapPieces {
@@ -27,6 +29,8 @@ export class MapPieces {
   private readonly sites = new Map<number, Piece>();
   private readonly flags = new Map<string, L.Marker>();
   private areaKey = '';
+  private goal: L.Marker | null = null;
+  private readonly goalLine = L.polyline([], { color: '#ffd91a', weight: 3, dashArray: '2 8', lineCap: 'round', opacity: 0.95, interactive: false });
   private overlay: L.ImageOverlay | null = null;
   private readonly range = L.circle([0, 0], { radius: 60, color: '#ffd91a', weight: 2, dashArray: '6 6', fill: false, interactive: false });
   private readonly spell = L.circle([0, 0], { radius: 60, color: '#c77dff', weight: 2, dashArray: '2 6', fillColor: '#c77dff', fillOpacity: 0.08, interactive: false });
@@ -42,6 +46,7 @@ export class MapPieces {
     this.buildings.clear();
     this.sites.clear();
     this.flags.clear();
+    this.goal = null;
     this.areaKey = '';
     this.overlay?.remove();
     this.overlay = null;
@@ -66,6 +71,20 @@ export class MapPieces {
       if (!this.layer.hasLayer(this.spell)) this.spell.addTo(this.layer);
     } else this.spell.remove();
     this.drawFlags(g, f ? f.orders : null);
+    this.drawGoal(f && !f.commander.down ? o.goal ?? null : null, f);
+  }
+
+  /** Komentajan kävelykohde: kruunumerkki ja katkoviiva komentajasta kohteeseen. */
+  private drawGoal(p: Vec2 | null, f: Game['s']['factions'][number] | null): void {
+    if (!p || !f) { this.goal?.remove(); this.goal = null; this.goalLine.remove(); return; }
+    if (!this.goal) {
+      this.goal = L.marker(this.ll(p), {
+        icon: L.divIcon({ className: 'cv-goal', html: `<i style="--c:${f.color}"></i><span>👑</span>`, iconSize: [34, 34] }),
+        interactive: false, keyboard: false,
+      }).addTo(this.layer);
+    } else this.goal.setLatLng(this.ll(p));
+    this.goalLine.setLatLngs([this.ll(f.commander), this.ll(p)]);
+    if (!this.layer.hasLayer(this.goalLine)) this.goalLine.addTo(this.layer);
   }
 
   private building(g: Game, b: Building): void {

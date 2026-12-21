@@ -411,6 +411,12 @@ export class CampaignView implements Host {
     }
   }
 
+  /** Komentajan kävelykohde (tietokonetilan napautus), paikallisina metreinä. */
+  private commanderGoal(): Vec2 | null {
+    const t = this.mode === 'solo' ? this.desktop?.target?.() : null;
+    return t && this.area ? this.area.toLocal(t) : null;
+  }
+
   private speedIndex(): number {
     return Math.max(0, SPEEDS.indexOf(this.speed));
   }
@@ -450,6 +456,7 @@ export class CampaignView implements Host {
       placing: !!p && p.kind === 'build',
       spellRange: p && p.kind === 'spell' ? SPELLS[p.id].range : 0,
       showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
+      goal: this.commanderGoal(),
     };
     if (this.w3d) this.w3d.sync(g, opts);
     else this.pieces.draw(g, opts);
@@ -497,7 +504,7 @@ export class CampaignView implements Host {
   }
 
   /** Tietokonetila (main.ts asettaa): hiirikävely ja aloituspaikan valinta kartalta. */
-  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void } | null = null;
+  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void; target?(): GeoCoordinate | null } | null = null;
   private startCb: ((c: GeoCoordinate) => void) | null = null;
   /** Seuraava karttanapsautus valitsee aloituspaikan. */
   chooseStartOnMap(cb: (c: GeoCoordinate) => void): void {
