@@ -786,6 +786,9 @@ export class SquadLayer extends L.Layer {
   /** Viimeksi piirrettyjen hahmojen määrä (mittausta varten). */
   figures = 0;
 
+  /** Onko paikallinen piste (m) maajoukoille kulkematon (talo, vesi)? Hahmot eivät piirry sellaisen päälle. */
+  blocked: ((x: number, y: number) => boolean) | null = null;
+
   constructor(private readonly toLatLng: (p: Vec2) => L.LatLng) {
     super();
   }
@@ -1159,6 +1162,9 @@ export class SquadLayer extends L.Layer {
       this.rings[k] = cx; this.rings[k + 1] = cy; this.rings[k + 2] = R * 0.95;
     }
     const c = Math.cos(s.ih), sn = Math.sin(s.ih), fwx = c, fwy = -sn * TILT, rtx = sn, rty = c * TILT;
+    // Näytön siirtymä -> paikalliset metrit (käänteinen affiininen kuvaus ilman siirtoa).
+    const blocked = this.blocked, det = this.ax * this.by - this.bx * this.ay || 1;
+    const iax = this.ax / det, iay = this.ay / det, ibx = this.bx / det, iby = this.by / det;
     let e = 1, prev: Float32Array | null = null;
     if (s.formPrev !== s.form && !s.fly) {
       e = Math.min(1, (now - s.formT0) / 700);
@@ -1178,8 +1184,13 @@ export class SquadLayer extends L.Layer {
       const v = s.id * 977 + i * 131, hv = hash(v + 4);
       f += (hash(v) - 0.5) * 0.32 * loose;
       r += (hash(v + 1) - 0.5) * 0.32 * loose;
-      FX[nf] = cx + (f * fwx + r * rtx) * unit;
-      FY[nf] = cy + (f * fwy + r * rty) * unit;
+      let ox = (f * fwx + r * rtx) * unit, oy = (f * fwy + r * rty) * unit;
+      // Talon tai veden päälle osuva hahmo vedetään joukon keskustaa kohti (talot ovat kuin kallioita).
+      if (blocked && !s.fly) {
+        for (let k = 0; k < 3 && blocked(s.ix + (iby * ox - ibx * oy), s.iy + (-iay * ox + iax * oy)); k++) { ox *= 0.5; oy *= 0.5; }
+      }
+      FX[nf] = cx + ox;
+      FY[nf] = cy + oy;
       FS[nf] = size * (0.96 + hash(v + 2) * 0.08);
       FK[nf] = s.k; FC[nf] = s.c; FD[nf] = s.face; FF[nf] = flags; FIX[nf] = v & 0xffff; FAL[nf] = alpha;
       FW[nf] = moving ? walk + hash(v + 3) * 0.6 : 0;

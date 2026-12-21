@@ -96,7 +96,7 @@ export class CampaignView implements Host {
     this.botCfg = loadBots();
     this.buildBar();
     this.pieces = new MapPieces(map, (p) => this.ll(p));
-    this.squads = new SquadLayer((p) => this.latLng(p)).addTo(map);
+    this.squads = this.newSquads();
     this.fx = new FxLayer((p) => this.latLng(p)).addTo(map);
     map.on('click', (e: L.LeafletMouseEvent) => this.onMapClick(e.latlng));
     // Hiirellä rakennettaessa haamu kursorin kohdalla: ✅ tai syy, miksi tähän ei voi rakentaa.
@@ -214,7 +214,7 @@ export class CampaignView implements Host {
     this.fid = game.human?.id ?? -1;
     this.bots = game.s.factions.filter((f) => f.bot).map((f) => new Bot(game, f.id));
     this.squads.remove();
-    this.squads = new SquadLayer((p) => this.latLng(p)).addTo(this.map);
+    this.squads = this.newSquads();
     this.fx.clear();
     game.fx.length = 0;
     this.pieces.clear();
@@ -478,6 +478,13 @@ export class CampaignView implements Host {
     this.picking = p;
     this.panels.pickBar(p);
     this.drawNow();
+  }
+
+  /** Joukkokerros: hahmot eivät piirry talojen tai veden päälle. */
+  private newSquads(): SquadLayer {
+    const layer = new SquadLayer((p) => this.latLng(p)).addTo(this.map);
+    layer.blocked = (x, y) => { const g = this.game?.grid; if (!g) return false; const q = { x, y }; return g.inside(q) && !g.passable(g.index(q)); };
+    return layer;
   }
 
   private ghost: L.Marker | null = null;
