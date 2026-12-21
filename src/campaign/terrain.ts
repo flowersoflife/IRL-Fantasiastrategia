@@ -2,7 +2,7 @@
 // Paikalliset koordinaatit ovat metrejä alueen keskeltä: x = itä, y = pohjoinen.
 
 import { fromLocalMeters, toLocalMeters, type GeoCoordinate, type Vec2 } from '../core/geo';
-import { insideShape, type AreaShape } from '../core/gameArea';
+import { insideShape, type GameArea } from '../core/gameArea';
 
 export const CELL = 10;
 /** Liikkeen kerroin korkeusluokan mukaan: tasainen, kukkula, vuori. */
@@ -27,10 +27,10 @@ export const TERRAIN = [
 ];
 
 /** Alueen muoto ruudukkoon: muodon ulkopuoliset ruudut reunaksi (ei kulkua, ei rakentamista). */
-export function applyShape(cells: Uint8Array, size: number, shape: AreaShape): Uint8Array {
-  if (shape === 'square') return cells;
-  const g = new Grid(size, cells);
-  for (let i = 0; i < cells.length; i++) if (!insideShape(shape, g.size, g.center(i))) cells[i] = T.OUT;
+export function applyShape(cells: Uint8Array, area: Pick<GameArea, 'sizeMeters' | 'shape' | 'poly'>): Uint8Array {
+  if (area.shape === 'square') return cells;
+  const g = new Grid(area.sizeMeters, cells);
+  for (let i = 0; i < cells.length; i++) if (!insideShape(area.shape, g.size, g.center(i), area.poly)) cells[i] = T.OUT;
   return cells;
 }
 

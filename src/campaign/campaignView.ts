@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import { GameArea, shapeHalf } from '../core/gameArea';
-import { fromLocalMeters } from '../core/geo';
+import { fromLocalMeters, toLocalMeters } from '../core/geo';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
 import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
@@ -161,7 +161,7 @@ export class CampaignView implements Host {
         this.panels.loading();
         try {
           const [grid, relief] = await Promise.all([fetchTerrain(area.center, area.sizeMeters), fetchRelief(area.center, area.sizeMeters)]);
-          saved.cells = applyShape(grid.cells, area.sizeMeters, area.shape).join('');
+          saved.cells = applyShape(grid.cells, area).join('');
           saved.relief = relief.join('');
           saved.terrain = TERRAIN_VERSION;
         } catch (e) {
@@ -200,7 +200,7 @@ export class CampaignView implements Host {
 
   /** Maasto luettu: yksinpelissä asetukset ja linnan perustus, bottiottelussa ottelun asetukset. */
   private ready(cells: Uint8Array, relief: Uint8Array): void {
-    if (this.area) applyShape(cells, this.area.sizeMeters, this.area.shape);
+    if (this.area) applyShape(cells, this.area);
     this.flat = { cells, relief };
     if (this.mode === 'bots') {
       this.after3d();
@@ -534,28 +534,55 @@ export class CampaignView implements Host {
   areaSetup(start: GeoCoordinate, done: (start: GeoCoordinate, area: GameArea) => void): void {
     if (this.w3d) void this.toggle3D(false).then(() => { try { localStorage.setItem(PREF_3D, '1'); } catch { /* ei tallennusta */ } });
     const cfg = loadAreaCfg();
+    let poly: GeoCoordinate[] = [];
+    if (cfg.shape === 'custom') cfg.shape = 'square';   // oma muoto piirretään joka kerta uudelleen
     const preview = L.layerGroup().addTo(this.map);
+    const area = () => cfg.shape === 'custom' ? customArea(start, poly) ?? areaFor(start, { ...cfg, shape: 'square' }) : areaFor(start, cfg);
     const draw = (fit: boolean) => {
       preview.clearLayers();
-      const a = areaFor(start, cfg), ring = a.outline().map((p) => [p.lat, p.lon] as L.LatLngTuple);
-      L.polygon(ring, { color: '#ffd91a', weight: 3, dashArray: '8 6', fillColor: '#ffd91a', fillOpacity: 0.12, interactive: false }).addTo(preview);
+      const ring = (this.panels.id === 'draw' ? poly : area().outline()).map((p) => [p.lat, p.lon] as L.LatLngTuple);
+      if (ring.length >= 2) L.polygon(ring, { color: '#ffd91a', weight: 3, dashArray: '8 6', fillColor: '#ffd91a', fillOpacity: 0.12, interactive: false }).addTo(preview);
+      if (this.panels.id === 'draw') for (const p of ring) L.circleMarker(p, { radius: 6, color: '#2a1c0e', weight: 2, fillColor: '#ffd91a', fillOpacity: 1, interactive: false }).addTo(preview);
       L.marker([start.lat, start.lon], { icon: L.divIcon({ className: 'cv-flag', html: '<span>🧍</span>', iconSize: [28, 28] }), interactive: false }).addTo(preview);
-      if (fit) this.map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
+      if (fit && ring.length >= 3) this.map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
     };
-    draw(true);
     let lastSize = cfg.size;
-    this.panels.area(cfg, () => {
-      try { localStorage.setItem(AREA_KEY, JSON.stringify(cfg)); } catch { /* ei tallennusta */ }
+    const options = () => this.panels.area(cfg, () => {
+      try { localStorage.setItem(AREA_KEY, JSON.stringify({ ...cfg, shape: cfg.shape === 'custom' ? 'square' : cfg.shape })); } catch { /* ei tallennusta */ }
       draw(cfg.size !== lastSize);
       lastSize = cfg.size;
     }, () => {
       preview.remove();
       this.panels.close();
-      done(start, areaFor(start, cfg));
-    });
-    const stop = () => { if (this.panels.id !== 'area') { preview.remove(); clearInterval(t); } };
+      done(start, area());
+    }, () => drawMode());
+    // ✏️ Oma muoto: napautukset lisäävät kulmapisteitä, ↩️ poistaa viimeisen, ✅ valmis.
+    const drawMode = () => {
+      poly = [];
+      const refresh = () => {
+        this.panels.drawArea(poly.length, () => { poly.pop(); refresh(); }, () => {
+          if (poly.length < 3) return this.toast('✏️ 3+ 📍', 2500);
+          const a = customArea(start, poly);
+          if (!a) return this.toast('📐 ≤ 2 km', 3000);
+          if (!a.contains(start)) return this.toast('🧍❌ ✏️', 3000);
+          cfg.shape = 'custom';
+          this.drawCb = null;
+          options();
+          draw(true);
+        }, () => { this.drawCb = null; cfg.shape = cfg.shape === 'custom' ? 'square' : cfg.shape; options(); draw(false); });
+        draw(false);
+      };
+      this.drawCb = (c) => { poly.push(c); refresh(); };
+      refresh();
+    };
+    options();
+    draw(true);
+    const stop = () => { if (this.panels.id !== 'area' && this.panels.id !== 'draw') { preview.remove(); this.drawCb = null; clearInterval(t); } };
     const t = setInterval(stop, 500);
   }
+
+  /** Oman muodon piirron napautukset. */
+  private drawCb: ((c: GeoCoordinate) => void) | null = null;
 
   /** Paikannimen haku (OpenStreetMap Nominatim): kartta siirtyy paikkaan, josta voi napauttaa tarkan kohdan. */
   private async searchPlace(q: string): Promise<void> {
@@ -687,6 +714,10 @@ export class CampaignView implements Host {
   // ---------- Kartan napautus ----------
 
   private onMapClick(latlng: L.LatLng): void {
+    if (this.drawCb) {
+      if (this.panels.id === 'draw') return this.drawCb({ lat: latlng.lat, lon: latlng.lng });
+      this.drawCb = null;
+    }
     if (this.startCb && this.panels.id !== 'msg') this.startCb = null;   // valinta peruttiin sulkemalla paneeli
     if (this.startCb) {
       const cb = this.startCb;
@@ -1075,7 +1106,7 @@ const AREA_KEY = 'irl-strategia.alue';
 function loadAreaCfg(): AreaCfg {
   try {
     const c = JSON.parse(localStorage.getItem(AREA_KEY) ?? 'null') as AreaCfg | null;
-    if (c && AREA_SIZES.includes(c.size) && ['square', 'wide', 'tall', 'round'].includes(c.shape) && c.pos >= 0 && c.pos <= 8) return c;
+    if (c && AREA_SIZES.includes(c.size) && ['square', 'wide', 'tall', 'round', 'custom'].includes(c.shape) && c.pos >= 0 && c.pos <= 8) return c;
   } catch { /* oletukset */ }
   return { size: 1000, shape: 'square', pos: 4 };
 }
@@ -1087,6 +1118,18 @@ export function areaFor(start: GeoCoordinate, cfg: AreaCfg): GameArea {
   let ox = px * (hx - m), oy = py * (hy - m);
   if (cfg.shape === 'round' && px && py) { ox *= Math.SQRT1_2; oy *= Math.SQRT1_2; }
   return new GameArea(fromLocalMeters(start, { x: -ox, y: -oy }), cfg.size, cfg.shape);
+}
+
+/** Piirretystä monikulmiosta alue: keskipiste rajojen keskeltä, ruudukon sivu pisimmän mitan mukaan (enintään 2 km). */
+export function customArea(start: GeoCoordinate, poly: GeoCoordinate[]): GameArea | null {
+  if (poly.length < 3) return null;
+  const pts = poly.map((c) => toLocalMeters(start, c));
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const size = Math.max(300, Math.ceil((Math.max(x1 - x0, y1 - y0) + 40) / 100) * 100);
+  if (size > Math.max(...AREA_SIZES)) return null;
+  const mid = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, center = fromLocalMeters(start, mid);
+  return new GameArea(center, size, 'custom', poly.map((c) => toLocalMeters(center, c)));
 }
 
 function loadRaw(key: string, area: GameArea): { state: Partial<CampaignState> & { cells: string }; current: boolean } | null {
