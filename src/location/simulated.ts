@@ -1,4 +1,4 @@
-import { fromLocalMeters, normalizeDegrees, type GeoCoordinate, type Vec2 } from '../core/geo';
+import { fromLocalMeters, normalizeDegrees, toLocalMeters, type GeoCoordinate, type Vec2 } from '../core/geo';
 import { HeadingFilter } from './headingFilter';
 import { GpsKalmanFilter } from './kalman';
 import { Storage } from './storage';
@@ -6,7 +6,8 @@ import { Emitter, type HeadingProvider, type LocationProvider, type LocationSamp
 
 /**
  * Simulaatiotila: sijaintia ja suuntaa ohjataan käsin, joten peliä voi testata kävelemättä.
- * Näppäimet: W/S tai ↑/↓ eteen/taakse, A/D sivuttain, Q/E käänny, Shift juokse.
+ * Näppäimet (kartan suunnassa): W/↑ pohjoiseen, S/↓ etelään, A/← länteen, D/→ itään, Q/E käänny, Shift juokse.
+ * Hiiren oikea painike (puhelimessa pitkä painallus) kävelee komentajan siihen; Shift+oikea siirtää heti.
  * Tuottaa GPS:n kaltaista kohinaa (1 Hz), joka ajetaan samojen suodattimien läpi kuin oikealla laitteella.
  */
 export class SimulatedProvider implements LocationProvider, HeadingProvider {
@@ -29,6 +30,10 @@ export class SimulatedProvider implements LocationProvider, HeadingProvider {
   private lastFrame = 0;
   private gpsTimer = 0;
   private headingTimer = 0;
+  /** Hiirellä valittu kävelykohde (paikalliset metrit). */
+  private target: Vec2 | null = null;
+  /** Hiirikävelyn nopeus kävelyyn verrattuna (testaamisen nopeuttamiseksi). */
+  clickSpeed = 2.5;
   /** Näytön nappien syöte: {x, y, turn} välillä -1..1. */
   uiInput = { x: 0, y: 0, turn: 0 };
 
@@ -65,10 +70,16 @@ export class SimulatedProvider implements LocationProvider, HeadingProvider {
   }
 
   teleport(p: GeoCoordinate): void {
+    this.target = null;
     this.origin = p;
     this.trueLocal = { x: 0, y: 0 };
     this.gpsFilter.reset();
     this.emitGps();
+  }
+
+  /** Kävele kohti pistettä (hiiren oikea painike / pitkä painallus). */
+  walkTo(p: GeoCoordinate): void {
+    this.target = toLocalMeters(this.origin, p);
   }
 
   start(): void {
@@ -114,11 +125,19 @@ export class SimulatedProvider implements LocationProvider, HeadingProvider {
     this.trueHeading = normalizeDegrees(this.trueHeading + Math.max(-1, Math.min(1, turn)) * this.turnSpeed * dt);
     const len = Math.hypot(mx, my);
     if (len > 0) {
+      // Kartan suunnassa (pohjoinen ylös), ja nuoli kääntyy kulkusuuntaan.
+      this.target = null;
       const s = (this.walkSpeed * (run ? this.runMultiplier : 1) * dt) / Math.max(1, len);
-      const h = (this.trueHeading * Math.PI) / 180;
-      const fx = Math.sin(h), fy = Math.cos(h); // eteenpäin (itä, pohjoinen)
-      const rx = fy, ry = -fx; // oikealle
-      this.trueLocal = { x: this.trueLocal.x + (fx * my + rx * mx) * s, y: this.trueLocal.y + (fy * my + ry * mx) * s };
+      this.trueLocal = { x: this.trueLocal.x + mx * s, y: this.trueLocal.y + my * s };
+      this.trueHeading = normalizeDegrees((Math.atan2(mx, my) * 180) / Math.PI);
+    } else if (this.target) {
+      const dx = this.target.x - this.trueLocal.x, dy = this.target.y - this.trueLocal.y, d = Math.hypot(dx, dy);
+      const step = this.walkSpeed * (run ? this.runMultiplier : this.clickSpeed) * dt;
+      if (d <= step) { this.trueLocal = this.target; this.target = null; }
+      else {
+        this.trueLocal = { x: this.trueLocal.x + (dx / d) * step, y: this.trueLocal.y + (dy / d) * step };
+        this.trueHeading = normalizeDegrees((Math.atan2(dx, dy) * 180) / Math.PI);
+      }
     }
 
     this.gpsTimer += dt;

@@ -129,6 +129,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-sheet.cv-pick, .cv-sheet.cv-msg { padding: 6px 8px; }
 .cv-x { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(255,255,255,.1); color: var(--ink); font-size: 15px; z-index: 1; }
 .cv-sheet:not(.cv-pick) > :first-child { padding-right: 34px; }
+.cv-i { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(255,255,255,.1); font-size: 16px; z-index: 1; padding: 0; }
+.cv-sheet.closable .cv-i { top: 40px; }
+.cv-i.on { background: #d4a24c; box-shadow: 0 0 0 2px #fff3; }
+.cv-tile .nm { display: none; }
+.cv-info .cv-tile .nm { display: block; font-size: 10px; line-height: 1.1; max-width: 78px; margin-top: 2px; color: var(--ink); opacity: .9; white-space: normal; overflow-wrap: break-word; hyphens: auto; }
+.cv-info .cv-tile { min-height: 66px; }
 .cv-row { display: flex; align-items: center; gap: 6px; }
 .cv-label { flex: none; width: 26px; text-align: center; font-size: 18px; opacity: .85; }
 .cv-tiles { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }

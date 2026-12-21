@@ -75,6 +75,14 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   pajan päivitykset, rakennusten tasot). Oman rakennuksen napautus: kunto, tuotanto ja taso. Oman joukon napautus avaa sen ryhmän käskyt.
 - Ennen linnaa valitaan skenaario, oma rotu, vastustajien määrä (1–3) sekä kunkin rotu ja tyyli.
 
+### Tietokoneella
+
+Jos tarkkaa sijaintia ei tule (tietokone), peli tarjoaa 🖥️▶️-napin: tietokonetila aloittaa selaimen karkeasta
+sijainnista. Hiiren oikea painike kävelee komentajan siihen, W/A/S/D liikkuu kartan suunnassa, Shift juoksee ja
+Shift + oikea painike siirtää heti. Takaisin oikeaan GPS:ään: ☰ → Simulaatio.
+
+Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selityksen tekemättä toimintoa.
+
 ### Bottiottelu
 
 ☰ → 🤖 Bottiottelu tai `?tila=botit`: 2–4 bottivaltakuntaa pelaa keskenään pelialueen oikeassa maastossa. Nopeus ⏸️ 1× 4× 16×,

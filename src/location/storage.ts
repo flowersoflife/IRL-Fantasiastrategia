@@ -6,6 +6,7 @@ const KEYS = {
   area: 'tornipeli.area',
   player: 'tornipeli.player',
   sim: 'tornipeli.sim',
+  simStart: 'tornipeli.simStart',
   lastGame: 'tornipeli.lastGame',
 };
 
@@ -45,4 +46,7 @@ export const Storage = {
 
   loadSim: () => read<boolean>(KEYS.sim) ?? false,
   saveSim: (v: boolean) => write(KEYS.sim, v),
+  /** Tietokonetilan aloituspaikka (karkea selainsijainti), jos pelialuetta ei vielä ole. */
+  loadSimStart: () => read<{ lat: number; lon: number }>(KEYS.simStart),
+  saveSimStart: (c: { lat: number; lon: number }) => write(KEYS.simStart, c),
 };

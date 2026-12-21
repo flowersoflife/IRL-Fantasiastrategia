@@ -16,6 +16,8 @@ export class Live {
 export class Tips {
   readonly el = h('div', { class: 'cv-tip hidden' });
   private hideTimer = 0;
+  /** Info-tila (ℹ️-nappi): napautus näyttää selityksen eikä tee toimintoa, ja napeissa näkyy nimi. */
+  info = false;
 
   constructor(root: HTMLElement) {
     root.append(this.el);
@@ -186,22 +188,27 @@ export function tile(o: TileOpts, tips: Tips, live: Live, toast: (t: string) => 
   const lock = h('span', { class: 'lock' });
   const badge = h('span', { class: 'badge' });
   const bar = h('i', { class: 'cv-bar' }, h('b'));
-  btn.append(lock, badge, bar);
+  const nm = h('span', { class: 'nm' });
+  btn.append(lock, badge, bar, nm);
   let lastWhy: string | null = null;
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (tips.swallow(btn)) return;
-    tips.hide();
-    if (lastWhy && !btn.classList.contains('soft')) return toast(lastWhy);
-    o.on();
-  });
-  tips.attach(btn, () => {
+  const tipText = () => {
     const why = o.why?.() ?? null, ex = explain(why);
     const cost = typeof o.cost === 'function' ? o.cost() : o.cost ?? null;
     const price = cost && Object.keys(cost).length ? `\n${costText(cost)}` : '';
     return o.tip() + price + (ex ? `\n${why} ${ex}` : '');
+  };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (tips.swallow(btn)) return;
+    if (tips.info) { tips.show(btn, tipText()); tips.hideSoon(6000); return; }
+    tips.hide();
+    if (lastWhy && !btn.classList.contains('soft')) return toast(lastWhy);
+    o.on();
   });
+  tips.attach(btn, tipText);
   live.add(() => {
+    const name = o.tip().split('\n')[0].replace(/ \(.*\)$/, '');
+    if (nm.textContent !== name) nm.textContent = name;
     const icon = typeof o.icon === 'function' ? o.icon() : o.icon;
     if (ic.textContent !== icon) ic.textContent = icon;
     const why = o.why?.() ?? null;
