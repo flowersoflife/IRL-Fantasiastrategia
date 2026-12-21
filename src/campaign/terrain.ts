@@ -209,6 +209,10 @@ export function buildGrid(center: GeoCoordinate, size: number, elements: OsmElem
   line(T.DITCH, t => /^(stream|ditch|drain)$/.test(t.waterway) && !t.tunnel);
   line(T.WATER, t => /^(river|canal)$/.test(t.waterway) && !t.tunnel);
   area(T.HOUSE, t => !!t.building && t.building !== 'no');
+  // Pienetkin talot ovat esteitä (kuin kallioita, yli vain lentäen): myös kulmapisteiden ruudut, vaikka ruudun keskipiste jää ulos.
+  each(t => !!t.building && t.building !== 'no', el => {
+    for (const q of rings(el)) for (const v of q) if (g.inside(v)) g.cells[g.index(v)] = T.HOUSE;
+  });
   const trail = /^(path|footway|track|cycleway|bridleway|steps)$/;
   line(T.PATH, t => trail.test(t.highway));
   line(T.ROAD, t => !!t.highway && !trail.test(t.highway) && !/^(proposed|construction|platform|corridor)$/.test(t.highway));

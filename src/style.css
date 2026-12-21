@@ -222,3 +222,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-far .cvs-in { transform: scale(.7); }
 .cvb-in, .cvs-in { transition: transform .2s; }
 .cv-kings .cv-sound { height: 32px; border-radius: 16px; }
+
+/* Rakennushaamu hiiren kohdalla (tietokone) */
+.cv-ghost-wrap { pointer-events: none; }
+.cv-ghost { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; pointer-events: none; white-space: nowrap; }
+.cv-ghost b { font-size: 26px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; background: rgba(255,255,255,.75); border: 3px solid #16a34a; opacity: .9; }
+.cv-ghost.bad b { border-color: #dc2626; filter: grayscale(.4); }
+.cv-ghost i { font-style: normal; margin-top: 3px; padding: 2px 7px; border-radius: 8px; background: rgba(0,0,0,.75); color: #fff; font-size: 13px; }
