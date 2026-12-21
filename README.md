@@ -77,9 +77,10 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 
 ### Tietokoneella
 
-Jos tarkkaa sijaintia ei tule (tietokone), peli tarjoaa 🖥️▶️-napin: tietokonetila aloittaa selaimen karkeasta
-sijainnista. Hiiren oikea painike kävelee komentajan siihen, W/A/S/D liikkuu kartan suunnassa, Shift juoksee ja
-Shift + oikea painike siirtää heti. Takaisin oikeaan GPS:ään: ☰ → Simulaatio.
+Jos tarkkaa sijaintia ei tule (tietokone), peli tarjoaa tietokonetilan: 🖥️▶️ aloittaa selaimen karkeasta sijainnista,
+🖥️🗺️👆 kartalta valitusta paikasta (aloitusvalikon 🧍🗺️👆 siirtää myöhemmin). Napsautus tyhjään maastoon (tai hiiren
+oikea painike) kävelee komentajan siihen, W/A/S/D liikkuu kartan suunnassa, Shift juoksee ja Shift + oikea painike
+siirtää heti. Liike päivittyy joka kuvassa ilman GPS-kohinaa. Takaisin oikeaan GPS:ään: ☰ → Simulaatio.
 
 Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selityksen tekemättä toimintoa.
 

@@ -460,9 +460,18 @@ export class CampaignView implements Host {
   }
 
   /** Tarkkaa sijaintia ei tule (tietokone): tarjoa tietokonetila, jossa liikutaan hiirellä ja näppäimillä. */
-  offerDesktop(why: string, go: () => void): void {
+  offerDesktop(why: string, go: () => void, pick: () => void): void {
     if (this.game && this.game.s.phase === 'play') return;
-    this.panels.desktop(why, go);
+    this.panels.desktop(why, go, pick);
+  }
+
+  /** Tietokonetila (main.ts asettaa): hiirikävely ja aloituspaikan valinta kartalta. */
+  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void } | null = null;
+  private startCb: ((c: GeoCoordinate) => void) | null = null;
+  /** Seuraava karttanapsautus valitsee aloituspaikan. */
+  chooseStartOnMap(cb: (c: GeoCoordinate) => void): void {
+    this.startCb = cb;
+    this.panels.message('👆🗺️');
   }
 
   gpsProblem(): string | null {
@@ -564,6 +573,12 @@ export class CampaignView implements Host {
   // ---------- Kartan napautus ----------
 
   private onMapClick(latlng: L.LatLng): void {
+    if (this.startCb) {
+      const cb = this.startCb;
+      this.startCb = null;
+      this.panels.close();
+      return cb({ lat: latlng.lat, lon: latlng.lng });
+    }
     const g = this.game;
     if (!g || !this.area) return;
     this.tips.hide();
@@ -590,6 +605,7 @@ export class CampaignView implements Host {
       if (u && u.side === this.fid) return this.panels.army(UNITS[u.type].group);
     }
     if (id !== 'none') return this.panels.close();
+    if (this.desktop && this.mode === 'solo') return this.desktop.walkTo({ lat: latlng.lat, lon: latlng.lng });
     this.terrainTip(g, p);
   }
 

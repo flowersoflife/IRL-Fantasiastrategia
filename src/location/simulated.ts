@@ -17,6 +17,8 @@ export class SimulatedProvider implements LocationProvider, HeadingProvider {
   gpsNoise = 8;
   headingNoise = 8;
   applyFilters = true;
+  /** GPS-näytteen väli sekunteina (oikea GPS 1 s; tietokonetilassa tiheämpi ja ilman kohinaa, jotta liike on sulavaa). */
+  gpsInterval = 1;
 
   private origin: GeoCoordinate;
   private trueLocal: Vec2 = { x: 0, y: 0 };
@@ -141,7 +143,7 @@ export class SimulatedProvider implements LocationProvider, HeadingProvider {
     }
 
     this.gpsTimer += dt;
-    if (this.gpsTimer >= 1) {
+    if (this.gpsTimer >= this.gpsInterval) {
       this.gpsTimer = 0;
       this.emitGps();
     }
