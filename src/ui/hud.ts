@@ -16,6 +16,8 @@ export interface HudActions {
   toggleMode(): void;
   /** Strategiapelissä: vaihto bottiottelun ja oman pelin välillä. */
   toggleBots?(): void;
+  /** Strategiapelissä: uusi peli toisella alueella (paikka valitaan kartalta). */
+  newArea?(): void;
 }
 
 /**
@@ -89,9 +91,10 @@ export class Hud {
     const debugBtn = h('button', { class: 'menu-item', onclick: () => this.debug.classList.toggle('hidden') }, 'Debug-tiedot');
     const modeBtn = h('button', { class: 'menu-item', onclick: () => actions.toggleMode() }, solo ? '🗼 Vaihda moninpeliin (tornit)' : '🏰 Vaihda strategiapeliin');
     const terrainBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleTerrain(); } }, '🌲 Näytä tai piilota maasto');
+    const newAreaBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.newArea?.(); } }, '🗺️👆 Uusi peli uudella alueella');
     const botsBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleBots?.(); } }, bots ? '🎮 Oma peli' : '🤖 Bottiottelu');
     this.menu.append(
-      ...(solo ? [this.newGameBtn, botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
+      ...(solo ? [this.newGameBtn, ...(bots ? [] : [newAreaBtn]), botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
       this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, debugBtn, modeBtn,
       ...(solo ? [] : [this.newGameBtn]), calib
     );
