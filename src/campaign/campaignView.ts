@@ -466,7 +466,7 @@ export class CampaignView implements Host {
     if (g.s.phase !== 'play') this.owed = 0;
     if (steps) {
       const fog = this.fogOf(g);
-      const sprites = g.sprites(this.selection(g), fog ?? undefined);
+      const sprites = this.spritesOf(g, fog);
       let ev = g.fx.splice(0);
       if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || Game.seen(fog.eyes, e));
       if (this.w3d) {
@@ -500,6 +500,11 @@ export class CampaignView implements Host {
       this.drawNow();
       this.panels.end(!solo);
     }
+  }
+
+  /** Piirrettävät joukot: sumussa vain näkyvät viholliset (kaikki kutsut tätä kautta, ettei mikään paljasta niitä). */
+  private spritesOf(g: Game, fog = this.fogOf(g)) {
+    return g.sprites(this.selection(g), fog ?? undefined);
   }
 
   /** 📖 Kirjasto: rakennuspolut, yksiköt ja taiat (oma rotu ja tilanne, jos peli on käynnissä). */
@@ -885,7 +890,7 @@ export class CampaignView implements Host {
   panelChanged(): void {
     this.refreshBar();
     const g = this.game;
-    if (g) (this.w3d ?? this.squads).setSquads(g.sprites(this.selection(g)), STEP);
+    if (g) (this.w3d ?? this.squads).setSquads(this.spritesOf(g), STEP);
   }
 
   // ---------- Kartan napautus ----------
@@ -1009,7 +1014,7 @@ export class CampaignView implements Host {
       this.map.getContainer().classList.remove('cv-3d-on');
       this.btn3d.textContent = '🏔️';
       const g = this.game;
-      if (g) { this.squads.setSquads(g.sprites(this.selection(g)), STEP); this.pieces.clear(); this.pieces.terrain(g, this.area, this.showTerrain); }
+      if (g) { this.squads.setSquads(this.spritesOf(g), STEP); this.pieces.clear(); this.pieces.terrain(g, this.area, this.showTerrain); }
       this.drawNow();
       return;
     }
@@ -1062,7 +1067,7 @@ export class CampaignView implements Host {
     w.setTerrain(grid, this.heights.h);
     w.clearPieces();
     const g = this.game;
-    if (g) w.setSquads(g.sprites(this.selection(g)), STEP);
+    if (g) w.setSquads(this.spritesOf(g), STEP);
     if (focus || !g) this.recenter();
     this.drawNow();
   }
