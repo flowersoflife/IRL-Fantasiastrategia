@@ -83,7 +83,7 @@ test('joukoille käsky ja muodostelma, taika', async () => {
   assert.equal(g.f(0).orders.ranged.type, 'attack');
   press('f:legion');
   assert.equal(g.f(0).formation.inf, 'loose', 'legioona lukittu ilman sotakoulua');
-  assert.match(toasts().join(' '), /🔒🏫/);
+  assert.match(toasts().join(' '), /🔒🎖️/);
   press('o:move');
   tap(30, 30);
   const o = g.f(0).orders.inf;

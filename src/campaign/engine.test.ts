@@ -183,11 +183,11 @@ test('muodostelmat: sotakoulu avaa, kilpimuuri suojaa nuolilta, legioona vahvist
   const g = start();
   found(g);
   rich(g);
-  assert.match(g.setFormation(0, 'inf', 'shieldwall') ?? '', /🔒🏫/);
+  assert.match(g.setFormation(0, 'inf', 'shieldwall') ?? '', /🔒🎖️/);
   assert.equal(g.build(0, 'warschool', { x: 40, y: 0 }), null);
   run(g, 17);
   assert.equal(g.setFormation(0, 'inf', 'shieldwall'), null);
-  assert.match(g.setFormation(0, 'cav', 'wedge') ?? '', /🔒🏫2/);
+  assert.match(g.setFormation(0, 'cav', 'wedge') ?? '', /🔒🎖️2/);
   assert.match(g.setFormation(0, 'ranged', 'legion') ?? '', /🚫/);
   // Nuolisade kilpimuuria ja vapaata muodostelmaa vastaan.
   const volley = (form: 'shieldwall' | 'loose') => {
@@ -229,7 +229,7 @@ test('taiat: mana, lataus, kantama, taso ja kutsupiiri', () => {
   assert.ok(foes.some((u) => u.hp < maxHp('orc')));
   assert.match(g.whyNotCast(0, 'meteor') ?? '', /🔒⭐6/);
   g.f(0).xp = 1000;
-  assert.match(g.whyNotCast(0, 'summon') ?? '', /🔒🌀/);
+  assert.match(g.whyNotCast(0, 'summon') ?? '', /🔒🗿/);
   assert.equal(g.cast(0, 'heal'), null);
   assert.equal(g.cast(0, 'chainLightning', { x: 40, y: 0 }), null);
 });

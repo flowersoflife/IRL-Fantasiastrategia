@@ -673,7 +673,7 @@ export class Game {
   whyNotFormation(fid: number, group: Group, id: FormationId): string | null {
     const d = FORMATIONS[id];
     if (!d.groups.includes(group)) return '🚫';
-    if (this.school(fid) < d.school) return `🔒🏫${d.school > 1 ? d.school : ''}`;
+    if (this.school(fid) < d.school) return `🔒🎖️${d.school > 1 ? d.school : ''}`;
     return null;
   }
   setFormation(fid: number, group: Group | 'all', id: FormationId): string | null {
@@ -698,7 +698,7 @@ export class Game {
     if (this.s.phase !== 'play') return '🏰❓';
     if (f.commander.down) return '💀';
     if (this.level(fid) < d.level) return `🔒⭐${d.level}`;
-    if (d.circle && !this.has(fid, 'circle')) return '🔒🌀';
+    if (d.circle && !this.has(fid, 'circle')) return '🔒🗿';
     if ((f.spellCd[id] ?? 0) > 0) return `⏳${Math.ceil(f.spellCd[id]!)}`;
     if (f.mana < d.mana) return `🔮❌ ${d.mana}`;
     if (p && d.range && dist(p, f.commander) > d.range) return `📏 ${Math.round(dist(p, f.commander))}/${d.range} m`;

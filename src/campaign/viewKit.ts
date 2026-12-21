@@ -126,9 +126,9 @@ export function explain(why: string | null): string {
   if (lvl) return `Aukeaa komentajan tasolla ${lvl[1]}`;
   const castle = why.match(/^🔒🏰(\d)/);
   if (castle) return `Vaatii linnan tason ${castle[1]}`;
-  if (why.startsWith('🔒🏫')) return `Vaatii sotakoulun${why.length > 3 ? ' tason 2' : ''}`;
+  if (why.startsWith('🔒🎖️')) return `Vaatii sotakoulun${why.endsWith('2') ? ' tason 2' : ''}`;
   if (why.startsWith('🔒⚒️')) return 'Vaatii pajan';
-  if (why.startsWith('🔒🌀')) return 'Vaatii kutsupiirin';
+  if (why.startsWith('🔒🗿')) return 'Vaatii kutsupiirin';
   if (why.startsWith('🔒⬆️')) return 'Vaatii rakennuksen tason 2';
   if (why.startsWith('🔒')) return 'Lukittu';
   if (why.includes('❌') && /[💰🔨🌾🔮]❌/u.test(why)) return 'Ei varaa';

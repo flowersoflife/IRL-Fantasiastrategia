@@ -188,7 +188,7 @@ function units(ctx: LibraryCtx): HTMLElement[] {
       : h('div', { class: 'lib-grid' }, ...lv1);
     out.push(section(`${d.icon} ${d.name}${two?.length ? ' (taso 1 ➜ taso 2)' : ''}`, content));
   }
-  out.push(section('🌀 Kutsuttavat', h('div', { class: 'lib-grid' }, unitCard(ctx, 'elemental'))));
+  out.push(section(`${BUILDINGS.circle.icon} Kutsuttavat`, h('div', { class: 'lib-grid' }, unitCard(ctx, 'elemental'))));
   out.push(section('👹 Hirviöt (vartioivat kohteita)', h('div', { class: 'lib-grid' }, ...(['goblin', 'orc', 'wolf', 'ogre', 'rainbow', 'dragon'] as UnitType[]).map((u) => unitCard({ ...ctx, race: 'human' }, u)))));
   return out;
 }
@@ -219,13 +219,13 @@ function upgrades(ctx: LibraryCtx): HTMLElement[] {
   const f = ctx.game && ctx.fid >= 0 ? ctx.game.f(ctx.fid) : null;
   const forms = FORMATION_IDS.filter((id) => FORMATIONS[id].school > 0).map((id) => {
     const d = FORMATIONS[id];
-    return step(d.icon, d.name, [d.info, h('div', { class: 'lib-l dim' }, `🏫 Sotakoulu${d.school > 1 ? ' ⬆️2' : ''} · ${d.groups.map((g) => GROUPS[g].icon).join(' ')} · nopeus ×${d.speed}`)], { cls: d.school > 1 ? 'up' : '' });
+    return step(d.icon, d.name, [d.info, h('div', { class: 'lib-l dim' }, `${BUILDINGS.warschool.icon} Sotakoulu${d.school > 1 ? ' ⬆️2' : ''} · ${d.groups.map((g) => GROUPS[g].icon).join(' ')} · nopeus ×${d.speed}`)], { cls: d.school > 1 ? 'up' : '' });
   });
   return [
-    section(`⚒️ Paja (${BUILDINGS.smithy.icon})`, h('div', { class: 'lib-grid' }, ...UPGRADE_IDS.map((id) => {
+    section(`${BUILDINGS.smithy.icon} Paja`, h('div', { class: 'lib-grid' }, ...UPGRADE_IDS.map((id) => {
       const u = UPGRADES[id];
       return step(u.icon, u.name, [cost(u.cost), u.info, ...(f?.upgrades[id] ? [badge('✅', 'ok')] : [])]);
     }))),
-    section('🏫 Sotakoulun muodostelmat', path(h('div', { class: 'lib-col' }, ...forms.slice(0, 2)), h('div', { class: 'lib-col' }, ...forms.slice(2)))),
+    section(`${BUILDINGS.warschool.icon} Sotakoulun muodostelmat`, path(h('div', { class: 'lib-col' }, ...forms.slice(0, 2)), h('div', { class: 'lib-col' }, ...forms.slice(2)))),
   ];
 }
