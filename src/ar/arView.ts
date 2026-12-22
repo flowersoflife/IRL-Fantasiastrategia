@@ -2,16 +2,17 @@
 // oikeissa suunnissaan. Vaakatasossa näkyy strateginen kartta. Pelin 3D-maailma piirretään läpinäkyvälle pinnalle
 // (World3D, ar = true), ja oikea maasto, talot ja puut peittävät takanaan olevat.
 //
-// Suunta tulee gyroskoopista ja kompassista (YawFuser). Kompassi voi olla kymmeniä asteita väärässä, joten pelaaja kohdistaa
-// näkymän itse: talojen, puiden ja auringon paikat näytetään kuvan päällä, ja kuvaa vedetään sivulle, kunnes ne osuvat.
+// Suunta tulee gyroskoopista ja kompassin keskiarvosta (Orientation). Kompassi voi olla kymmeniä asteita väärässä, joten pelaaja
+// kohdistaa näkymän itse: talojen, puiden ja auringon paikat näytetään kuvan päällä, ja kuvaa vedetään sivulle, kunnes ne osuvat.
 import { deltaAngleDegrees, type GeoCoordinate, type Vec2 } from '../core/geo';
-import { attitude, declination } from '../location/attitude';
+import { declination } from '../location/attitude';
+import { Orientation } from '../location/orientation';
 import { Storage } from '../location/storage';
 import { h } from '../ui/dom';
 import { rich, setText } from '../ui/icons';
 import type { World3D } from '../view3d/world3d';
 import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard } from './optics';
-import { YawFuser } from '../location/yawFuser';
+import type { YawFuser } from '../location/yawFuser';
 
 /** Suuntanauhan leveys asteina. */
 const STRIP = 90;
@@ -19,14 +20,16 @@ const STRIP = 90;
 const CAMERA_REST = 8;
 /** Näin kauan (s) ilman uutta sijaintia pelaajan katsotaan pysähtyneen. */
 const FIX_REST = 4;
+/** Suunnan arvioitu virhe (°), josta alkaen pelaajaa pyydetään kohdistamaan. */
+const DOUBT = 20;
 /** Sijainnin tasoitus (s): lähellä olevat asiat eivät hypi GPS:n mukana. */
 const SETTLE = 2;
 
 export interface Mark { id: string; icon: string; p: Vec2 }
 
 export interface ArHost {
-  /** Kartan kanssa yhteinen suunta, jota sen omistaja päivittää. Simulaatiossa null: näkymä laskee oman. */
-  yaw: YawFuser | null;
+  /** Kartan kanssa yhteiset anturit, jotka niiden omistaja käynnistää. Simulaatiossa null: näkymä käyttää omiaan. */
+  sensors: Orientation | null;
   /** Pelaajan paikka, sen virhe (m), laitteen mittaama vauhti (m/s) ja sijainnin aika (s). */
   position(): { p: Vec2; geo: GeoCoordinate; accuracy: number; speed: number | null; time: number } | null;
   /** Suuntanauhalla näkyvät asiat (oma linna, obeliski). */
@@ -44,9 +47,6 @@ export interface ArHost {
   /** Kamera ei aukea: näkymä pois. */
   exit(): void;
 }
-
-type Angles = { alpha: number; beta: number; gamma: number };
-type OrientationEvent = DeviceOrientationEvent & { webkitCompassHeading?: number };
 
 const screenAngle = () => screen.orientation?.angle ?? 0;
 
@@ -67,10 +67,8 @@ export class ArView {
   private readonly panel = h('div', { class: 'ar-align hidden' });
   private readonly ticks = new Map<string, HTMLElement>();
   private readonly pose = new PoseSwitch();
-  private readonly yaw: YawFuser;
+  private readonly sensors: Orientation;
   private readonly walk = new WalkGuard();
-  private angles: Angles | null = null;
-  private lastRel = -Infinity;
   private at: Vec2 | null = null;
   private last = 0;
   private flatSince = performance.now() / 1000;
@@ -83,6 +81,7 @@ export class ArView {
   private fov = Storage.loadArFov();
   private aligning = false;
   private asked = false;
+  private warned = false;
   private stream: MediaStream | null = null;
   private opening = false;
   private stopped = false;
@@ -99,13 +98,16 @@ export class ArView {
     this.world.setLens((w, ht) => verticalFov(this.focal(w, ht), ht));
     this.video.addEventListener('loadedmetadata', () => this.relens());
     this.buildUi();
-    this.yaw = host.yaw ?? new YawFuser();
-    if (!host.yaw) this.yaw.bias = Storage.loadHeadingOffset();
-    window.addEventListener('deviceorientation', this.onRelative as EventListener);
-    window.addEventListener('deviceorientationabsolute', this.onAbsolute as EventListener);
+    this.sensors = host.sensors ?? new Orientation();
+    if (!host.sensors) {
+      this.yaw.bias = Storage.loadHeadingOffset();
+      this.sensors.start();
+    }
     document.addEventListener('visibilitychange', this.onVisibility);
     this.bindDrag();
   }
+
+  private get yaw(): YawFuser { return this.sensors.yaw; }
 
   /** Avaa kameran. Palauttaa virheen tekstinä, tai null, jos kaikki on kunnossa. */
   async openCamera(): Promise<string | null> {
@@ -135,42 +137,11 @@ export class ArView {
     this.stopped = true;
     this.show(false);
     this.closeCamera();
-    window.removeEventListener('deviceorientation', this.onRelative as EventListener);
-    window.removeEventListener('deviceorientationabsolute', this.onAbsolute as EventListener);
+    if (!this.host.sensors) this.sensors.stop();
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.world.dispose();
     this.stage.remove();
     this.ui.remove();
-  }
-
-  // ---------- Anturit ----------
-
-  private onRelative = (e: OrientationEvent) => {
-    if (e.alpha === null || e.beta === null || e.gamma === null) return;
-    const t = e.timeStamp / 1000;
-    this.lastRel = t;
-    this.feed(e as Angles, t);
-    if (!this.host.yaw && typeof e.webkitCompassHeading === 'number') this.yaw.absolute(e.webkitCompassHeading + screenAngle() + this.declination(), t);
-  };
-
-  private onAbsolute = (e: OrientationEvent) => {
-    if (e.alpha === null || e.beta === null || e.gamma === null) return;
-    const t = e.timeStamp / 1000;
-    // Puhelin ilman gyroskooppia: asentokin tulee kompassista.
-    if (t - this.lastRel > 1) this.feed(e as Angles, t);
-    if (!this.host.yaw) this.yaw.absolute(attitude(e.alpha, e.beta, e.gamma, screenAngle()).heading + this.declination(), t);
-  };
-
-  private feed({ alpha, beta, gamma }: Angles, t: number): void {
-    const a = attitude(alpha, beta, gamma, screenAngle());
-    this.angles = { alpha, beta, gamma };
-    if (!this.host.yaw) this.yaw.relative(a.heading, t);
-    this.pose.update(a.pitch, t, a.up);
-  }
-
-  private declination(): number {
-    const c = this.host.position();
-    return c ? declination(c.geo) : 0;
   }
 
   private onVisibility = () => { if (document.hidden) this.closeCamera(); };
@@ -189,6 +160,8 @@ export class ArView {
       this.walk.update(pos.p, pos.speed, pos.time);
       if (now - this.fixAt > FIX_REST) this.walk.rest();
     }
+    if (pos && !this.host.sensors) this.yaw.declination = declination(pos.geo);
+    this.pose.update(this.sensors.pitch, now, this.sensors.up);
     if (!this.pose.upright) this.dismissed = false;
     const up = this.pose.upright && !this.dismissed && this.ready && !!this.at && this.yaw.ready && (this.on || this.host.allow());
     if (up !== this.on) this.show(up);
@@ -200,7 +173,9 @@ export class ArView {
     if (!this.stream && !this.opening && !document.hidden) void this.openCamera().then((err) => { if (err) { this.host.toast(err, 6000); this.host.exit(); } });
     this.stage.classList.toggle('walk', this.walk.walking);
     this.message(this.walk.walking ? '🚶 Pysähdy, niin näkymä avautuu' : null);
-    this.world.look(this.at!, this.angles!, screenAngle(), this.yaw.yaw, pos?.accuracy ?? 10);
+    const view = this.sensors.view(now);
+    if (view) this.world.look(this.at!, view, screenAngle(), this.yaw.yaw, pos?.accuracy ?? 10);
+    this.doubt(now);
     if (!this.walk.walking) this.world.render();
     if (now - this.stripAt > 0.05) { this.stripAt = now; this.drawStrip(pos?.accuracy ?? null); }
     return true;
@@ -218,15 +193,22 @@ export class ArView {
   }
 
   private show(on: boolean): void {
-    this.on = on;
+    this.on = this.yaw.calm = on;
     this.stage.classList.toggle('hidden', !on);
     this.ui.classList.toggle('hidden', !on);
     this.root.classList.toggle('ar-on', on);
     this.flatSince = performance.now() / 1000;
     if (!on) this.align(false);
-    // Ensimmäisellä kerralla kompassin virhettä ei tiedetä: kohdistus auki heti.
-    else if (!this.asked && !this.yaw.bias) { this.asked = true; this.align(true); }
+    // Ensimmäisellä kerralla pelaaja ei vielä tunne kohdistusta: se avautuu itsestään.
+    else if (!this.asked && !Storage.hasAligned()) { this.asked = true; this.align(true); }
     this.host.shown(on);
+  }
+
+  /** Suunta on yhä kompassin varassa: kerrotaan kerran, miten sen saa tarkaksi. */
+  private doubt(now: number): void {
+    if (this.warned || this.aligning || now - this.flatSince < 4 || this.yaw.aligned || this.yaw.error < DOUBT) return;
+    this.warned = true;
+    this.host.toast('🧭 Suunta on vielä arvio. Paina Kohdista ja vedä talot kohdalleen, niin se pysyy tarkkana.', 6000);
   }
 
   private message(text: string | null): void {
@@ -268,7 +250,7 @@ export class ArView {
     }
     for (const [id, el] of this.ticks) if (!seen.has(id)) { el.remove(); this.ticks.delete(id); }
     const sure = this.yaw.aligned || this.yaw.bias !== 0;
-    setText(this.chip, `📡 ±${accuracy === null ? '?' : Math.round(accuracy)} m · 🧭 ${this.yaw.aligned ? 'kohdistettu' : 'kompassi'}`);
+    setText(this.chip, `📡 ±${accuracy === null ? '?' : Math.round(accuracy)} m · 🧭 ${this.yaw.aligned ? 'kohdistettu' : `±${Math.round(this.yaw.error)}°`}`);
     this.alignBtn.classList.toggle('dot', !sure);
   }
 
