@@ -236,6 +236,12 @@ export const RULES = {
   captureTime: 8, captureRange: 30, treasureRange: 15,
   treasure: { gold: 120, hammers: 60, mana: 25 } as Cost,
   siteIncome: { mana: 0.4, gold: 1, mineOnVein: 2 },
+  /**
+   * Paikat (places.ts): komentaja ulottuu reach metriin seinästä, ja käynti kestää time sekuntia. Vallatuista (mana, gold /s,
+   * linnakkeen sight m ja army joukkokattoon) hyötyy enintään max samaa lajia. Palvelu: sama rakennus uudestaan again
+   * sekunnin ja sama laji pause sekunnin päästä. show ja badges = kuinka kauas ja montako merkkiä kartalla näkyy.
+   */
+  places: { reach: 15, time: 6, max: 3, mana: 0.15, gold: 0.5, sight: 180, army: 4, xp: 25, study: 8, hire: 20, reveal: 250, revealTime: 60, again: 300, pause: 90, show: 180, badges: 24, botRange: 320 },
   /** Kylä: komentajan on oltava näin lähellä, ja kylät vähintään näin kaukana omista linnasta ja kylistä. */
   villageAt: 20, villageGap: 110,
   /** Muut rakennukset vain linnan tai kylän lähelle. */

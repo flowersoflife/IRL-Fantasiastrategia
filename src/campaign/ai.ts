@@ -6,6 +6,7 @@ import {
   BUILDINGS, CASTLE_LEVELS, RULES, SPELLS, UNITS, UPGRADES,
   type Building, type BuildingType, type Cost, type Game, type Group, type SpellId, type Unit, type UnitType, type UpgradeId,
 } from './rules';
+import { goodPlace } from './places';
 import { capturable } from './scenario';
 
 export type BotStyle = 'balanced' | 'rush' | 'turtle' | 'mobile' | 'magic';
@@ -108,6 +109,10 @@ export class Bot {
     }
     if (this.economy(m, false)) return;
     if (this.tune.sites && this.sites(m)) return;
+    if (this.tune.sites) {
+      const p = goodPlace(g, this.fid, castle);
+      if (p) { m.goal = { ...p.door }; return; }
+    }
     this.idle(m, castle);
   }
 

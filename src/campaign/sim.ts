@@ -2,7 +2,9 @@
 // ja testeissä varmistamaan, että ottelut etenevät ja päättyvät.
 import { Bot, type BotStyle } from './ai';
 import { BUILDINGS, Game, newGame, UNITS, type BuildingType, type FactionSetup, type RaceId, type UnitType } from './rules';
+import { makePlaces } from './places';
 import type { ScenarioId } from './scenario';
+import type { LandmarkKind } from '../map/landmarks';
 import { CELL, Grid, T } from './terrain';
 
 /** Toistettava satunnaisluku (mulberry32). */
@@ -69,11 +71,22 @@ export function randomMap(size: number, rand: () => number, kind: MapKind = 'mix
   return { cells, relief };
 }
 
+/** Fantasiarakennuksia satunnaisiin paikkoihin, lajit samassa suhteessa kuin Keravalla. */
+function randomPlaces(grid: Grid, count: number, rand: () => number) {
+  const mix: LandmarkKind[] = ['inn', 'inn', 'inn', 'inn', 'market', 'market', 'keep', 'tower', 'temple', 'academy'];
+  return makePlaces(Array.from({ length: count }, () => {
+    const x = (rand() - 0.5) * grid.size * 0.95, y = (rand() - 0.5) * grid.size * 0.95;
+    return { kind: mix[Math.floor(rand() * mix.length)], ring: [{ x, y }, { x: x + 14, y }, { x: x + 14, y: y + 9 }, { x, y: y + 9 }] };
+  }), grid);
+}
+
 export interface SimOptions {
   seed: number; size?: number; map?: MapKind; scenario?: ScenarioId; maxTime?: number; dt?: number;
   factions?: { race: RaceId; style: BotStyle }[];
   /** Käskyt kulkevat komentajalta 📯 (oletus päällä). */
   relay?: boolean;
+  /** Fantasiarakennuksia kartalla: maalla noin 20, kaupungissa satoja (oletus 0). */
+  places?: number;
   /** Kutsutaan joka askeleen jälkeen ennen tapahtumien tyhjennystä (vianetsintään). */
   trace?: (game: Game, time: number) => void;
 }
@@ -93,6 +106,7 @@ export function runMatch(o: SimOptions): SimResult {
   state.maxTime = o.maxTime ?? 2400;
   state.relay = o.relay ?? true;
   const game = new Game(state, rand);
+  if (o.places) state.places = randomPlaces(game.grid, o.places, seeded(o.seed + 7));
   game.autoStart();
   const bots = state.factions.map((f) => new Bot(game, f.id, rand));
   const built: Partial<Record<BuildingType, number>>[] = list.map(() => ({}));

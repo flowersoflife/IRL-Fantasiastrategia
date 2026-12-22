@@ -101,7 +101,8 @@ function drawing(world: Ring, h: number, kind: LandmarkKind, at: (p: Point) => [
   world.forEach((p, i) => (i ? outline.lineTo(...at([p.x, p.y, 0])) : outline.moveTo(...at([p.x, p.y, 0]))));
   outline.closePath();
   for (const { pts, color } of fantasyBuilding(world, h, kind).sort((a, b) => a.depth - b.depth)) {
-    const [nx, ny, nz] = facing({ a: pts[0], b: pts[1], c: pts[2], top: false });
+    // Vaakapinta voi olla kovera, jolloin kolme ensimmäistä pistettä eivät kerro suuntaa
+    const flat = pts.every((p) => p[2] === pts[0][2]), [nx, ny, nz] = flat ? [0, 0, 1] : facing({ a: pts[0], b: pts[1], c: pts[2], top: false });
     if (nz - ny * LEAN <= 0.01) continue;
     const path = new Path2D(), light = 0.8 + nz * 0.16 + (ny * 0.5 - nx) * 0.24;
     pts.forEach(([x, y, z], i) => { const q = at([x, y + z * LEAN, 0]); if (i) path.lineTo(...q); else path.moveTo(...q); });

@@ -4,6 +4,7 @@ import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
 import { buildingArt, siteArt } from './buildingArt';
 import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type Eye, type Game, type Order } from './rules';
+import { PLACES, placeState, shownPlaces, type Place } from './places';
 import { SITES } from './scenario';
 import { CELL, TERRAIN } from './terrain';
 import type { GameArea } from '../core/gameArea';
@@ -40,6 +41,7 @@ export class MapPieces {
   private readonly areas = L.layerGroup();
   private readonly buildings = new Map<number, Piece>();
   private readonly sites = new Map<number, Piece>();
+  private readonly places = new Map<number, Piece>();
   private readonly flags = new Map<string, L.Marker>();
   private areaKey = '';
   private goal: L.Marker | null = null;
@@ -75,6 +77,7 @@ export class MapPieces {
     this.voiceKey = '';
     this.buildings.clear();
     this.sites.clear();
+    this.places.clear();
     this.flags.clear();
     this.goal = null;
     this.areaKey = '';
@@ -91,6 +94,9 @@ export class MapPieces {
     }
     for (const [id, p] of this.buildings) if (!seen.has(id)) { p.m.remove(); this.buildings.delete(id); }
     for (const site of s.sites) this.site(g, site);
+    const near = shownPlaces(g, o.fid), ids = new Set(near.map((p) => p.id));
+    for (const [id, p] of this.places) if (!ids.has(id)) { p.m.remove(); this.places.delete(id); }
+    for (const p of near) this.place(g, p, o.fid);
     this.drawAreas(g, o);
     const f = o.fid !== null ? g.f(o.fid) : null;
     if (f && o.showRange && !f.commander.down && s.phase !== 'over') {
@@ -203,6 +209,23 @@ export class MapPieces {
     el.style.setProperty('--cap', cap || 'transparent');
     el.style.setProperty('--hold', `${hold}deg`);
     el.querySelector('em')!.textContent = guards && !site.taken ? `⚔️${guards}` : '';
+  }
+
+  /** Fantasiarakennuksen merkki: omistajan väri, käynnin eteneminen ja himmeä tauon ajan. */
+  private place(g: Game, place: Place, fid: number | null): void {
+    const { color, share, wait } = placeState(g, fid, place), key = `${color}|${Math.round(share * 12)}|${wait > 0 ? 1 : 0}`;
+    let p = this.places.get(place.id);
+    if (!p) {
+      const m = L.marker(this.ll(place), { icon: L.divIcon({ className: 'cvs', html: `<div class="cvp-in"><span>${PLACES[place.kind].icon}</span></div>`, iconSize: [30, 30] }), pane: PANE, interactive: false, keyboard: false }).addTo(this.layer);
+      p = { m, key: '' };
+      this.places.set(place.id, p);
+    }
+    const el = p.m.getElement()?.firstElementChild as HTMLElement | null;
+    if (p.key === key || !el) return;
+    p.key = key;
+    el.style.setProperty('--c', color || '#d8c59a');
+    el.style.setProperty('--hold', `${Math.round(share * 360)}deg`);
+    el.classList.toggle('taken', wait > 0);
   }
 
   /** Alue: linnan ja kylien ympärillä, joiden lähelle saa rakentaa. Piirretään uudelleen vain, kun kylät muuttuvat. */

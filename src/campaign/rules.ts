@@ -10,6 +10,7 @@ import {
 } from './content';
 import { orderOf, relayTick, sendOrder, type Dispatch } from './relay';
 import { RELIEF_INFO } from './relief';
+import { held, placesTick, type Place, type Visit } from './places';
 import { SCENARIOS, siteFit, type ScenarioId, type Site } from './scenario';
 import { CELL, Grid, TERRAIN, T } from './terrain';
 import type { FigureKind, FormationId, Fx, SquadSprite, Weapon } from './visualTypes';
@@ -44,6 +45,8 @@ export interface Faction {
   orders: Record<Group, Order>;
   formation: Record<Group, FormationId>;
   kills: number; lost: number;
+  /** Komentajan käynti paikassa (places.ts), ja milloin kukin palvelu on taas saatavilla. */
+  visit?: Visit; served?: Partial<Record<string, number>>;
   /** Botin muisti (JSON). */
   ai?: Record<string, unknown>;
 }
@@ -75,6 +78,8 @@ export interface CampaignState {
   winner?: number; reason?: string;
   factions: Faction[]; buildings: Building[]; units: Unit[]; sites: Site[]; zones: Zone[];
   nextId: number; scenario: ScenarioId;
+  /** Fantasiarakennukset oikeiden talojen päällä (puuttuu, kunnes talot on luettu). */
+  places?: Place[];
   /** Simulaatiossa: peli päättyy viimeistään tähän (s), voittaja pisteillä. */
   maxTime?: number;
   /** Näkyvyys 🌫️: viholliset näkyvät vain omien näkösäteellä. */
@@ -290,6 +295,7 @@ export class Game {
       }
     }
     for (const x of this.s.sites) if (x.owner === fid && x.kind === 'gold') sum += RULES.siteIncome.gold;
+    sum += Math.min(RULES.places.max, held(this, fid, 'market')) * RULES.places.gold;
     return sum * RACES[f.race].gold;
   }
 
@@ -321,7 +327,7 @@ export class Game {
       this.yields.set(fid, y);
     }
     const castle = this.castleOf(fid), base = castle && castle.left <= 0 ? RULES.base : { food: 0, hammers: 0, mana: 0 };
-    const mana = s.sites.filter((x) => x.kind === 'mana' && x.owner === fid).length * RULES.siteIncome.mana;
+    const mana = s.sites.filter((x) => x.kind === 'mana' && x.owner === fid).length * RULES.siteIncome.mana + Math.min(RULES.places.max, held(this, fid, 'temple')) * RULES.places.mana;
     // Kaivos louhii kullan lisäksi kiveä: tasainen hakkutulo, jotta aukealla kartalla voi rakentaa.
     const mines = s.buildings.filter((b) => b.side === fid && b.type === 'mine' && b.left <= 0).length;
     return { food: y.food + base.food, hammers: y.hammers + base.hammers + mines * RULES.mineHammers, mana: mana + base.mana };
@@ -1016,7 +1022,7 @@ export class Game {
   /** Joukkojen enimmäismäärä: kylät kasvattavat sitä (komentajan kävely palkitaan). */
   armyCap(fid: number): number {
     const villages = this.s.buildings.filter((b) => b.side === fid && b.type === 'village' && b.left <= 0).length;
-    return Math.min(RULES.army.max, RULES.army.base + villages * RULES.army.village) + (RACES[this.f(fid).race].cap ?? 0);
+    return Math.min(RULES.army.max, RULES.army.base + villages * RULES.army.village) + (RACES[this.f(fid).race].cap ?? 0) + Math.min(RULES.places.max, held(this, fid, 'keep')) * RULES.places.army;
   }
 
   /** Innon kerroin tuloille ja keruulle. */
@@ -1049,6 +1055,7 @@ export class Game {
     if (this.siteClock < 1) return;
     const step = this.siteClock;
     this.siteClock = 0;
+    placesTick(this, step);
     for (const site of s.sites) {
       const guarded = s.units.some((u) => u.guard === site.id);
       if (site.kind === 'horse') {   // ei lopu: jokainen pelaaja saa oman
@@ -1299,6 +1306,7 @@ export class Game {
     for (const u of s.units) if (u.side === fid) { u.hp = 0; this.fx.push({ kind: 'die', x: u.x, y: u.y, side: fid }); }
     for (const b of s.buildings) if (b.side === fid) b.hp = 0;
     for (const x of s.sites) if (x.owner === fid) x.owner = -1;
+    for (const p of s.places ?? []) if (p.owner === fid) p.owner = -1;
     this.say(-1, reason);
     const left = this.alive();
     if (s.mode === 'solo' && this.human && !this.human.alive) this.finish(left.length === 1 ? left[0].id : -1, reason);
@@ -1322,6 +1330,7 @@ export class Game {
     for (const u of s.units) if (u.side === fid) v += UNITS[u.type].reward * (u.hp / maxHp(u.type));
     for (const b of s.buildings) if (b.side === fid) v += b.type === 'village' ? 60 : 20;
     for (const x of s.sites) if (x.owner === fid) v += 60;
+    for (const p of s.places ?? []) if (p.owner === fid) v += 20;
     return v;
   }
 
@@ -1625,6 +1634,7 @@ export class Game {
     if (f.alive && !f.commander.down) out.push({ x: f.commander.x, y: f.commander.y, r: this.commanderVision(fid) });
     for (const b of s.buildings) if (b.side === fid) out.push({ x: b.x, y: b.y, r: b.type === 'castle' ? V.castle : b.type === 'tower' ? V.tower : b.type === 'village' ? V.village : V.building });
     for (const u of s.units) if (u.side === fid) out.push({ x: u.x, y: u.y, r: UNITS[u.type].fly ? V.fly : V.unit });
+    for (const p of s.places ?? []) if (p.owner === fid && p.kind === 'keep') out.push({ x: p.x, y: p.y, r: RULES.places.sight });
     for (const z of s.zones) if (z.side === fid && z.kind !== 'storm') out.push({ x: z.x, y: z.y, r: z.r });
     return out;
   }

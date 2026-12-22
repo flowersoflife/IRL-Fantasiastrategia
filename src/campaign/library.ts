@@ -6,6 +6,7 @@ import {
   BUILDINGS, CASTLE_LEVELS, costText, FORMATION_IDS, FORMATIONS, GROUPS, RACES, RULES, SPELL_IDS, SPELLS, UNITS, UPGRADE_IDS, UPGRADES, XP_LEVELS,
   type BuildingType, type Cost, type Game, type RaceId, type UnitType,
 } from './rules';
+import { PLACES } from './places';
 import { FOREST_SPEED, T, TERRAIN } from './terrain';
 
 type Tab = 'build' | 'units' | 'spells' | 'upgrades' | 'terrain';
@@ -146,6 +147,7 @@ function buildings(ctx: LibraryCtx): HTMLElement[] {
     section('🏘️ Kylästä pääkaupungiksi', path(...town)),
     section('⬆️ Rakennukset, joilla on taso 2', ...upgradable.map((t) => path(buildingCard(ctx, t), levelTwo(ctx, t)))),
     section('⚔️ Joukkojen rakennukset', h('div', { class: 'lib-grid' }, ...producers.map((t) => buildingCard(ctx, t)))),
+    section('🏛️ Oikeiden talojen fantasiarakennukset (komentaja viereen)', h('div', { class: 'lib-grid' }, ...Object.values(PLACES).map((p) => step(p.icon, p.name, [p.take ? '🚩 vallattava' : `🚶 käynti, uudestaan ${RULES.places.again / 60} min päästä`, p.info])))),
     section('🌾 Talous ja tuki', h('div', { class: 'lib-grid' }, ...others.map((t) => buildingCard(ctx, t)))),
   ];
 }

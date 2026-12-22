@@ -16,6 +16,7 @@ import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../core/geo';
 import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Eye, type Game, type Order } from '../campaign/rules';
+import { PLACES, placeState, shownPlaces, type Place } from '../campaign/places';
 import { SITES } from '../campaign/scenario';
 import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
 import { CELL, T, type Grid } from '../campaign/terrain';
@@ -198,6 +199,7 @@ export class World3D {
   private readonly far = new Map<number, THREE.Sprite>();
   private readonly buildings = new Map<number, BuildingView>();
   private readonly sites = new Map<number, SiteView>();
+  private readonly places = new Map<number, { label: THREE.Sprite; key: string }>();
   private readonly flags = new Map<string, THREE.Object3D>();
   private readonly rings = new THREE.Group();
   private ringKey = '';
@@ -850,6 +852,9 @@ export class World3D {
       this.puff({ x: v.group.position.x, y: -v.group.position.z }, '#7d6b58', 14);
     }
     for (const site of s.sites) this.site(g, site);
+    const near = shownPlaces(g, o.fid), ids = new Set(near.map((p) => p.id));
+    for (const [id, v] of this.places) if (!ids.has(id)) this.dropPlace(id, v.label);
+    for (const p of near) this.place(g, p, o.fid);
     this.syncRings(g, o);
     this.syncFlags(o.fid !== null ? g.f(o.fid).orders : null);
     const f = o.fid !== null ? g.f(o.fid) : null;
@@ -904,6 +909,36 @@ export class World3D {
     this.goalLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: '#ffd91a', dashSize: 2, gapSize: 3 }));
     this.goalLine.computeLineDistances();
     this.pieces.add(this.goalLine);
+  }
+
+  /** Fantasiarakennuksen merkki katon yläpuolella. */
+  private place(g: Game, p: Place, fid: number | null): void {
+    const { color, share, wait } = placeState(g, fid, p), key = `${color}|${Math.round(share * 12)}|${wait > 0 ? 1 : 0}`;
+    let v = this.places.get(p.id);
+    if (!v) {
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
+      label.center.set(0.5, 0);
+      label.renderOrder = 10;
+      label.scale.set(0.04, 0.04, 1);
+      label.position.set(p.x, this.heightAt(p.x, p.y) + 12 + Math.min(10, p.w), -p.y);
+      this.pieces.add(label);
+      v = { label, key: '' };
+      this.places.set(p.id, v);
+    }
+    if (v.key === key) return;
+    v.key = key;
+    const mat = v.label.material;
+    mat.map?.dispose();
+    mat.map = new THREE.CanvasTexture(placeLabel(PLACES[p.kind].icon, color || '#d8c59a', share));
+    mat.map.colorSpace = THREE.SRGBColorSpace;
+    mat.opacity = wait > 0 ? 0.45 : 1;
+    mat.needsUpdate = true;
+  }
+  private dropPlace(id: number, label: THREE.Sprite): void {
+    this.pieces.remove(label);
+    label.material.map?.dispose();
+    label.material.dispose();
+    this.places.delete(id);
   }
 
   private site(g: Game, site: Game['s']['sites'][number]): void {
@@ -1083,6 +1118,7 @@ export class World3D {
     for (const f of this.far.values()) this.pieces.remove(f);
     for (const r of [...this.rings.children]) { this.rings.remove(r); disposeDeep(r); }
     for (const e of this.effects) this.fxGroup.remove(e.obj);
+    for (const [id, v] of this.places) this.dropPlace(id, v.label);
     this.buildings.clear(); this.sites.clear(); this.flags.clear(); this.far.clear(); this.squads.clear();
     this.effects = [];
     this.ringKey = '';
@@ -1581,6 +1617,20 @@ function buildingLabel(icon: string, color: string, wip: boolean, prog: number, 
     ctx.fillStyle = wip ? '#ffd166' : prog > 0.5 ? '#43d15c' : prog > 0.25 ? '#ffb020' : '#ff4b3e';
     ctx.fillRect(12, 100, 72 * Math.max(0, Math.min(1, prog)), 10);
   }
+  return c;
+}
+
+function placeLabel(icon: string, color: string, share: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 96;
+  const x = c.getContext('2d')!, disc = (r: number, fill: string) => { x.beginPath(); x.arc(48, 48, r, 0, 7); x.fillStyle = fill; x.fill(); };
+  disc(46, '#2e1c12'); disc(43, color); disc(33, '#f8e9c2');
+  if (share > 0) { x.beginPath(); x.arc(48, 48, 38, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2); x.lineWidth = 10; x.strokeStyle = '#43d15c'; x.stroke(); }
+  x.font = `40px ${EMOJI_FONT}`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.fillStyle = '#2e1c12';
+  x.fillText(icon, 48, 51);
   return c;
 }
 
