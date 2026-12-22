@@ -184,6 +184,16 @@ test('kartta edellä: asetusten välilehti piiloutuu, ja uuden alueen valinta on
   press('area:size:600');
   press('area:go');
   assert.equal(made!.sizeMeters, 600);
+  // 📍 Minä: alue siirtyy omaan paikkaan; myöhässä tullut sijainti ei enää vaikuta.
+  let arrive: ((c: { lat: number; lon: number }) => void) | null = null;
+  view.locate = (on) => { arrive = on; };
+  view.newAreaFlow((a) => { made = a; });
+  press('area:here');
+  arrive!({ lat: 61.5, lon: 23.8 });
+  press('area:go');
+  assert.deepEqual(made!.center, { lat: 61.5, lon: 23.8 });
+  arrive!({ lat: 62, lon: 24 });
+  assert.notOk(document.querySelector('[data-k="area:go"]'), 'valinta pysyy suljettuna');
 });
 
 test('voittotapa valitaan asetuksissa ja näkyy pelin yläreunassa', async () => {

@@ -679,7 +679,7 @@ export class Panels {
   private searching = false;
 
   /** Uuden alueen asetukset kahdella rivillä: napautus kartalle asettaa alueen, koko ja muoto täältä, ✏️ = oma muoto kulmista. */
-  area(search: HTMLElement, cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void): void {
+  area(search: HTMLElement, cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void, here?: () => void): void {
     if (this.id !== 'area') this.searching = false;
     this.start();
     const custom = cfg.shape === 'custom';
@@ -692,14 +692,15 @@ export class Panels {
       key: 'area:search', icon: '🔍', cls: 'small', tip: () => 'Hae paikka nimellä', active: () => this.searching,
       on: () => {
         this.searching = !this.searching;
-        this.area(search, cfg, placed, change, undo, go);
+        this.area(search, cfg, placed, change, undo, go, here);
         if (this.searching) search.querySelector('input')?.focus();
       },
     });
+    const me = here ? [this.tile({ key: 'area:here', icon: '📍 Minä', cls: 'small txt', tip: () => 'Alue siihen, missä olet nyt (GPS)', on: here })] : [];
     const undoTile = this.tile({ key: 'area:undo', icon: '↩️', cls: 'small', tip: () => 'Poista viimeisin kulma', badge: () => `📍${placed}`, why: () => (placed ? null : '📍0'), quiet: true, on: undo });
     const goTile = this.tile({ key: 'area:go', icon: '▶\uFE0E', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go });
     this.open('area',
-      h('div', { class: 'cv-row' }, find, this.searching ? search : h('div', { class: 'cv-tiles' }, ...(custom ? [undoTile] : sizes))),
+      h('div', { class: 'cv-row' }, find, ...(this.searching ? [] : me), this.searching ? search : h('div', { class: 'cv-tiles' }, ...(custom ? [undoTile] : sizes))),
       h('div', { class: 'cv-row cv-foot' }, h('div', { class: 'cv-tiles' }, ...shapes), goTile),
     );
   }

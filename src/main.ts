@@ -158,6 +158,7 @@ const campaign = solo
   : null;
 
 // Kehitysversiossa näkymä konsoliin (window.__cv) testausta varten.
+if (campaign) campaign.locate = locate;
 campaign?.setPhoto(TILE_SOURCES[tileIndex]);
 if (import.meta.env.DEV && campaign) (window as unknown as { __cv: CampaignView }).__cv = campaign;
 
@@ -171,6 +172,34 @@ function toggleSim() {
 
 function retryGps() {
   if (loc instanceof DeviceLocationProvider) loc.retry();
+}
+
+/** Pelaajan oikea paikka viimeksi haettuna: simulaatiossa komentaja aloittaa siitä, jos se on valitulla alueella. */
+let located: GameArea['center'] | null = null;
+let locating = false;
+
+/** Hakee oikean GPS-sijainnin myös silloin, kun peli on simulaatiossa. */
+function locate(on: (c: GameArea['center']) => void) {
+  const found = (c: GameArea['center'], accuracy: number) => {
+    located = c;
+    on(c);
+    hud.showToast(`📍 Olet tässä (±${Math.round(accuracy)} m)`);
+  };
+  const cur = loc.current;
+  if (!simulated && loc.hasFix && cur && cur.accuracy <= 50 && Date.now() / 1000 - cur.time < 15) return found(cur.coord, cur.accuracy);
+  if (locating) return;
+  if (!('geolocation' in navigator)) return hud.showToast('Selain ei tue sijaintia');
+  locating = true;
+  hud.showToast('📡 Haetaan sijaintiasi…', 20000);
+  navigator.geolocation.getCurrentPosition((p) => {
+    locating = false;
+    found({ lat: p.coords.latitude, lon: p.coords.longitude }, p.coords.accuracy);
+  }, (e) => {
+    locating = false;
+    if (e.code === e.TIMEOUT) return hud.showToast('📡 Sijaintia ei löytynyt vielä. Yritä uudelleen, mieluiten ulkona.', 5000);
+    hud.showToast('📡 Sijaintia ei saatu', 1500);
+    hud.showGpsHelp(() => locate(on));
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 });
 }
 
 function fitArea() {
@@ -325,9 +354,8 @@ if (sim && !bots) {
       ride: (on) => { sim!.clickSpeed = on ? 5 : 2.5; },
       teleport: (c) => { sim!.teleport(c); Storage.saveSimStart(c); },
       chooseStart: () => campaign.newAreaFlow((a) => {
-        // Komentaja alueen keskelle; tarkka oma paikka valitaan aloitusasetuksissa.
-        const p = sim!.current?.coord;
-        const c = p && a.contains(p) ? p : a.innerPoint();
+        // Komentaja omaan oikeaan paikkaan, jos se haettiin, muuten nykyiseen tai alueen keskelle; tarkka paikka valitaan aloitusasetuksissa.
+        const c = [located, sim!.current?.coord].find((p) => p && a.contains(p)) ?? a.innerPoint();
         sim!.teleport(c);
         Storage.saveSimStart(c);
         useArea(a);
