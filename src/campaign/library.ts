@@ -1,11 +1,11 @@
-// 📖 Kirjasto: rakennuspolut (taso 1 → taso 2), yksiköt, taiat ja päivitykset yhdessä selattavassa näkymässä.
+// 📖 Kirjasto: rakennuspolut (taso 1 → 2 → 3), yksiköt, taiat ja päivitykset yhdessä selattavassa näkymässä.
 // Avautuu ☰-valikosta ja rakennusvalikon 📖-napista. Jos peli on käynnissä, näyttää myös oman tilanteen
 // (✅ rakennettu, 🔒 lukittu) ja oman rodun yksikkönimet.
 import { h } from '../ui/dom';
 import { rich, type IconName } from '../ui/icons';
 import { BUILDING_ICON, FORMATION_ICON, SPELL_ICON, unitIcon, UPGRADE_ICON } from './art';
 import {
-  BUILDINGS, CASTLE_LEVELS, costText, FORMATION_IDS, FORMATIONS, GROUPS, RACES, RULES, SPELL_IDS, SPELLS, UNITS, UPGRADE_IDS, UPGRADES, XP_LEVELS,
+  BUILDINGS, CASTLE_LEVELS, castleUnits, costText, FORMATION_IDS, FORMATIONS, GROUPS, RACES, RULES, SPELL_IDS, SPELLS, UNITS, UPGRADE_IDS, UPGRADES, XP_LEVELS, maxLevel, MONSTERS,
   type BuildingType, type Cost, type Game, type RaceId, type UnitType,
 } from './rules';
 import { PLACES } from './places';
@@ -97,8 +97,8 @@ function status(ctx: LibraryCtx, type: BuildingType): HTMLElement | null {
     const d = BUILDINGS[type], f = g.f(ctx.fid);
     return d.castle && f.castleLevel < d.castle ? badge(`🔒🏰${d.castle}`, 'lock') : null;
   }
-  const lv2 = mine.filter((b) => b.lvl >= 2).length;
-  return badge(`✅ ${mine.length}${lv2 ? ` (⬆️2: ${lv2})` : ''}`, 'ok');
+  const top = Math.max(...mine.map((b) => b.lvl));
+  return badge(`✅ ${mine.length}${top > 1 ? ` · ⬆️${top}` : ''}`, 'ok');
 }
 
 // ---------- Rakennukset ----------
@@ -110,27 +110,32 @@ function buildingCard(ctx: LibraryCtx, type: BuildingType): HTMLElement {
   if (d.castle) req.push(`🏰${d.castle}`);
   if (d.max) req.push(`max ${d.max}`);
   if (req.length) lines.push(h('div', { class: 'lib-l dim' }, ...rich(req.join(' · '))));
+  if (type === 'circle') lines.push(summonChips(1));
   if (d.units?.[0]) lines.push(h('div', { class: 'lib-chips' }, ...d.units[0].map((u) => unitChip(ctx, u))));
   const st = status(ctx, type);
   if (st) lines.push(st);
-  return step(d.icon, d.name, lines, { level: d.up ? '1' : undefined, art: BUILDING_ICON[type] });
+  return step(d.icon, d.name, lines, { level: d.ups ? '1' : undefined, art: BUILDING_ICON[type] });
 }
 
-function levelTwo(ctx: LibraryCtx, type: BuildingType): HTMLElement {
-  const d = BUILDINGS[type];
-  const lines: (string | HTMLElement)[] = [cost(d.up!)];
-  if (d.upCastle) lines.push(h('div', { class: 'lib-l dim' }, ...rich(`vaatii 🏰${d.upCastle}`)));
-  const extra = d.units?.[1];
+/** Kutsupiirin tason avaamat kutsut. */
+const summonChips = (lvl: number) => h('div', { class: 'lib-chips' }, ...SPELL_IDS.filter((id) => SPELLS[id].circle === lvl).map((id) => h('span', { class: 'lib-chip' }, ...rich(SPELLS[id].icon, SPELL_ICON[id]), ` ${SPELLS[id].name}`)));
+
+/** Rakennuksen tasot 2 ja 3: hinta, linnan taso ja mitä uutta aukeaa. */
+function levelCard(ctx: LibraryCtx, type: BuildingType, lvl: number): HTMLElement {
+  const d = BUILDINGS[type], up = d.ups![lvl - 2];
+  const lines: (string | HTMLElement)[] = [cost(up.cost), h('div', { class: 'lib-l dim' }, ...rich(`vaatii 🏰${up.castle}`))];
+  if (type === 'circle') lines.push(summonChips(lvl));
+  const extra = d.units?.[lvl - 1];
   if (extra) lines.push(h('div', { class: 'lib-chips' }, ...extra.map((u) => unitChip(ctx, u))));
   if (type === 'warschool') lines.push(h('div', { class: 'lib-chips' }, ...FORMATION_IDS.filter((f) => FORMATIONS[f].school === 2).map((f) => h('span', { class: 'lib-chip' }, ...rich(FORMATIONS[f].icon, FORMATION_ICON[f]), ` ${FORMATIONS[f].name}`))));
-  return step(d.icon, `${d.name} 2`, lines, { level: '2', cls: 'up', art: BUILDING_ICON[type] });
+  return step(d.icon, `${d.name} ${lvl}`, lines, { level: String(lvl), cls: 'up', art: BUILDING_ICON[type] });
 }
 
 function buildings(ctx: LibraryCtx): HTMLElement[] {
   const castle = CASTLE_LEVELS.map((l, i) => step('🏰', l.name, [
     cost(l.cost),
     `rakennusalue ${RULES.castleZone[i]} m · kestävyys ×${l.hp}${l.income ? ` · +${l.income} 💰/s` : ''}${l.radius ? ` · keruu +${l.radius} m` : ''}`,
-    ...(i === 1 ? [h('div', { class: 'lib-l dim' }, ...rich(`avaa: ${(Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].castle === 2 || BUILDINGS[t].upCastle === 2).map((t) => BUILDINGS[t].icon).join(' ')}`))] : []),
+    h('div', { class: 'lib-chips' }, ...castleUnits(i + 1).map((u) => unitChip(ctx, u))),
     ...(ctx.game && ctx.fid >= 0 && ctx.game.f(ctx.fid).castleLevel === i + 1 ? [badge('📍 nyt', 'ok')] : []),
   ], { level: String(i + 1), cls: i ? 'up' : '' }));
   const range = RULES.buildRange.map((r, i) => step('📏', `Kantama ${r} m`, [i ? cost(RULES.rangeCost[i - 1]) : 'alussa'], { level: String(i + 1), cls: i ? 'up' : '' }));
@@ -140,15 +145,15 @@ function buildings(ctx: LibraryCtx): HTMLElement[] {
     step(BUILDINGS.hall.icon, BUILDINGS.hall.name, [cost(BUILDINGS.hall.cost), `alue ${Z.hall} m · 1 per kylä`, ...[status(ctx, 'hall')].filter((x): x is HTMLElement => !!x)], { cls: 'up' }),
     step(BUILDINGS.capitol.icon, BUILDINGS.capitol.name, [cost(BUILDINGS.capitol.cost), `alue ${Z.capitol} m · 1 per pelaaja · 🏰${BUILDINGS.capitol.castle}`, ...[status(ctx, 'capitol')].filter((x): x is HTMLElement => !!x)], { cls: 'up' }),
   ];
-  const upgradable = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].up);
-  const producers = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].units && !BUILDINGS[t].up);
-  const others: BuildingType[] = ['farm', 'lumber', 'mine', 'smithy', 'circle', 'tower'];
+  const upgradable = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].ups);
+  const producers = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].units && !BUILDINGS[t].ups);
+  const others: BuildingType[] = ['farm', 'lumber', 'mine', 'smithy', 'tower'];
   return [
-    section('🏰 Linnan tasot', path(...castle)),
+    section('🏰 Kehityspolku: linnan taso avaa parempia joukkoja', path(...castle)),
     section('📏 Käskyn kantama (linnasta)', path(...range)),
     section('🏘️ Kylästä pääkaupungiksi', path(...town)),
-    section('⬆️ Rakennukset, joilla on taso 2', ...upgradable.map((t) => path(buildingCard(ctx, t), levelTwo(ctx, t)))),
-    section('⚔️ Joukkojen rakennukset', h('div', { class: 'lib-grid' }, ...producers.map((t) => buildingCard(ctx, t)))),
+    section('⬆️ Kehitettävät rakennukset', ...upgradable.map((t) => path(buildingCard(ctx, t), ...Array.from({ length: maxLevel(t) - 1 }, (_, i) => levelCard(ctx, t, i + 2))))),
+    section('⚔️ Muut joukkojen rakennukset', h('div', { class: 'lib-grid' }, ...producers.map((t) => buildingCard(ctx, t)))),
     section('🏛️ Oikeiden talojen fantasiarakennukset (komentaja viereen)', h('div', { class: 'lib-grid' }, ...Object.values(PLACES).map((p) => step(p.icon, p.name, [p.take ? '🚩 vallattava' : `🚶 käynti, uudestaan ${RULES.places.again / 60} min päästä`, p.info])))),
     section('🌾 Talous ja tuki', h('div', { class: 'lib-grid' }, ...others.map((t) => buildingCard(ctx, t)))),
   ];
@@ -169,7 +174,8 @@ function unitCard(ctx: LibraryCtx, type: UnitType, from?: { b: BuildingType; lvl
   if (d.venom) notes.push('☠️ myrkky');
   if (d.firstStrike) notes.push('⚡ iskee ensin');
   if (s.vsHorse) notes.push(`🐴 +${s.vsHorse} ratsuja vastaan`);
-  if (d.siege) notes.push(`🏚️ ×${d.siege} rakennuksiin`);
+  if (d.siege ?? d.smash) notes.push(`🏚️ ×${d.siege ?? d.smash} rakennuksiin`);
+  if (s.dmg && s.dmg > 1) notes.push(`🩸 ${s.dmg} vahinkoa osumasta`);
   if (d.splash) notes.push(`💥 roiske ${d.splash} m`);
   if (s.sb) notes.push(`👥 ${s.sb.per}+ yhdessä: ${[s.sb.atk && `+${s.sb.atk}⚔️`, s.sb.def && `+${s.sb.def}🛡️`, s.sb.armor && `+${s.sb.armor}🪖`].filter(Boolean).join(' ')}`);
   const lines: (string | HTMLElement)[] = [
@@ -178,7 +184,7 @@ function unitCard(ctx: LibraryCtx, type: UnitType, from?: { b: BuildingType; lvl
     `🏃 ${d.speed} m/s · 📏 ${d.range} m${d.every ? ` · ⏱️ ${d.every} s · max ${d.cap}` : ''}`,
     ...(notes.length ? [h('div', { class: 'lib-l dim' }, ...rich(notes.join(' · ')))] : []),
   ];
-  if (from) lines.unshift(h('div', { class: 'lib-l dim' }, ...rich(`${BUILDINGS[from.b].icon} ${BUILDINGS[from.b].name}${from.lvl > 1 ? ' ⬆️2' : ''}`)));
+  if (from) lines.unshift(h('div', { class: 'lib-l dim' }, ...rich(`${BUILDINGS[from.b].icon} ${BUILDINGS[from.b].name}${from.lvl > 1 ? ` ⬆️${from.lvl}` : ''}`)));
   return step(u.icon, u.name, lines, { level: GROUPS[d.group].icon, cls: from && from.lvl > 1 ? 'up' : '', art: unitIcon(type, ctx.race) });
 }
 
@@ -187,15 +193,12 @@ function units(ctx: LibraryCtx): HTMLElement[] {
   for (const t of Object.keys(BUILDINGS) as BuildingType[]) {
     const d = BUILDINGS[t];
     if (!d.units) continue;
-    const [one, two] = d.units;
-    const lv1 = one.map((u) => unitCard(ctx, u, { b: t, lvl: 1 }));
-    const content = two?.length
-      ? path(h('div', { class: 'lib-col' }, ...lv1), h('div', { class: 'lib-col' }, ...two.map((u) => unitCard(ctx, u, { b: t, lvl: 2 }))))
-      : h('div', { class: 'lib-grid' }, ...lv1);
-    out.push(section(`${d.icon} ${d.name}${two?.length ? ' (taso 1 ➜ taso 2)' : ''}`, content));
+    const levels = d.units.map((list, i) => h('div', { class: 'lib-col' }, ...list.map((u) => unitCard(ctx, u, { b: t, lvl: i + 1 }))));
+    out.push(section(`${d.icon} ${d.name}${levels.length > 1 ? ` (tasot 1–${levels.length})` : ''}`, path(...levels)));
   }
-  out.push(section(`${BUILDINGS.circle.icon} Kutsuttavat`, h('div', { class: 'lib-grid' }, unitCard(ctx, 'elemental'))));
-  out.push(section('👹 Hirviöt (vartioivat kohteita)', h('div', { class: 'lib-grid' }, ...(['goblin', 'orc', 'wolf', 'ogre', 'rainbow', 'dragon'] as UnitType[]).map((u) => unitCard({ ...ctx, race: 'human' }, u)))));
+  out.push(section(`${BUILDINGS.circle.icon} Kutsuttavat (tasot 1–3)`, path(...[1, 2, 3].map((l) => h('div', { class: 'lib-col' },
+    ...SPELL_IDS.filter((id) => SPELLS[id].circle === l).map((id) => unitCard(ctx, SPELLS[id].calls!.unit, { b: 'circle', lvl: l })))))));
+  out.push(section('👹 Hirviöt (vartioivat kohteita)', h('div', { class: 'lib-grid' }, ...MONSTERS.map((u) => unitCard({ ...ctx, race: 'human' }, u)))));
   return out;
 }
 
@@ -212,7 +215,7 @@ function spells(ctx: LibraryCtx): HTMLElement[] {
       return step(s.icon, s.name, [
         h('span', { class: 'lib-cost' }, ...rich(`${s.mana}🔮`)),
         s.info,
-        h('div', { class: 'lib-l dim' }, ...rich([s.school, `⏳ ${s.cooldown} s`, s.range ? `📏 ${s.range} m` : '🧍 ympärillä', s.radius ? `⭕ ${s.radius} m` : '', s.time ? `⏱️ ${s.time} s` : '', s.circle ? '🔒🌀 kutsupiiri' : ''].filter(Boolean).join(' · '))),
+        h('div', { class: 'lib-l dim' }, ...rich([s.school, `⏳ ${s.cooldown} s`, s.range ? `📏 ${s.range} m` : '🧍 ympärillä', s.radius ? `⭕ ${s.radius} m` : '', s.time ? `⏱️ ${s.time} s` : '', s.circle ? `🔒 kutsupiiri${s.circle > 1 ? ` ⬆️${s.circle}` : ''}` : ''].filter(Boolean).join(' · '))),
       ], { cls: lvl && lvl < l ? 'locked' : '', art: SPELL_ICON[id] });
     }))));
   }

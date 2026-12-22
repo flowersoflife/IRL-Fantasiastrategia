@@ -9,6 +9,6 @@ export const ICON_NAMES = [
   'range', 'stable', 'mages', 'workshop', 'warschool', 'circle', 'hall', 'capitol', 'tower', 'keep',
   'market', 'temple', 'inn', 'university', 'witch', 'wall', 'spear', 'sword', 'legion', 'archer',
   'rider', 'knight', 'mage', 'catapult', 'trebuchet', 'elemental', 'goblin', 'orc', 'orcArcher', 'wolf',
-  'ogre', 'rainbow', 'dragon', 'infantry', 'scout', 'elfRider', 'horse', 'walker', 'king', 'orcLord',
-  'elfQueen', 'army',
+  'ogre', 'rainbow', 'dragon', 'longbow', 'paladin', 'warcaster', 'pyro', 'spirit', 'giant', 'drake',
+  'dragonling', 'infantry', 'scout', 'elfRider', 'horse', 'walker', 'king', 'orcLord', 'elfQueen', 'army',
 ] as const;

@@ -79,8 +79,8 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 - Komentajan taika: tulipallo (20 🔮), yksi taikaisku jokaiseen viholliseen alueella.
 - Kasarmi, ampumarata, ratsutalli ja velhotorni tuottavat joukkoja itsestään. Kaivos tuo lisää kultaa, vartiotorni ampuu.
   Rakennuksen kuvake näyttää mitä se tuottaa tai tekee: 🪙 kultakaivos, 🪵 puunhakkuu, 🛡️ kasarmi, 🏹 ampumarata,
-  🧙 velhotorni, 🪨 piirityspaja, 🐝 hyönteispesä, 🎖️ sotakoulu (muodostelmat), 🗿 kutsupiiri, 🔭 vartiotorni.
-- 2–4 valtakuntaa (ihmiset 🤴 +15 % kultaa, örkit 👺 nopeampi koulutus, haltiat 🧝‍♀️ pidemmät jouset, metsä ei hidasta).
+  🧙 velhotorni, 🪨 piirityspaja, 🐝 pesä, 🎖️ sotakoulu (muodostelmat), 🗿 kutsupiiri, 🔭 vartiotorni.
+- 2–4 valtakuntaa (ihmiset 🤴 +15 % kultaa ja hakkuita, örkit 👺 nopeampi koulutus, haltiat 🧝‍♀️ pidemmät jouset, metsä ei hidasta).
   Botit käyttävät samoja sääntöjä kuin pelaaja; tyylit tasapainoinen, ryntäys, kilpikonna, liikkuva ja taikuri.
 - Into 🔥: komentajan kävely nostaa intoa, ja into kasvattaa tuloja ja taistelua. Paikallaan istuminen laskee sitä.
   Kylän 🏘️ voi perustaa vain komentaja paikan päällä, ja jokainen kylä nostaa joukkokattoa (40 + 8 / kylä, enintään 88).
@@ -96,9 +96,25 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   🚶 ei hevosta. Hevosella intoa, manaa ja kokemusta kertyy ajassa enintään kävelyn verran. Botit kävelevät aina.
 - Muodostelmat (⚔️ sotakoulu): kilpimuuri 🛡️ suojaa takana olevia nuolilta, legioona 🦅 antaa tiiviille joukolle
   +1 hyökkäys, puolustus ja panssari, kiila (sotakoulu taso 2) iskee ensin. Yksi yksikkö piirretään jopa kuutena hahmona.
-- Lisää Kingdoms of Magicista: katapultti 🪨 (piirityspaja), jättiampiainen 🐝 (pesä), ritari 🏇, legioonalainen 🦅,
-  taistelumaagi 🧙, kymmenen loitsua (tulipallo, parannus, kivinahka, salama, liekkinuolet, kiire, myrskymuuri,
-  maaelementaali, ketjusalama, meteori), linnan ja rakennusten tasot, pajan päivitykset ja linnan kauppa 🏪 (kulta hakuiksi).
+- **Pidemmälle rakentamalla paremmat joukot.** Linnan taso avaa rakennusten tasot, ja rakennuksen taso avaa joukot:
+
+  | Rakennus | Taso 1 | Taso 2 (🏰2) | Taso 3 (🏰3) |
+  | --- | --- | --- | --- |
+  | 🛡️ Kasarmi | nostoväki, keihäsmies | miekkamies | legioonalainen |
+  | 🏹 Ampumarata | jousimies | pitkäjousi | |
+  | 🐴 Ratsutalli | ratsumies | ritari | paladiini |
+  | 🧙 Velhotorni | taistelumaagi | sotavelho | tulivelho |
+  | 🪨 Piirityspaja (🏰2) | katapultti | heittokone (🏰3) | |
+  | 🐝 Pesä | jättiampiainen | lohikäärmeenpoikanen (🏰3) | |
+  | 🗿 Kutsupiiri (kutsut) | tulihenget | maaelementaalit | maajättiläinen, tulilohikäärme |
+
+  Kun joukkokatto on täynnä, parempi rakennus kouluttaa linnan lähellä olevat vanhat joukot uudelleen. Kutsutut olennot
+  eivät vie paikkaa joukkokatosta ja katoavat ajan kuluttua. Kutsupiiri tuottaa manaa tasonsa mukaan.
+- Joukot päihittävät toisiaan: keihäät pysäyttävät ratsut, ratsut ajavat ampujat ja velhot kiinni (iholla olevaa vihollista
+  ammutaan puolet hitaammin), nuolet eivät pure haarniskaan, taikuus puree. Piirityskoneet ovat rakennuksia varten.
+- Pikamarssi: vapaassa muodossa joukot kulkevat pitkän matkan 1,7-kertaista vauhtia, kun ne eivät ole hetkeen taistelleet.
+  Hyökkäys valittua vastustajaa vastaan vie joukot suoraan linnalle; pelkkä ⚔️ vie lähimmälle vihollisen rakennukselle.
+- Lisäksi 15 taikaa, linnan tasot, pajan päivitykset ja linnan kauppa 🏪 (kulta hakuiksi).
 - Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Komentajan kaatuminen tai linnan menetys on aina häviö.
 - Sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
 
@@ -134,7 +150,7 @@ jokaiselle botille paikka). Sumussa näkee kauas 🔭 vartiotornista (500 m), �
 Perusalue 45 m (komentajan oma kantama on 60 m), 🏛️ kaupungintalo kasvattaa sen 75 metriin (yksi per kylä) ja
 🏯 pääkaupunki 110 metriin (+1 kulta/s, yksi per pelaaja, vaatii kaupungintalon ja linnan tason 2).
 
-**📖 Kirjasto** (☰ → 📖 tai rakennusvalikon 📖): rakennuspolut (linnan tasot, kantama, kylä → kaupungintalo → pääkaupunki, taso 1 ➜ taso 2),
+**📖 Kirjasto** (☰ → 📖 tai rakennusvalikon 📖): rakennuspolut (linnan tasot, kantama, kylä → kaupungintalo → pääkaupunki, tasot 1–3),
 yksiköt rakennuksittain (oman rodun nimet ja arvot), taiat komentajan tasoittain sekä pajan päivitykset ja muodostelmat. Pelin aikana näkyy oma tilanne (✅ / 🔒).
 
 Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selityksen tekemättä toimintoa.
@@ -191,6 +207,11 @@ GPS ei vaikuta otteluun, eikä ottelua tallenneta.
 roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` (oletus 30), `SIM_MODE=styles|races|fixed`,
 `SIM_STYLES=rush,turtle,mobile` (fixed), `SIM_MAX` (aikaraja sekunteina, oletus 2400), `SIM_FROM` (aloituskohta rinnakkaisia ajoja varten),
 `SIM_RELAY=0` (käskyt perille heti).
+
+- `node tools/sim.mjs 120 styles`: iso mittaus kaikilla ytimillä. `node tools/sim.mjs 96 tiers` kertoo, kannattaako pidemmälle
+  rakentaminen: kolme samanlaista bottia, joista yhden linna saa kasvaa tasolle 1, toisen 2 ja kolmannen 3.
+- `npm run sim:arena`: jokainen joukko jokaista vastaan samalla hinnalla ja samalla määrällä. `balance.test.ts` vahtii tärkeimmät
+  tulokset (vastajoukot toimivat, ylempi taso voittaa alemman) jokaisessa testiajossa.
 
 `src/campaign/`: `campaignView.ts` (pelinäkymä: silmukka, kartan napautukset, ylä- ja alarivi), `viewPanels.ts` (paneelit),
 `viewKit.ts` (kuvakenapit, vihjeet, ilmoitukset), `viewMap.ts` (rakennukset, kohteet, alueet kartalla),

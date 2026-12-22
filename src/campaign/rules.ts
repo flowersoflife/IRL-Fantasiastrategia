@@ -5,7 +5,7 @@ import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { ROUND, strike, swarmBonus, type Situation, type Stats } from './combat';
 import {
   AURA, BUILDINGS, CASTLE_LEVELS, COMMANDER, EXTRA_COLORS, FORMATION_RULES, FORMATIONS, GROUP_IDS, MONSTER_COLOR, RACES, RESOURCE_IDS, RESOURCES,
-  RULES, SPELLS, UNITS, UPGRADES, XP_LEVELS, costText,
+  RULES, SPELLS, SUMMONS, UNITS, UPGRADES, XP_LEVELS, costText, unitLevel,
   type BuildingType, type Cost, type Group, type HorseMode, type RaceId, type SpellId, type UnitType, type UpgradeId,
 } from './content';
 import { orderOf, relayTick, sendOrder, type Dispatch } from './relay';
@@ -232,12 +232,16 @@ export class Game {
   private facing = new Map<string, number>();
   private legion = new Map<number, number>();
   private covered = new Set<number>();
+  /** Kuinka kauan (s) tiivis muodostelma on odottanut rivejään. */
+  private stalls = new Map<string, number>();
   private hold = new Set<number>();
 
   constructor(readonly s: CampaignState, private readonly random: () => number = Math.random) {
     this.grid = new Grid(s.size, Uint8Array.from(s.cells, Number), s.relief ? Uint8Array.from(s.relief, Number) : undefined, decodeGround(s.ground, s.cells.length));
     this.spatial = new Spatial(this.grid.size);
     s.zones ??= [];
+    // Vanha tallennus: rakennus voi tuottaa joukkoa, joka nykyisin aukeaa vasta ylemmällä tasolla.
+    for (const b of s.buildings) { const can = this.makes(b); if (b.make && !can.includes(b.make)) b.make = can[can.length - 1]; }
   }
 
   // ---------- Kyselyt ----------
@@ -254,6 +258,8 @@ export class Game {
   alive(): Faction[] { return this.s.factions.filter((f) => f.alive); }
   castleOf(fid: number) { return this.s.buildings.find((b) => b.side === fid && b.type === 'castle'); }
   army(fid: number, group?: Group) { return this.s.units.filter((u) => u.side === fid && (!group || UNITS[u.type].group === group)); }
+  /** Joukkokattoon laskettavat joukot (kutsutut olennot eivät vie paikkaa). */
+  troops(fid: number) { let n = 0; for (const u of this.s.units) if (u.side === fid && u.expires === undefined) n++; return n; }
   producedBy(b: Building) { let n = 0; for (const u of this.s.units) if (u.home === b.id) n++; return n; }
   buildRange(fid: number) { return RULES.buildRange[this.f(fid).rangeLevel]; }
   level(fid: number) { let l = 0; const xp = this.f(fid).xp; while (l < XP_LEVELS.length && xp >= XP_LEVELS[l]) l++; return l; }
@@ -330,7 +336,8 @@ export class Game {
     const mana = s.sites.filter((x) => x.kind === 'mana' && x.owner === fid).length * RULES.siteIncome.mana + Math.min(RULES.places.max, held(this, fid, 'temple')) * RULES.places.mana;
     // Kaivos louhii kullan lisäksi kiveä: tasainen hakkutulo, jotta aukealla kartalla voi rakentaa.
     const mines = s.buildings.filter((b) => b.side === fid && b.type === 'mine' && b.left <= 0).length;
-    return { food: y.food + base.food, hammers: y.hammers + base.hammers + mines * RULES.mineHammers, mana: mana + base.mana };
+    const circle = RULES.circleMana[(s.buildings.find((b) => b.side === fid && b.type === 'circle' && b.left <= 0)?.lvl ?? 0) - 1] ?? 0;
+    return { food: y.food + base.food, hammers: (y.hammers + base.hammers + mines * RULES.mineHammers) * RACES[this.f(fid).race].hammers, mana: mana + base.mana + circle };
   }
 
   /** Mitä ruutu tuottaa minuutissa keruualueella. */
@@ -575,18 +582,19 @@ export class Game {
   whyNotUpgradeBuilding(fid: number, b: Building): string | null {
     const d = BUILDINGS[b.type], f = this.f(fid);
     if (this.over || b.side !== fid) return '🏁';
-    if (!d.up || b.lvl >= 2) return '✅';
+    const next = d.ups?.[b.lvl - 1];
+    if (!next) return '✅';
     if (b.left > 0) return '🚧';
-    if (d.upCastle && f.castleLevel < d.upCastle) return `🔒🏰${d.upCastle}`;
-    return this.missing(fid, d.up);
+    if (f.castleLevel < next.castle) return `🔒🏰${next.castle}`;
+    return this.missing(fid, next.cost);
   }
   upgradeBuilding(fid: number, b: Building): string | null {
     const why = this.whyNotUpgradeBuilding(fid, b);
     if (why) return why;
-    this.pay(fid, BUILDINGS[b.type].up!);
-    b.lvl = 2;
+    this.pay(fid, BUILDINGS[b.type].ups![b.lvl - 1].cost);
+    b.lvl++;
     this.fx.push({ kind: 'build', x: b.x, y: b.y, side: fid, color: this.f(fid).color });
-    this.say(fid, `${BUILDINGS[b.type].icon}⬆️2`);
+    this.say(fid, `${BUILDINGS[b.type].icon}⬆️${b.lvl}`);
     return null;
   }
   /** Mitä rakennus tuottaa. */
@@ -874,7 +882,7 @@ export class Game {
     if (this.s.phase !== 'play') return '🏰❓';
     if (f.commander.down) return '💀';
     if (this.level(fid) < d.level) return `🔒⭐${d.level}`;
-    if (d.circle && !this.has(fid, 'circle')) return '🔒🗿';
+    if (d.circle && !this.has(fid, 'circle', d.circle)) return `🔒🗿${d.circle > 1 ? d.circle : ''}`;
     if ((f.spellCd[id] ?? 0) > 0) return `⏳${Math.ceil(f.spellCd[id]!)}`;
     if (f.mana < d.mana) return `🔮❌ ${d.mana}`;
     const range = this.spellRange(fid, id);
@@ -934,11 +942,9 @@ export class Game {
         n = 1;
         break;
       }
-      case 'summon': {
-        const count = 2;
-        for (let k = 0; k < count; k++) { const u = this.spawn('elemental', fid, c); u.expires = s.time + d.time!; n++; }
+      case 'spirit': case 'summon': case 'giant': case 'drake':
+        for (; n < d.calls!.n; n++) this.spawn(d.calls!.unit, fid, c).expires = s.time + d.time!;
         break;
-      }
     }
     if (d.range) this.fx.push({ kind: 'shot', weapon: 'magic', from: { x: c.x, y: c.y }, x: at.x, y: at.y, side: fid, color: f.color });
     this.fx.push({ kind: 'spell', spell: id, x: at.x, y: at.y, side: fid, color: f.color, r: d.radius || 10 });
@@ -961,11 +967,12 @@ export class Game {
     const stone = (t.stone ?? 0) > now, fire = (t.fire ?? 0) > now, g = d.group;
     if (!stone && !fire && !Object.keys(up).length) return base;
     const out: Stats = { ...base };
-    if (up.blades && (g === 'inf' || g === 'cav') && t.type !== 'elemental') out.atk += 1;
-    if (up.armor && t.type !== 'catapult') out.armor = (out.armor ?? 0) + 1;
+    const called = SUMMONS.includes(t.type);
+    if (up.blades && (g === 'inf' || g === 'cav') && !called) out.atk += 1;
+    if (up.armor && g !== 'siege' && !called) out.armor = (out.armor ?? 0) + 1;
     if (up.barding && g === 'cav') { out.def += 1; out.armor = (out.armor ?? 0) + 1; }
-    if (up.longbow && t.type === 'archer') out.ranged = (out.ranged ?? 0) + 1;
-    if (up.siegecraft && t.type === 'catapult') out.ranged = (out.ranged ?? 0) + 1;
+    if (up.longbow && g === 'ranged') out.ranged = (out.ranged ?? 0) + 1;
+    if (up.siegecraft && g === 'siege') out.ranged = (out.ranged ?? 0) + 1;
     if (stone) out.armor = (out.armor ?? 0) + 1;
     if (fire && out.ranged) out.ranged += 1;
     return out;
@@ -978,8 +985,8 @@ export class Game {
     if (u.side >= 0 && (d.stats.ranged || d.stats.sp)) {
       const f = this.f(u.side);
       r *= RACES[f.race].range;
-      if (f.upgrades.longbow && u.type === 'archer') r *= 1.3;
-      if (f.upgrades.siegecraft && u.type === 'catapult') r *= 1.2;
+      if (f.upgrades.longbow && d.group === 'ranged') r *= 1.15;
+      if (f.upgrades.siegecraft && d.group === 'siege') r *= 1.2;
     }
     return d.stats.ranged || d.stats.sp ? this.reach(u, r) : r;
   }
@@ -1120,12 +1127,16 @@ export class Game {
     if (b.make && this.makes(b).includes(b.make)) {
       const u = UNITS[b.make], f = this.f(b.side), every = u.every * RACES[f.race].train;
       // Rakennuksen ja linnan taso nostavat, kuinka monta joukkoa yksi rakennus pitää kentällä.
-      if (this.producedBy(b) < u.cap + ((b.lvl ?? 1) - 1) * 2 + (f.castleLevel - 1)) {
-        if (b.train < every) b.train += dt;
-        if (b.train >= every && this.canAfford(b.side, u.cost) && this.army(b.side).length < this.armyCap(b.side)) {
-          b.train = 0;
-          this.pay(b.side, u.cost);
-          this.spawn(b.make, b.side, b, b.id);
+      const room = this.producedBy(b) < u.cap + (b.lvl - 1) * 2 + (f.castleLevel - 1) && this.troops(b.side) < this.armyCap(b.side);
+      const old = room ? null : this.retrainee(b);
+      if (b.train < every && (room || old)) b.train += dt;
+      if (b.train >= every && (room || old) && this.canAfford(b.side, u.cost)) {
+        b.train = 0;
+        this.pay(b.side, u.cost);
+        if (room) this.spawn(b.make, b.side, b, b.id);
+        else if (old) {
+          Object.assign(old, { type: b.make, hp: maxHp(b.make), home: b.id });
+          this.fx.push({ kind: 'level', x: old.x, y: old.y, side: b.side, color: f.color });
         }
       }
     }
@@ -1136,11 +1147,24 @@ export class Game {
     if (t) { b.cd = ROUND; this.attack(b, d.stats, t); }
   }
 
+  /** Alemman tason joukko, jonka rakennus voi kouluttaa uudelleen, kun uusille ei ole tilaa (heikoin ensin). */
+  private retrainee(b: Building): Unit | null {
+    const tier = unitLevel(b.type, b.make!);
+    let best: Unit | null = null, bt = tier;
+    if (tier < 2) return null;
+    for (const u of this.s.units) {
+      if (u.side !== b.side || u.expires !== undefined || u.hp <= 0 || dist(u, b) > RULES.retrain || this.s.time - (u.ft ?? -99) < 5) continue;
+      const t = unitLevel(b.type, u.type);
+      if (t && t < bt) { bt = t; best = u; }
+    }
+    return best;
+  }
+
   // ---------- Joukot ----------
 
   private unitTick(u: Unit, dt: number): void {
     const d = UNITS[u.type], s = this.s;
-    if (u.expires !== undefined && s.time > u.expires) { u.hp = 0; return; }
+    if (u.expires !== undefined && s.time > u.expires) { u.hp = 0; u.by = undefined; return; }
     u.cd = Math.max(0, (u.cd ?? 0) - dt);
     const shoots = !!(d.stats.ranged || d.stats.sp);
     const range = this.rangeOf(u);
@@ -1150,7 +1174,9 @@ export class Game {
     } else t = this.targetFor(u, range);
     if (t) {
       if (u.cd <= 0) {
-        u.cd = ROUND * (d.reload ?? 1) * (d.stats.horse ? 0.8 : 1);
+        // Ampuja ja velho hätääntyvät, kun vihollinen on iholla: iskut harvenevat (ratsuväki saa ne kiinni).
+        const pressed = shoots && !d.siege && !isBuilding(t) && dist(u, t) < RULES.pressed.range;
+        u.cd = ROUND * (d.reload ?? 1) * (d.stats.horse ? 0.8 : 1) * (pressed ? RULES.pressed.slow : 1);
         this.attack(u, this.statsOf(u), t);
       }
       u.hd = Math.atan2(t.y - u.y, t.x - u.x);
@@ -1160,8 +1186,9 @@ export class Game {
     if (!goal || dist(u, goal.p) <= goal.stop) return;
     const form = u.side >= 0 ? FORMATIONS[this.f(u.side).formation[d.group]].speed : 1;
     const haste = (u.haste ?? 0) > s.time ? 1.5 : 1;
+    const pace = u.side >= 0 && form === 1 && s.time - (u.ft ?? -99) > RULES.march.rest && dist(u, goal.p) > RULES.march.min ? RULES.march.mult : 1;
     const before = { x: u.x, y: u.y };
-    this.stepTowards(u, goal.p, d.speed * form * haste * dt, d.fly, u.side >= 0 && RACES[this.f(u.side).race].forest, roughOf(u.type));
+    this.stepTowards(u, goal.p, d.speed * form * haste * pace * dt, d.fly, u.side >= 0 && RACES[this.f(u.side).race].forest, roughOf(u.type));
     u.run = (u.run ?? 0) + dist(before, u);
   }
 
@@ -1268,7 +1295,7 @@ export class Game {
     const color = from.side >= 0 ? this.f(from.side).color : MONSTER_COLOR;
     if (weapon !== 'melee' && weapon !== 'sting') this.fx.push({ kind: 'shot', weapon, from: { x: from.x, y: from.y }, x: to.x, y: to.y, side: from.side, color });
     let dmg = r.damage;
-    if (isBuilding(to) && d?.siege) dmg *= d.siege;
+    if (isBuilding(to)) dmg *= d?.siege ?? d?.smash ?? 1;
     if (dmg) this.damage(to, dmg, from.side, weapon);
     else if (r.saved) this.fx.push({ kind: 'block', x: to.x, y: to.y, side: to.side });
     if (isUnit(to)) to.ft = this.s.time;
@@ -1336,12 +1363,23 @@ export class Game {
 
   // ---------- Muodostelmat ja liike ----------
 
-  /** Käskyn kohde: komentaja, linna, paikka tai lähin vihollisen rakennus. */
-  private anchorOf(fid: number, order: Order): Vec2 | null {
+  /**
+   * Käskyn kohde: komentaja, linna, paikka tai vihollisen rakennus. Valittua vastustajaa vastaan marssitaan suoraan
+   * linnalle, ja vain matkan varrelle osuvat tornit kaadetaan ensin. Muuten kohde on lähin vihollisen rakennus.
+   */
+  private anchorOf(fid: number, order: Order, at?: Vec2): Vec2 | null {
     const f = this.f(fid), castle = this.castleOf(fid);
     switch (order.type) {
       case 'move': return order;
-      case 'attack': return this.nearestEnemyBuilding(castle ?? f.commander, fid, order.fid) ?? castle ?? null;
+      case 'attack': {
+        const hq = order.fid !== undefined ? this.castleOf(order.fid) : null;
+        if (hq && this.reachable(castle ?? f.commander, hq)) {
+          let to: Building = hq, bd: number = RULES.onTheWay;
+          if (at) for (const b of this.s.buildings) if (b.side === order.fid && b.type === 'tower' && b.hp > 0 && dist(at, b) < bd && this.reachable(at, b)) { bd = dist(at, b); to = b; }
+          return to;
+        }
+        return this.nearestEnemyBuilding(castle ?? f.commander, fid, order.fid) ?? castle ?? null;
+      }
       case 'guard': return f.commander.down ? castle ?? null : f.commander;
       case 'home': return castle ?? null;
     }
@@ -1372,11 +1410,11 @@ export class Game {
       }
       for (const [key, units] of blocks) {
         const order = orderOf(this, units[0]);
-        const anchor = this.anchorOf(f.id, order);
+        const cx = units.reduce((a, u) => a + u.x, 0) / units.length, cy = units.reduce((a, u) => a + u.y, 0) / units.length;
+        const anchor = this.anchorOf(f.id, order, { x: cx, y: cy });
         if (!anchor) continue;
         const rank = (u: Unit) => { const d = UNITS[u.type]; return d.shield ? 0 : d.group === 'inf' ? 1 : d.group === 'ranged' ? 2 : d.group === 'magic' ? 3 : d.group === 'cav' ? 4 : 5; };
         units.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
-        const cx = units.reduce((a, u) => a + u.x, 0) / units.length, cy = units.reduce((a, u) => a + u.y, 0) / units.length;
         const fkey = `${f.id}/${key}`;
         let hd = this.facing.get(fkey) ?? Math.atan2(-cy, -cx);
         if (order.type === 'guard') hd = f.commander.hd ?? hd;
@@ -1400,17 +1438,23 @@ export class Game {
           const row = Math.floor(k / w), inRow = Math.min(w, units.length - row * w), col = (k % w) - (inRow - 1) / 2;
           return { x: m.x - fx * row * R.row - fy * col * R.slot, y: m.y - fy * row * R.row + fx * col * R.slot };
         };
-        let ok = 0;
+        let ok = 0, near = 0;
         units.forEach((u, k) => {
           const p = slotOf(k);
           this.slots.set(u.id, p);
-          if (dist(u, p) < 16 || !this.grid.passable(this.grid.index(p))) ok++;
+          // Kaukana jäljessä tulevat (juuri koulutetut, tiensä hukanneet) eivät pidättele muita.
+          if (dist(u, m) < R.together) { near++; if (dist(u, p) < 16 || !this.grid.passable(this.grid.index(p))) ok++; }
           if (tight) this.hold.add(u.id);
         });
         // Marssipiste etenee kohti kohdetta hitaimman vauhtia, jos rivit pysyvät koossa.
         if (tight && (order.type === 'move' || order.type === 'attack')) {
           const left = dist(m, anchor);
-          if (left > 1 && ok >= units.length * 0.55) {
+          // Rivit odottavat toisiaan, mutta eivät loputtomiin: jumiin jäänyt joukkio (ranta, talot, tiheä metsä) hivuttautuu eteenpäin.
+          const ready = near >= units.length * 0.35 && ok >= near * 0.55, stall = ready ? 0 : (this.stalls.get(fkey) ?? 0) + dt;
+          if (this.stalls.size > 60) this.stalls.clear();
+          this.stalls.set(fkey, stall);
+          if (!near && stall > R.patience) m = { x: cx, y: cy };
+          else if (left > 1 && (ready || stall > R.patience)) {
             // Nopealla maalla vähän varaa, jotta takarivit ehtivät mukaan. Hitaassa maastossa rivien odotus riittää.
             const slack = this.grid.speedAt(this.grid.index(m)) < 1 ? 1 : 0.85;
             const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * slack;

@@ -82,7 +82,8 @@ function randomPlaces(grid: Grid, count: number, rand: () => number) {
 
 export interface SimOptions {
   seed: number; size?: number; map?: MapKind; scenario?: ScenarioId; maxTime?: number; dt?: number;
-  factions?: { race: RaceId; style: BotStyle }[];
+  /** castle = linnan ylin taso, johon botti rakentaa. */
+  factions?: { race: RaceId; style: BotStyle; castle?: number }[];
   /** Käskyt kulkevat komentajalta 📯 (oletus päällä). */
   relay?: boolean;
   /** Fantasiarakennuksia kartalla: maalla noin 20, kaupungissa satoja (oletus 0). */
@@ -93,6 +94,8 @@ export interface SimOptions {
 export interface FactionResult {
   race: RaceId; style: BotStyle; place: number; alive: boolean; kills: number; lost: number; level: number; walked: number;
   villages: number; buildings: number; army: number; score: number; built: Partial<Record<BuildingType, number>>; trained: Partial<Record<UnitType, number>>;
+  /** Linnan sallittu ja saavutettu taso sekä milloin (s) kukin taso saavutettiin. */
+  cap?: number; castle: number; reached: number[];
 }
 export interface SimResult { seed: number; map: MapKind; time: number; winner: number; reason: string; factions: FactionResult[]; ms: number }
 
@@ -100,7 +103,7 @@ export interface SimResult { seed: number; map: MapKind; time: number; winner: n
 export function runMatch(o: SimOptions): SimResult {
   const t0 = Date.now(), rand = seeded(o.seed), size = o.size ?? 1000, mapKind = o.map ?? 'mixed';
   const { cells, relief } = randomMap(size, rand, mapKind);
-  const list = o.factions ?? [{ race: 'human', style: 'balanced' }, { race: 'orc', style: 'balanced' }, { race: 'elf', style: 'balanced' }];
+  const list: NonNullable<SimOptions['factions']> = o.factions ?? [{ race: 'human', style: 'balanced' }, { race: 'orc', style: 'balanced' }, { race: 'elf', style: 'balanced' }];
   const setups: FactionSetup[] = list.map((f) => ({ race: f.race, bot: true, style: f.style }));
   const state = newGame({ lat: 60, lon: 22 }, size, cells, relief, o.scenario ?? 'mixed', setups, 'bots');
   state.maxTime = o.maxTime ?? 2400;
@@ -109,6 +112,8 @@ export function runMatch(o: SimOptions): SimResult {
   if (o.places) state.places = randomPlaces(game.grid, o.places, seeded(o.seed + 7));
   game.autoStart();
   const bots = state.factions.map((f) => new Bot(game, f.id, rand));
+  bots.forEach((b, i) => { b.maxCastle = list[i].castle ?? b.maxCastle; });
+  const reached: number[][] = list.map(() => [0]);
   const built: Partial<Record<BuildingType, number>>[] = list.map(() => ({}));
   const trained: Partial<Record<UnitType, number>>[] = list.map(() => ({}));
   const seenB = new Set<number>(), seenU = new Set<number>();
@@ -122,6 +127,7 @@ export function runMatch(o: SimOptions): SimResult {
     game.events.length = 0;
     if ((clock += dt) >= 5) {
       clock = 0;
+      state.factions.forEach((f, i) => { if (f.alive && f.castleLevel > reached[i].length) reached[i].push(Math.round(state.time)); });
       for (const b of state.buildings) if (b.side >= 0 && !seenB.has(b.id)) { seenB.add(b.id); built[b.side][b.type] = (built[b.side][b.type] ?? 0) + 1; }
       for (const u of state.units) if (u.side >= 0 && !seenU.has(u.id)) { seenU.add(u.id); trained[u.side][u.type] = (trained[u.side][u.type] ?? 0) + 1; }
     }
@@ -131,7 +137,7 @@ export function runMatch(o: SimOptions): SimResult {
     factions: state.factions.map((f, i) => ({
       race: f.race, style: list[i].style, place: f.place ?? 0, alive: f.alive, kills: f.kills, lost: f.lost, level: game.level(i), walked: Math.round(f.walked),
       villages: state.buildings.filter((b) => b.side === i && b.type === 'village').length, buildings: state.buildings.filter((b) => b.side === i).length,
-      army: state.units.filter((u) => u.side === i).length, score: Math.round(game.score(i)), built: built[i], trained: trained[i],
+      army: state.units.filter((u) => u.side === i).length, score: Math.round(game.score(i)), built: built[i], trained: trained[i], cap: list[i].castle, castle: f.castleLevel, reached: reached[i],
     })),
   };
 }
@@ -153,6 +159,9 @@ export function summarize(results: SimResult[]): string {
   lines.push(`Aikaraja: ${results.filter((r) => r.reason === '⏰').length}, komentaja kaatui: ${results.filter((r) => r.reason.startsWith('💀')).length}, linna tuhottiin: ${results.filter((r) => r.reason.startsWith('🏰')).length}`);
   lines.push('Tyylit:', ...by((f) => f.style));
   lines.push('Rodut:', ...by((f) => f.race));
+  if (results.some((r) => r.factions.some((f) => f.cap))) lines.push('Linnan sallittu taso:', ...by((f) => `taso ${f.cap}`));
+  const mid = (l: number) => { const xs = results.flatMap((r) => r.factions.map((f) => f.reached[l - 1])).filter((x) => x > 0).sort((a, b) => a - b); return xs.length ? `${Math.round(xs[xs.length >> 1] / 60)} min (${xs.length} linnaa)` : '-'; };
+  lines.push(`Linnan taso 2: ${mid(2)}, taso 3: ${mid(3)} (mediaani)`);
   const avg = (fn: (f: FactionResult) => number, pick: (f: FactionResult) => boolean = () => true) => {
     const xs = results.flatMap((r) => r.factions.filter(pick).map(fn));
     return xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1) : '-';

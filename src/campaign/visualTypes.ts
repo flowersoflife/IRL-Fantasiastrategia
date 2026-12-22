@@ -5,6 +5,7 @@ import type { Vec2 } from '../core/geo';
 /** Miltä joukon hahmot näyttävät. */
 export type FigureKind =
   | 'spear' | 'sword' | 'legion' | 'archer' | 'rider' | 'knight' | 'mage' | 'catapult' | 'wasp'
+  | 'infantry' | 'longbow' | 'paladin' | 'warcaster' | 'pyro' | 'trebuchet' | 'spirit' | 'giant' | 'drake' | 'dragonling'
   | 'elemental' | 'goblin' | 'orc' | 'wolf' | 'ogre' | 'rainbow' | 'dragon' | 'commander';
 
 export type FormationId = 'loose' | 'shieldwall' | 'legion' | 'wedge';

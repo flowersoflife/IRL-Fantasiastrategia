@@ -8,7 +8,7 @@ import type { AreaShape } from '../core/gameArea';
 import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
 import {
   BUILD_MENU, BUILDINGS, CASTLE_LEVELS, FORMATION_IDS, FORMATIONS, GROUP_IDS, GROUPS, HORSE_MODES, HORSES, RACE_IDS, RACES, RULES, SPELL_IDS, SPELLS,
-  UNITS, UPGRADE_IDS, UPGRADES,
+  UNITS, UPGRADE_IDS, UPGRADES, castleUnits, maxLevel, unitLevel, unlocks,
   type BotStartMode, type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType, type HorseMode,
 } from './rules';
 import { waiting } from './relay';
@@ -172,7 +172,7 @@ export class Panels {
 
   private shownKingdom = '';
   private kingdomKey(): string {
-    return this.g.s.buildings.filter((b) => b.side === this.fid && BUILDINGS[b.type].up && b.lvl < 2).map((b) => b.id).join(',');
+    return this.g.s.buildings.filter((b) => b.side === this.fid && b.lvl < maxLevel(b.type)).map((b) => `${b.id}:${b.lvl}`).join(',');
   }
 
   // ---------- Viestit ----------
@@ -366,7 +366,7 @@ export class Panels {
         key: 'castleUp', icon: '🏰', have: this.have,
         cost: () => CASTLE_LEVELS[f().castleLevel]?.cost ?? null,
         badge: () => (CASTLE_LEVELS[f().castleLevel] ? `${f().castleLevel}→${f().castleLevel + 1}` : String(f().castleLevel)),
-        tip: () => { const n = CASTLE_LEVELS[f().castleLevel]; return n ? `${n.name}\nKestävyys ×${n.hp}, tulo +${n.income}💰, keruu +${n.radius} m` : CASTLE_LEVELS[f().castleLevel - 1].name; },
+        tip: () => { const n = CASTLE_LEVELS[f().castleLevel]; return n ? `${n.name}\nKestävyys ×${n.hp}, tulo +${n.income}💰, keruu +${n.radius} m${castleUnits(f().castleLevel + 1).length ? `\nAvaa: ${castleUnits(f().castleLevel + 1).map((u) => g.look(u, this.fid).name).join(', ')}` : ''}` : CASTLE_LEVELS[f().castleLevel - 1].name; },
         why: () => g.whyNotCastleUp(this.fid),
         on: () => this.report(g.castleUp(this.fid)),
       }),
@@ -400,8 +400,8 @@ export class Panels {
       });
     });
     const children = [row('🏰', 'Linna ja käskyn kantama', this.host.tips, ...this.castleTiles()), row('⚒️', 'Pajan päivitykset joukoille', this.host.tips, ...ups)];
-    const upgradable = g.s.buildings.filter((b) => b.side === this.fid && BUILDINGS[b.type].up && b.lvl < 2);
-    if (upgradable.length) children.push(row('⬆️', 'Rakennusten taso 2', this.host.tips, ...upgradable.map((b) => this.upgradeTile(b))));
+    const upgradable = g.s.buildings.filter((b) => b.side === this.fid && b.lvl < maxLevel(b.type));
+    if (upgradable.length) children.push(row('⬆️', 'Rakennusten seuraava taso', this.host.tips, ...upgradable.map((b) => this.upgradeTile(b))));
     this.shownKingdom = this.kingdomKey();
     this.open('kingdom', ...children);
   }
@@ -409,8 +409,8 @@ export class Panels {
   private upgradeTile(b: Building): HTMLElement {
     const d = BUILDINGS[b.type];
     return this.tile({
-      key: `up:${b.id}`, icon: d.icon, art: BUILDING_ICON[b.type], cost: d.up, have: this.have, badge: () => (b.lvl >= 2 ? '2' : '1→2'),
-      tip: () => `${d.name}: taso 2\n${d.info}`,
+      key: `up:${b.id}`, icon: d.icon, art: BUILDING_ICON[b.type], cost: () => d.ups?.[b.lvl - 1]?.cost ?? null, have: this.have, badge: () => (b.lvl < maxLevel(b.type) ? `${b.lvl}→${b.lvl + 1}` : String(b.lvl)),
+      tip: () => `${d.name}: taso ${Math.min(maxLevel(b.type), b.lvl + 1)}\n${unlocks(b.type, b.lvl + 1, (u) => this.g.look(u, this.fid).name) || d.info}`,
       why: () => this.g.whyNotUpgradeBuilding(this.fid, b),
       on: () => this.report(this.g.upgradeBuilding(this.fid, b)),
     });
@@ -439,7 +439,7 @@ export class Panels {
         return this.tile({
           key: `m:${type}`, icon: look.icon, art: unitIcon(type, g.f(this.fid).race), cost: u.cost, have: this.have,
           tip: () => `${look.name}\n⚔️${u.stats.atk}${u.stats.ranged ? ` 🏹${u.stats.ranged}` : ''}${u.stats.sp ? ` ✨${u.stats.sp}` : ''} 🛡️${u.stats.def}${u.stats.armor ? ` 🦺${u.stats.armor}` : ''} ❤️${(u.stats.hp ?? 1) * u.figs} 👥${u.figs}\n📏${u.range} m 💨${u.speed} m/s ⏳${Math.round(u.every * race.train)} s · enintään ${u.cap}`,
-          why: () => (g.makes(b).includes(type) ? null : '🔒⬆️2'),
+          why: () => (g.makes(b).includes(type) ? null : `🔒⬆️${unitLevel(b.type, type)}`),
           active: () => b.make === type,
           badge: () => (b.make === type ? `${g.producedBy(b)}/${u.cap}` : ''),
           bar: () => (b.make === type && b.left <= 0 ? b.train / (u.every * race.train) : null),
@@ -449,7 +449,7 @@ export class Panels {
       children.push(row('🎖️', 'Mitä rakennus kouluttaa', this.host.tips, ...units));
     }
     if (b.type === 'castle') children.push(row('⬆️', 'Linnan taso ja käskyn kantama', this.host.tips, ...this.castleTiles()));
-    else if (d.up) children.push(row('⬆️', 'Rakennuksen taso 2', this.host.tips, this.upgradeTile(b)));
+    else if (d.ups) children.push(row('⬆️', 'Rakennuksen seuraava taso', this.host.tips, this.upgradeTile(b)));
     this.open('building', ...children);
     this.building = b;
     this.live.add(() => {
