@@ -1278,7 +1278,7 @@ export class CampaignView implements Host {
 
   /** Uusi peli tai maasto: 3D-maasto ajan tasalle, ja 3D päälle, jos se oli viimeksi valittuna. */
   private after3d(): void {
-    if (this.ar) void this.terrainAr(this.ar);
+    if (this.ar) void this.terrainAr(this.ar).catch((e) => { console.warn('Komentajan näkymän maasto ei latautunut', e); this.stopAr(); this.toast('📷❌ Kameranäkymä suljettiin. Avaa se uudelleen 📷-napista.', 5000); });
     if (this.w3d) void this.terrain3d(false);
     else if (localStorage.getItem(PREF_3D) === '1' && typeof WebGLRenderingContext !== 'undefined') void this.toggle3D(true);
   }
@@ -1342,6 +1342,7 @@ export class CampaignView implements Host {
         offset: (d) => this.onHeadingOffset?.(d),
         shown: (on) => { if (on) { this.picking = null; this.panels.close(); this.drawNow(); } },
         allow: () => this.canRaise(),
+        why: () => this.whyNoRaise(),
         exit: () => { this.stopAr(); this.raised = true; },
       }, (after) => new World3D(after, true), this.map.getContainer(), this.hudRoot);
       const err = await ar.openCamera();
@@ -1369,6 +1370,14 @@ export class CampaignView implements Host {
     return !!g && g.s.phase === 'play' && !g.over && !this.picking && this.panels.id === 'none' && performance.now() - this.touchedAt > 1200;
   }
 
+  /** Miksi nosto ei avaa näkymää, tai null, jos este on vain hetkellinen (juuri tehty napautus). */
+  private whyNoRaise(): string | null {
+    const g = this.game;
+    if (!g || g.s.phase === 'setup') return '📷 Kameranäkymä avautuu, kun peli on alkanut';
+    if (g.over) return null;
+    return this.picking ? '📷 Tee ensin valinta kartalla tai peru se' : this.panels.id !== 'none' ? '📷 Sulje ensin avoin valikko' : null;
+  }
+
   /** Seuraa asentoa ilman kameraa. Tapahtumat tulevat vain, jos selain sallii anturin; muuten näkymän saa 📷-napista. */
   private watchRaise(root: HTMLElement): void {
     const yes = h('button', { class: 'btn' }, '📷 Avaa kamera'), no = h('button', { class: 'btn' }, 'Ei nyt');
@@ -1382,7 +1391,7 @@ export class CampaignView implements Host {
       const a = attitude(e.alpha, e.beta, e.gamma, screen.orientation?.angle ?? 0);
       this.raise.update(a.pitch, e.timeStamp / 1000, a.up);
       if (!this.raise.upright) { this.raised = false; this.arAsk.classList.add('hidden'); return; }
-      if (this.raised || this.ar || this.arBusy || this.arMuted || prefAr() === '0' || (this.speedGps ?? 0) > 0.8 || !this.pos || !this.canRaise()) return;
+      if (this.raised || this.ar || this.arBusy || this.arMuted || prefAr() === '0' || !this.pos || !this.canRaise()) return;
       this.raised = true;
       void this.onRaise();
     });

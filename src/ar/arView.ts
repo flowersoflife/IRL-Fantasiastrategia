@@ -17,6 +17,8 @@ import { YawFuser } from '../location/yawFuser';
 const STRIP = 90;
 /** Kamera sammuu, kun puhelin on ollut näin kauan vaakatasossa (s). */
 const CAMERA_REST = 8;
+/** Näin kauan (s) ilman uutta sijaintia pelaajan katsotaan pysähtyneen. */
+const FIX_REST = 4;
 /** Sijainnin tasoitus (s): lähellä olevat asiat eivät hypi GPS:n mukana. */
 const SETTLE = 2;
 
@@ -35,6 +37,8 @@ export interface ArHost {
   offset(deg: number): void;
   /** Saako nosto avata näkymän nyt (ei kesken paneelin, valinnan tai napautuksen). */
   allow(): boolean;
+  /** Pelin syy siihen, ettei nosto avaa näkymää, pelaajalle kerrottavaksi. */
+  why(): string | null;
   /** Vaihto kartan ja komentajan näkymän välillä. */
   shown(on: boolean): void;
   /** Kamera ei aukea: näkymä pois. */
@@ -72,6 +76,10 @@ export class ArView {
   private flatSince = performance.now() / 1000;
   /** Pelaaja palasi karttaan napista: näkymä avautuu vasta uudesta nostosta. */
   private dismissed = false;
+  /** Milloin puhelin nousi pystyyn ilman, että näkymä avautui (s). Infinity = syy on jo kerrottu. */
+  private stuckSince: number | null = null;
+  private fixTime = 0;
+  private fixAt = 0;
   private fov = Storage.loadArFov();
   private aligning = false;
   private asked = false;
@@ -176,11 +184,14 @@ export class ArView {
       const k = 1 - Math.exp(-dt / SETTLE);
       if (!this.at || Math.hypot(pos.p.x - this.at.x, pos.p.y - this.at.y) > 40) this.at = { ...pos.p };
       else this.at = { x: this.at.x + (pos.p.x - this.at.x) * k, y: this.at.y + (pos.p.y - this.at.y) * k };
+      if (pos.time !== this.fixTime) { this.fixTime = pos.time; this.fixAt = now; }
       this.walk.update(pos.p, pos.speed, pos.time);
+      if (now - this.fixAt > FIX_REST) this.walk.rest();
     }
     if (!this.pose.upright) this.dismissed = false;
-    const up = this.pose.upright && !this.dismissed && this.ready && !!this.at && this.yaw.ready && (this.on || (!this.walk.walking && this.host.allow()));
+    const up = this.pose.upright && !this.dismissed && this.ready && !!this.at && this.yaw.ready && (this.on || this.host.allow());
     if (up !== this.on) this.show(up);
+    this.explain(up, now);
     if (!up) {
       if (this.stream && now - this.flatSince > CAMERA_REST) this.closeCamera();
       return false;
@@ -192,6 +203,17 @@ export class ArView {
     if (!this.walk.walking) this.world.render();
     if (now - this.stripAt > 0.05) { this.stripAt = now; this.drawStrip(pos?.accuracy ?? null); }
     return true;
+  }
+
+  /** Puhelin on pystyssä, mutta näkymä ei avaudu: kerrotaan syy kerran nostoa kohti, ettei nosto näytä rikkinäiseltä. */
+  private explain(up: boolean, now: number): void {
+    if (up || !this.pose.upright || this.dismissed) { this.stuckSince = null; return; }
+    this.stuckSince ??= now;
+    if (now - this.stuckSince < 1) return;
+    const why = !this.at ? '📡 Odotetaan sijaintia' : !this.ready ? '⏳ Ladataan maastoa kameranäkymään' : !this.yaw.ready ? '🧭 Kompassi ei vastaa. Liikuta puhelinta kahdeksikon muotoon.' : this.host.why();
+    if (!why) return;
+    this.stuckSince = Infinity;
+    this.host.toast(why, 4000);
   }
 
   private show(on: boolean): void {

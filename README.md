@@ -152,7 +152,7 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 - Alarivin 📷 avaa kameran. Puhelin vaakatasossa näyttää kartan, ja pystyyn nostettuna kameran kuvan, jonka päällä joukot, rakennukset ja kohteet
   ovat oikeissa suunnissaan (`src/ar/`). Näkymä piirtää samat asiat kuin kartta, joten komentajan näkölinja ja sumu pätevät siinäkin.
 - Nosto avaa näkymän itsestään, kun sitä on käytetty kerran ja kameran lupa on voimassa. Ennen sitä nosto näyttää kehotteen, koska lupaa saa kysyä
-  vain napautuksesta. Nostoksi kelpaa lähes pysty asento (alle 18° kallistus, 0,6 s), eikä se avaa mitään kävellessä, paneelin tai valinnan aikana
+  vain napautuksesta. Nostoksi kelpaa lähes pysty asento (alle 18° kallistus, 0,6 s), eikä se avaa mitään paneelin tai valinnan aikana (peli kertoo syyn)
   tai heti kosketuksen jälkeen. Kamera sammuu 8 s päästä laskemisesta. 📷 kytkee noston pois ja takaisin.
 - Oikea maasto, talot ja puut (samat aineistot kuin 3D-näkymässä) piirretään vain syvyyspuskuriin (`view3d/occluders.ts`), joten ne peittävät
   takanaan olevat. Metsään näkee silmän korkeudella noin 25 m. GPS:n virhettä (6–15 m) lähempänä olevat puut ja seinät eivät peitä.

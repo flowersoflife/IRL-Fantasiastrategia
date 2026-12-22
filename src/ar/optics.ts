@@ -52,6 +52,13 @@ export class WalkGuard {
     if (t - this.since >= 1) { this.walking = want; this.since = null; }
     return this.walking;
   }
+
+  /** Uutta sijaintia ei ole tullut hetkeen: puhelin vaikenee usein juuri pysähtyessä, eikä viimeinen vauhti saa jäädä voimaan. */
+  rest(): void {
+    this.walking = false;
+    this.since = null;
+    this.track = [];
+  }
 }
 
 /** Auringon suunta ja korkeus (°), tarkkuus noin 0,1°. Korkeus ilman ilmakehän taittumista. */
