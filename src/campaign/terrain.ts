@@ -145,6 +145,36 @@ export class Grid {
     return out;
   }
 
+  /**
+   * Lyhin kuljettava reitti ruudusta toiseen metreinä mitattuna (A*, maaston hidastus ei vaikuta).
+   * Palauttaa ruudut alusta loppuun, tai null, jos perille ei pääse.
+   */
+  shortestPath(from: number, to: number): number[] | null {
+    if (from < 0 || to < 0 || !this.passable(from) || !this.passable(to)) return null;
+    const n = this.n, cost = new Float32Array(this.cells.length).fill(Infinity), prev = new Int32Array(this.cells.length).fill(-1);
+    const tx = to % n, ty = Math.floor(to / n), nb: number[] = [];
+    const ahead = (i: number) => {
+      const dx = Math.abs(i % n - tx), dy = Math.abs(Math.floor(i / n) - ty);
+      return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+    };
+    const heap: HeapItem[] = [[ahead(from), from]];
+    cost[from] = 0;
+    while (heap.length) {
+      const [d, i] = pop(heap);
+      if (i === to) {
+        const out = [to];
+        for (let j = to; j !== from; ) out.push(j = prev[j]);
+        return out.reverse();
+      }
+      if (d > cost[i] + ahead(i) + 1e-3) continue;
+      for (const j of this.neighbours(i, nb)) {
+        const diag = i % n !== j % n && Math.floor(i / n) !== Math.floor(j / n), nd = cost[i] + (diag ? Math.SQRT2 : 1);
+        if (nd < cost[j] - 1e-3) { cost[j] = nd; prev[j] = i; push(heap, [nd + ahead(j), j]); }
+      }
+    }
+    return null;
+  }
+
   /** Matka-aika joka ruudusta kohteeseen (Dijkstra). Yksi kenttä palvelee kaikkia samaan paikkaan kulkevia. */
   distanceField(target: number): Float32Array {
     const dist = new Float32Array(this.cells.length).fill(Infinity);

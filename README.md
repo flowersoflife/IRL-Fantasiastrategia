@@ -65,6 +65,9 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   kuulevat käskyn heti. Muille lähtee viestinviejä 🐎, ja ne jatkavat vanhaa käskyä, kunnes hän on perillä. Vihollinen voi kaapata
   viestinviejän, myös komentaja kävelemällä kohdalle. Linna, pääkaupunki ja vartiotornit välittävät käskyn merkkitulilla toisilleen
   350 metriin asti, kun komentaja on jonkin niistä lähellä. Joukkopaneeli näyttää kuuluvuusalueet sinisellä.
+- Komentajan enimmäisvauhti 👑🐢: 7 km/h (tietokonetilassa 13 km/h, napsautuskävely pysyy mukana). Jos liikut nopeammin ja väliä
+  tulee 20 m, komentaja irtoaa sinusta ja kulkee omaa vauhtiaan lyhintä kuljettavaa reittiä luoksesi (katkoviiva kartalla).
+  Käskyn kantama, taiat, into ja kokemus lasketaan komentajasta. Kun puhelin on taskussa, komentaja kävelee perässä samaa vauhtia.
 - Muodostelmat (⚔️ sotakoulu): kilpimuuri 🛡️ suojaa takana olevia nuolilta, legioona 🦅 antaa tiiviille joukolle
   +1 hyökkäys, puolustus ja panssari, kiila (sotakoulu taso 2) iskee ensin. Yksi yksikkö piirretään jopa kuutena hahmona.
 - Lisää Kingdoms of Magicista: katapultti 🪨 (piirityspaja), jättiampiainen 🐝 (pesä), ritari 🏇, legioonalainen 🦅,

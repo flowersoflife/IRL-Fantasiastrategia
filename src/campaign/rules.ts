@@ -80,7 +80,12 @@ export interface CampaignState {
   /** Käskyt kulkevat komentajalta 📯: kaukaisille joukoille lähtee viestinviejä. */
   relay?: boolean;
   couriers?: Courier[];
+  /** Milloin peli tallennettiin (ms): komentaja on ehtinyt sen jälkeen kävellä pelaajan perässä. */
+  savedAt?: number;
 }
+
+/** Pelaaja, jota komentaja seuraa (ei tallenneta). credit = poissaolon aikana kertynyt matka (m), voimassa hetken. */
+interface Lead { p: Vec2 | null; lag: boolean; route: Vec2[]; end: Vec2 | null; credit: number; until: number }
 
 /** Näköpiste: paikka ja säde (m). */
 export interface Eye extends Vec2 { r: number }
@@ -191,6 +196,9 @@ export class Game {
   private regions: Int32Array | null = null;
   private yields = new Map<number, { key: string; food: number; hammers: number }>();
   private siteClock = 0;
+  private leads = new Map<number, Lead>();
+  /** Enimmäisvauhdin kerroin (tietokonetilassa komentaja kulkee nopeammin). */
+  paceScale = 1;
   private readonly spatial: Spatial;
   /** Muodostelmien laskenta (ei tallenneta): joukon paikka rivissä, marssipisteet ja suunnat. */
   private slots = new Map<number, Vec2>();
@@ -325,6 +333,100 @@ export class Game {
     f.mana += d / RULES.manaPerMeters;
     f.into = Math.min(1, f.into + d / RULES.into.walk);
     this.gainXp(fid, d / 10);
+  }
+
+  /** Komentajan enimmäisvauhti (m/s). Ratsut ja muut vauhtia muuttavat asiat lisätään tähän. */
+  commanderPace(_fid: number): number { return RULES.pace.max * this.paceScale; }
+
+  private lead(fid: number): Lead {
+    let l = this.leads.get(fid);
+    if (!l) this.leads.set(fid, l = { p: null, lag: false, route: [], end: null, credit: 0, until: 0 });
+    return l;
+  }
+
+  /** Pelaajan oikea sijainti. Komentaja seuraa sitä tick-askelissa enintään omaa vauhtiaan. */
+  followPlayer(fid: number, p: Vec2): void {
+    const l = this.lead(fid), h = this.grid.size / 2;
+    if (!l.p) l.until = this.s.time + 30;
+    l.p = { x: Math.max(-h, Math.min(h, p.x)), y: Math.max(-h, Math.min(h, p.y)) };
+  }
+
+  /** Peli oli poissa näkyvistä (puhelin taskussa): komentaja käveli sillä aikaa. Matka käytetään, kun uusi sijainti tulee. */
+  catchUp(fid: number, seconds: number): void {
+    if (!(seconds > 0)) return;
+    const l = this.lead(fid);
+    l.credit += seconds * this.commanderPace(fid);
+    l.until = this.s.time + 30;
+  }
+
+  /** Jälkeen jäänyt komentaja: pelaajan paikka, reitti sinne ja matka metreinä. null = komentaja on pelaajan mukana. */
+  lagging(fid: number): { to: Vec2; route: Vec2[]; left: number } | null {
+    const l = this.leads.get(fid);
+    if (!l?.lag || !l.p) return null;
+    const route = [...l.route, l.p];
+    let left = 0, at: Vec2 = this.f(fid).commander;
+    for (const q of route) { left += dist(at, q); at = q; }
+    return { to: l.p, route, left };
+  }
+
+  /** Lyhin reitti komentajalta pelaajan luo kulmapisteinä. Tyhjä = suoraan (perille ei pääse maitse, tai este puuttuu). */
+  private routeTo(from: Vec2, to: Vec2): Vec2[] {
+    const g = this.grid;
+    if (this.clearLine(from, to, 1) || !this.reachable(from, to)) return [];
+    const cells = g.shortestPath(this.passableNear(g.index(from)), this.passableNear(g.index(to)));
+    if (!cells) return [];
+    // Oikaistaan ruudukon mutkat: lyhin murtoviiva reitin pisteiden kautta, jonka jokainen osa on esteetön.
+    const pts = [from, ...cells.map((i) => g.center(i))], n = pts.length, best = new Array<number>(n).fill(Infinity), prev = new Array<number>(n).fill(0);
+    best[0] = 0;
+    for (let i = 1; i < n; i++) {
+      best[i] = best[i - 1] + dist(pts[i - 1], pts[i]);
+      prev[i] = i - 1;
+      for (let j = Math.max(0, i - 80); j < i - 1; j++) {
+        const d = best[j] + dist(pts[j], pts[i]);
+        if (d < best[i] - 1e-6 && this.clearLine(pts[j], pts[i], 1)) { best[i] = d; prev[i] = j; }
+      }
+    }
+    const out: Vec2[] = [];
+    for (let i = n - 1; i > 0; i = prev[i]) out.push(pts[i]);
+    return out.reverse();
+  }
+
+  private followTick(f: Faction, dt: number): void {
+    const l = this.leads.get(f.id), c = f.commander, R = RULES.pace;
+    if (!l?.p || c.down) return;
+    if (l.credit && this.s.time > l.until) l.credit = 0;
+    const own = this.commanderPace(f.id) * dt;
+    let move = own + l.credit;
+    const gap = dist(c, l.p);
+    if (!l.lag && gap > R.lag && gap > move) {
+      l.lag = true;
+      l.end = null;
+      this.say(f.id, '👑🐢 Komentaja jäi jälkeen');
+    }
+    // Reitti lasketaan uudelleen vasta, kun pelaaja on siirtynyt selvästi sen päätepisteestä.
+    if (l.lag && (!l.end || dist(l.end, l.p) > 8)) { l.route = this.routeTo(c, l.p); l.end = l.p; }
+    const at = { x: c.x, y: c.y };
+    while (move > 0) {
+      const aim = l.route[0] ?? l.p, d = dist(at, aim);
+      if (d > move) {
+        at.x += (aim.x - at.x) / d * move;
+        at.y += (aim.y - at.y) / d * move;
+        move = 0;
+        break;
+      }
+      at.x = aim.x;
+      at.y = aim.y;
+      move -= d;
+      if (!l.route.length) break;
+      l.route.shift();
+    }
+    l.credit = Math.min(l.credit, move);
+    this.moveCommander(f.id, at);
+    if (l.lag && dist(c, l.p) < R.caught) {
+      l.lag = false;
+      l.route = [];
+      this.say(f.id, '👑✅ Komentaja sai sinut kiinni');
+    }
   }
 
   /** Botin komentaja kävelee kohti paikkaa ihmisen vauhtia (reitti maaston mukaan). */
@@ -838,6 +940,7 @@ export class Game {
       if (!f.alive) continue;
       for (const k of Object.keys(f.spellCd) as SpellId[]) f.spellCd[k] = Math.max(0, f.spellCd[k]! - dt);
       this.economy(f, dt);
+      this.followTick(f, dt);
       this.commanderTick(f, dt);
     }
     this.sitesTick(dt);
@@ -1338,8 +1441,8 @@ export class Game {
   }
 
   /** Lyhyt matka suoraan, jos välissä ei ole estettä. Säästää reitin laskemisen liikkuville kohteille. */
-  private clearLine(a: Vec2, b: Vec2): boolean {
-    const n = Math.ceil(dist(a, b) / 4);
+  private clearLine(a: Vec2, b: Vec2, step = 4): boolean {
+    const n = Math.ceil(dist(a, b) / step);
     for (let i = 1; i <= n; i++) if (!this.grid.passable(this.grid.index({ x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }))) return false;
     return true;
   }
