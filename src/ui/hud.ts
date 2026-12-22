@@ -22,6 +22,31 @@ export interface HudActions {
   library?(): void;
 }
 
+const PREF_PAD = 'tornipeli.ohjain';
+
+/** ☰-valikon nappi: symboli ja lyhyt nimi, tarkempi selitys vihjeenä. */
+function menuItem(icon: string, name: string, title = name): HTMLButtonElement {
+  return h('button', { class: 'menu-item', title }, h('span', {}, icon), h('small', {}, name));
+}
+
+function label(b: HTMLElement, name: string, icon?: string): void {
+  b.querySelector('small')!.textContent = name;
+  if (icon) b.querySelector('span')!.textContent = icon;
+}
+
+/** Peruuttamaton toiminto: ensimmäinen painallus kysyy, toinen 4 sekunnin sisällä tekee. */
+function confirmTwice(b: HTMLButtonElement, on: () => void): void {
+  const name = b.querySelector('small')!.textContent!, icon = b.querySelector('span')!.textContent!;
+  let timer = 0;
+  const reset = () => { clearTimeout(timer); timer = 0; b.classList.remove('warn'); label(b, name, icon); };
+  b.onclick = () => {
+    if (timer) { reset(); return on(); }
+    b.classList.add('warn');
+    label(b, 'Paina uudelleen', '⚠️');
+    timer = window.setTimeout(reset, 4000);
+  };
+}
+
 /**
  * Käyttöliittymä kartan päällä: tilarivi ylhäällä, tiivis nappirivi alhaalla, ☰-valikko,
  * ilmoitukset ja debug-paneeli. Kaikki teksti suomeksi.
@@ -31,17 +56,18 @@ export class Hud {
   private toast = h('div', { class: 'toast hidden' });
   private menu = h('div', { class: 'menu hidden' });
   private debug = h('pre', { class: 'debug hidden' });
-  private teamBtn = h('button', { class: 'menu-item' });
-  private tilesBtn = h('button', { class: 'menu-item' });
-  private simBtn = h('button', { class: 'menu-item' });
-  private areaBtn = h('button', { class: 'menu-item' }, 'Aseta pelialue tähän');
-  private compassBtn = h('button', { class: 'menu-item hidden' }, 'Ota kompassi käyttöön');
-  private shareBtn = h('button', { class: 'menu-item' });
-  private newGameBtn = h('button', { class: 'menu-item' });
+  private teamBtn = menuItem('🚩', 'Joukkue');
+  private tilesBtn = menuItem('🎨', 'Kartta', 'Vaihda karttapohjaa');
+  private simBtn = menuItem('📡', 'GPS');
+  private areaBtn = menuItem('📍', 'Alue tähän', 'Aseta pelialue tähän, missä seisot');
+  private compassBtn = menuItem('🧭', 'Kompassi', 'Ota kompassi käyttöön');
+  private shareBtn = menuItem('🔗', 'Jaa linkki');
+  private newGameBtn = menuItem('🔁', 'Uusi peli');
+  /** Tietokonetilan ohjain: karttaa napauttamalla kävelee muutenkin, joten ohjain on strategiapelissä oletuksena piilossa. */
+  private padBtn = menuItem('🕹️', 'Ohjain', 'Näytä tai piilota ohjain (kartan napautus kävelee ilmankin)');
   private netBadge = h('div', { class: 'net connecting' }, 'Yhdistetään…');
-  private newGameConfirmUntil = 0;
   private toastTimer = 0;
-  private areaConfirmUntil = 0;
+  private readonly solo: boolean;
   readonly dpad: HTMLElement;
   /** Strategiapelin toimintonappien paikka alarivillä (keskitys- ja valikkonapin välissä). */
   readonly slot = h('div', { class: 'slot' });
@@ -56,31 +82,13 @@ export class Hud {
       if (!this.menu.classList.contains('hidden') && !this.menu.contains(e.target as Node) && e.target !== menuBtn) this.menu.classList.add('hidden');
     });
 
-    this.areaBtn.onclick = () => {
-      if (Date.now() < this.areaConfirmUntil) {
-        this.areaConfirmUntil = 0;
-        this.areaBtn.textContent = 'Aseta pelialue tähän';
-        this.menu.classList.add('hidden');
-        actions.setAreaHere();
-      } else {
-        this.areaConfirmUntil = Date.now() + 4000;
-        this.areaBtn.textContent = 'Paina uudelleen vahvistaaksesi';
-        setTimeout(() => {
-          if (Date.now() >= this.areaConfirmUntil) this.areaBtn.textContent = 'Aseta pelialue tähän';
-        }, 4100);
-      }
-    };
+    confirmTwice(this.areaBtn, () => { this.closeMenu(); actions.setAreaHere(); });
     this.teamBtn.onclick = () => actions.toggleTeam();
     this.tilesBtn.onclick = () => actions.cycleTiles();
     this.simBtn.onclick = () => actions.toggleSim();
     this.compassBtn.onclick = () => actions.enableCompass();
     this.shareBtn.onclick = () => actions.shareGame();
-    this.newGameBtn.onclick = () => {
-      if (Date.now() < this.newGameConfirmUntil) { this.menu.classList.add('hidden'); return actions.newGame(); }
-      this.newGameConfirmUntil = Date.now() + 4000;
-      this.newGameBtn.textContent = solo ? '⚠️ Paina uudelleen: nykyinen peli päättyy' : 'Paina uudelleen: uusi tyhjä peli';
-      setTimeout(() => (this.newGameBtn.textContent = newGameText), 4100);
-    };
+    confirmTwice(this.newGameBtn, () => { this.closeMenu(); actions.newGame(); });
 
     const calib = h(
       'div',
@@ -90,25 +98,44 @@ export class Hud {
       h('button', { onclick: () => actions.calibrate(+5) }, '+5°'),
       h('button', { onclick: () => actions.calibrate(null) }, '0')
     );
-    const debugBtn = h('button', { class: 'menu-item', onclick: () => this.debug.classList.toggle('hidden') }, 'Debug-tiedot');
-    const modeBtn = h('button', { class: 'menu-item', onclick: () => actions.toggleMode() }, solo ? '🗼 Vaihda moninpeliin (tornit)' : '🏰 Vaihda strategiapeliin');
-    const terrainBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleTerrain(); } }, '🌲 Näytä tai piilota maasto');
-    const newAreaBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.newArea?.(); } }, '🗺️👆 Uusi peli uudella alueella');
-    const libBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.library?.(); } }, '📖 Kirjasto: rakennukset, yksiköt, taiat');
-    const botsBtn = h('button', { class: 'menu-item', onclick: () => { this.menu.classList.add('hidden'); actions.toggleBots?.(); } }, bots ? '🎮 Oma peli' : '🤖 Bottiottelu');
+    /** Valikon nappi, joka sulkee valikon ja tekee toiminnon. */
+    const go = (icon: string, name: string, title: string, on: () => void) => {
+      const b = menuItem(icon, name, title);
+      b.onclick = () => { this.closeMenu(); on(); };
+      return b;
+    };
+    const debugBtn = go('🐞', 'Debug', 'Debug-tiedot', () => this.debug.classList.toggle('hidden'));
+    const modeBtn = solo ? go('🗼', 'Moninpeli', 'Vaihda moninpeliin (tornit)', () => actions.toggleMode())
+      : go('🏰', 'Strategia', 'Vaihda strategiapeliin', () => actions.toggleMode());
+    const terrainBtn = go('🌲', 'Maasto', 'Näytä tai piilota maaston väritys', () => actions.toggleTerrain());
+    const newAreaBtn = go('🗺️', 'Uusi alue', 'Uusi peli uudella alueella', () => actions.newArea?.());
+    const libBtn = go('📖', 'Kirjasto', 'Rakennukset, yksiköt ja taiat', () => actions.library?.());
+    const botsBtn = bots ? go('🎮', 'Oma peli', 'Takaisin omaan peliin', () => actions.toggleBots?.())
+      : go('🤖', 'Bottiottelu', 'Katso bottien ottelua', () => actions.toggleBots?.());
     this.menu.append(
       ...(solo ? [this.newGameBtn, ...(bots ? [] : [newAreaBtn]), libBtn, botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
-      this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, debugBtn, modeBtn,
+      this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, this.padBtn, debugBtn, modeBtn,
       ...(solo ? [] : [this.newGameBtn]), calib
     );
+    this.padBtn.onclick = () => { this.closeMenu(); this.showDpad(this.dpad.classList.contains('hidden')); };
     this.netBadge.classList.toggle('hidden', solo);
-    const newGameText = solo ? (bots ? '🔁 Uusi bottiottelu' : '🔁 Uusi peli samalla alueella') : 'Aloita uusi peli';
-    this.newGameBtn.textContent = newGameText;
+    this.newGameBtn.title = solo ? (bots ? 'Uusi bottiottelu' : 'Uusi peli samalla alueella: nykyinen peli päättyy') : 'Aloita uusi tyhjä peli';
     if (bots) this.areaBtn.classList.add('hidden');
 
     root.classList.toggle('solo', solo);
+    this.solo = solo;
+    this.padBtn.classList.add('hidden');
     this.dpad = this.buildDpad();
     root.append(this.netBadge, this.status, this.toast, this.debug, this.menu, this.dpad, bar);
+  }
+
+  private closeMenu(): void {
+    this.menu.classList.add('hidden');
+  }
+
+  private showDpad(on: boolean): void {
+    this.dpad.classList.toggle('hidden', !on);
+    try { localStorage.setItem(PREF_PAD, on ? '1' : '0'); } catch { /* ei tallennusta */ }
   }
 
   private buildDpad(): HTMLElement {
@@ -118,7 +145,8 @@ export class Hud {
 
   /** Kytkee simulaation näytön napit syötteeseen (pidä pohjassa = liiku). */
   bindDpad(input: { x: number; y: number; turn: number }): void {
-    this.dpad.classList.remove('hidden');
+    this.padBtn.classList.remove('hidden');
+    this.dpad.classList.toggle('hidden', (localStorage.getItem(PREF_PAD) ?? (this.solo ? '0' : '1')) !== '1');
     const map: Record<string, [keyof typeof input, number]> = {
       up: ['y', 1], down: ['y', -1], left: ['x', -1], right: ['x', 1], tl: ['turn', -1], tr: ['turn', 1],
     };
@@ -147,14 +175,16 @@ export class Hud {
   }
 
   setMenuLabels(team: string, tiles: string, sim: boolean, needsCompassPermission: boolean): void {
-    this.teamBtn.textContent = `Joukkue: ${team}`;
-    this.tilesBtn.textContent = `Karttapohja: ${tiles}`;
-    this.simBtn.textContent = sim ? 'Simulaatio: päällä (vaihda GPS:ään)' : 'Simulaatio: pois (testaa kävelemättä)';
+    label(this.teamBtn, team);
+    label(this.tilesBtn, tiles);
+    label(this.simBtn, sim ? 'Simulaatio' : 'GPS', sim ? '🖥️' : '📡');
+    this.simBtn.title = sim ? 'Simulaatio päällä: vaihda GPS:ään' : 'GPS päällä: vaihda simulaatioon (testaa kävelemättä)';
     this.compassBtn.classList.toggle('hidden', !needsCompassPermission);
   }
 
   setGameCode(code: string): void {
-    this.shareBtn.textContent = `Peli ${code}: jaa linkki`;
+    label(this.shareBtn, `Jaa ${code}`);
+    this.shareBtn.title = `Peli ${code}: jaa linkki`;
   }
 
   /** Yhteyden tila vasemmassa yläkulmassa: vihreä = yhteys, keltainen = yhdistetään, punainen = poikki. */

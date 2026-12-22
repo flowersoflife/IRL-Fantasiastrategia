@@ -101,6 +101,8 @@ export class Panels {
   }
 
   private open(id: PanelId, ...children: HTMLElement[]): void {
+    // Sama paneeli uudelleen (esim. ryhmän vaihto): sivusuunnassa vieritetyt rivit pysyvät paikallaan.
+    const scrolled = this.id === id ? [...this.sheet.querySelectorAll('.cv-tiles')].map((r) => r.scrollLeft) : [];
     this.id = id;
     this.building = null;
     this.sheet.className = `cv-sheet cv-${id}`;
@@ -116,14 +118,32 @@ export class Panels {
       e.stopPropagation();
       tips.info = !tips.info;
       tips.hide();
-      this.sheet.classList.toggle('cv-info', tips.info);
+      this.sheet.classList.toggle('cv-names', tips.info);
       info.classList.toggle('on', tips.info);
     });
     const hasTiles = id !== 'msg' && id !== 'end';
-    this.sheet.replaceChildren(...children, ...(closable ? [x] : []), ...(hasTiles ? [info] : []));
-    this.sheet.classList.toggle('closable', closable);
+    // Sisältö vierii, alarivi (cv-foot) pysyy näkyvissä, ja ℹ️ ja ✕ ovat paneelin yläpuolella, etteivät ne vie rivejä.
+    const foot = children.filter((c) => c.classList.contains('cv-foot')), body = children.filter((c) => !foot.includes(c));
+    this.sheet.replaceChildren(
+      h('div', { class: 'cv-tools' }, ...(hasTiles ? [info] : []), ...(closable ? [x] : [])),
+      ...(body.length ? [h('div', { class: 'cv-body' }, ...body)] : []), ...foot);
     this.live.run();
+    this.sheet.querySelectorAll('.cv-tiles').forEach((r, k) => {
+      if (scrolled[k]) r.scrollLeft = scrolled[k];
+      r.addEventListener('scroll', () => this.fade(r), { passive: true });
+    });
+    this.fades();
     this.host.panelChanged();
+  }
+
+  /** Rivin reuna häivytetään, kun sivulla on lisää nappeja. */
+  private fade(r: Element): void {
+    r.classList.toggle('more-r', r.scrollLeft + r.clientWidth < r.scrollWidth - 4);
+    r.classList.toggle('more-l', r.scrollLeft > 4);
+  }
+
+  private fades(): void {
+    this.sheet.querySelectorAll('.cv-tiles').forEach((r) => this.fade(r));
   }
 
   close(): void {
@@ -207,7 +227,7 @@ export class Panels {
       });
     });
     const lib = this.tile({ key: 'lib', icon: '📖', tip: () => 'Kirjasto: rakennuspolut (taso 1 ➜ 2), yksiköt ja taiat', on: () => this.host.library() });
-    this.open('build', h('div', { class: 'cv-tiles grid' }, ...tiles), h('div', { class: 'cv-tiles wide' }, lib));
+    this.open('build', h('div', { class: 'cv-tiles strip' }, ...tiles, lib));
   }
 
   pickBar(p: Pick): void {
@@ -218,7 +238,7 @@ export class Panels {
     if (p.kind === 'build') {
       items.push(this.tile({ key: 'here', icon: '🧍📍', tip: () => 'Rakenna tähän, missä seisot', why: () => this.host.gpsProblem(), on: () => this.host.placeHere(p.type) }));
     }
-    this.open('pick', h('div', { class: 'cv-pick' }, ...items));
+    this.open('pick', h('div', { class: 'cv-pick-row' }, ...items));
   }
 
   // ---------- Joukot ----------
@@ -263,10 +283,6 @@ export class Panels {
       active: () => { const o = this.currentOrder(); return !!o && o.type === type && (o.type !== 'attack' || o.fid === undefined); },
       on: () => (type === 'move' ? this.host.pick({ kind: 'move', group: this.host.selected }) : this.host.order({ type } as Order, this.host.selected)),
     }));
-    const children: HTMLElement[] = [
-      h('div', { class: 'cv-tiles' }, ...groups),
-      row('📯', 'Käsky valitulle ryhmälle', this.host.tips, ...orders),
-    ];
     const enemies = g.s.factions.filter((f) => f.id !== this.fid);
     if (enemies.length > 1) {
       const targets = enemies.map((e) => this.tile({
@@ -276,8 +292,12 @@ export class Panels {
         active: () => { const o = this.currentOrder(); return !!o && o.type === 'attack' && o.fid === e.id; },
         on: () => this.host.order({ type: 'attack', fid: e.id }, this.host.selected),
       }));
-      children.push(row('🎯', 'Valitse hyökkäyksen kohde', this.host.tips, ...targets));
+      orders.push(h('span', { class: 'cv-gap' }), ...targets);
     }
+    const children: HTMLElement[] = [
+      row('👥', 'Kenelle käsky annetaan', this.host.tips, ...groups),
+      row('📯', 'Käsky valitulle ryhmälle; oikealla hyökkäyksen kohde', this.host.tips, ...orders),
+    ];
     const sel = this.host.selected;
     const forms = FORMATION_IDS.filter((id) => sel === 'all' || FORMATIONS[id].groups.includes(sel)).map((id) => {
       const d = FORMATIONS[id];
@@ -328,7 +348,7 @@ export class Panels {
         on: () => (d.range ? this.host.pick({ kind: 'spell', id }) : this.host.cast(id)),
       });
     });
-    this.open('spells', h('div', { class: 'cv-tiles grid' }, ...tiles));
+    this.open('spells', h('div', { class: 'cv-tiles strip' }, ...tiles));
   }
 
   // ---------- Valtakunta ----------
@@ -448,7 +468,8 @@ export class Panels {
       tip: () => 'Kaikki joukot tänne', why: () => (this.groupCount('all') ? null : '⚔️0'),
       on: () => this.host.order({ type: 'move', x: p.x, y: p.y }, 'all'),
     });
-    this.open('info', head, h('div', { class: 'cv-tiles' }, go));
+    head.append(go);
+    this.open('info', head);
     this.live.add(() => {
       const o = owner();
       who.textContent = o ? o.icon : '⚪';
@@ -492,18 +513,36 @@ export class Panels {
     return row('🗺️', 'Skenaario: kohteet, joista kilpaillaan', this.host.tips, ...tiles);
   }
 
-  private countRow(n: number, min: number, max: number, set: (n: number) => void): HTMLElement {
+  private countTiles(n: number, min: number, max: number, set: (n: number) => void): HTMLElement[] {
     const tiles: HTMLElement[] = [];
     for (let k = min; k <= max; k++) {
       tiles.push(this.tile({ key: `n:${k}`, icon: COUNT_ICONS[k], cls: 'small', tip: () => `${k} ${k === 1 ? 'vastustaja' : 'valtakuntaa'}`, active: () => n === k, on: () => set(k) }));
     }
-    return row('🆚', 'Montako', this.host.tips, ...tiles);
+    return tiles;
   }
 
-  private rivalRows(list: Rival[], first: number): HTMLElement[] {
-    return list.map((r, i) => row(`${COUNT_ICONS[i + first] ?? i + first}`, null, this.host.tips,
+  /** Vastustajat samalla rivillä: valtakunta ja tyyli pareittain. */
+  private rivalRow(list: Rival[]): HTMLElement {
+    return row('🤖', 'Vastustajat: valtakunta ja pelityyli (napauta vaihtaaksesi)', this.host.tips, ...list.map((r, i) => h('span', { class: 'cv-pair' },
       this.raceTile(() => r.race, (x) => { r.race = x; }, `rr:${i}`),
-      this.styleTile(() => r.style, (x) => { r.style = x; }, `rs:${i}`)));
+      this.styleTile(() => r.style, (x) => { r.style = x; }, `rs:${i}`))));
+  }
+
+  /** Aloitusasetusten avoin välilehti (null = vain välilehdet näkyvissä, kartta vapaana). */
+  private tab: string | null = 'who';
+
+  /** Välilehdet alarivinä: valinta avaa sivun, avoimen napautus piilottaa sen. go = aloitusnapit oikealla. */
+  private tabs(pages: { id: string; icon: () => string; tip: string; rows: HTMLElement[] }[], ...go: HTMLElement[]): HTMLElement[] {
+    const show = () => {
+      for (const p of pages) for (const r of p.rows) r.classList.toggle('hidden', this.tab !== p.id);
+      this.sheet.classList.toggle('cv-folded', !pages.some((p) => p.id === this.tab));
+    };
+    const tiles = pages.map((p) => this.tile({
+      key: `tab:${p.id}`, icon: p.icon, cls: 'small', tip: () => p.tip, active: () => this.tab === p.id,
+      on: () => { this.tab = this.tab === p.id ? null : p.id; this.live.run(); this.fades(); },
+    }));
+    this.live.add(show);
+    return [...pages.flatMap((p) => p.rows), h('div', { class: 'cv-foot' }, h('div', { class: 'cv-tiles' }, ...tiles), ...go)];
   }
 
   /** Yksinpelin asetukset ennen linnan perustamista. */
@@ -518,9 +557,9 @@ export class Panels {
     const desk = !!this.host.desktop;
     const set = (f: () => void) => () => { f(); this.host.saveSetup(); this.setup(cfg); };
     const own = (v: OwnStart, icon: string, tip: string, why?: () => string | null) =>
-      this.tile({ key: `own:${v}`, icon, tip: () => tip, active: () => cfg.own === v, why, on: set(() => { cfg.own = v; if (v === 'map') this.host.toast('👆🗺️ 🏰', 2500); }) });
+      this.tile({ key: `own:${v}`, icon, tip: () => tip, cls: 'small', active: () => cfg.own === v, why, on: set(() => { cfg.own = v; if (v === 'map') this.host.toast('👆🗺️ 🏰', 2500); }) });
     const bot = (v: BotStartMode, icon: string, tip: string) =>
-      this.tile({ key: `botstart:${v}`, icon, tip: () => tip, active: () => cfg.bots === v, on: set(() => { cfg.bots = v; }) });
+      this.tile({ key: `botstart:${v}`, icon, cls: 'small', tip: () => tip, active: () => cfg.bots === v, on: set(() => { cfg.bots = v; }) });
     if (!desk && cfg.own === 'random') cfg.own = 'here';
     const goIcon = { here: '🏰📍', map: '🏰👆', random: '🏰🎲' }[cfg.own] + (cfg.bots === 'manual' ? '🤖👆' : '');
     const found = this.tile({
@@ -531,54 +570,77 @@ export class Panels {
         return at ? this.host.found(cfg, false, at) : this.host.pick({ kind: 'castle', cfg });
       },
     });
-    this.open('setup',
-      this.scenarioRow(cfg),
-      row('👑', 'Sinun valtakuntasi', this.host.tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me')),
-      this.countRow(cfg.rivals.length, 1, 3, setCount),
-      ...this.rivalRows(cfg.rivals, 1),
-      row('🌫️', 'Näkyvyys: viholliset näkyvät vain omien joukkojen, rakennusten ja komentajan lähellä', this.host.tips,
-        this.tile({ key: 'fog:on', icon: '🌫️', tip: () => 'Sumu päällä: et näe vihollisia kaukana', active: () => cfg.fog, on: set(() => { cfg.fog = true; }) }),
-        this.tile({ key: 'fog:off', icon: '👁️', tip: () => 'Kaikki näkyy', active: () => !cfg.fog, on: set(() => { cfg.fog = false; }) })),
-      row('🐎', 'Komentajan hevonen: sillä pyöräilijä pysyy pelissä mukana', this.host.tips,
-        ...HORSE_MODES.map((m) => this.tile({ key: `horse:${m}`, icon: HORSES[m].icon, tip: () => HORSES[m].info, active: () => cfg.horse === m, on: set(() => { cfg.horse = m; }) }))),
-      row('📯', 'Käskyt: kulkevatko ne komentajalta vai kuuluvatko heti kaikkialle', this.host.tips,
-        this.tile({ key: 'relay:on', icon: '🐎', tip: () => 'Lähellä olevat joukot kuulevat käskyn heti, kaukaisille lähtee viestinviejä. Linna ja vartiotornit välittävät käskyjä, kun olet niiden lähellä', active: () => cfg.relay, on: set(() => { cfg.relay = true; }) }),
-        this.tile({ key: 'relay:off', icon: '⚡', tip: () => 'Kaikki joukot kuulevat käskyn heti', active: () => !cfg.relay, on: set(() => { cfg.relay = false; }) })),
-      h('div', { class: 'cv-sect' }, '📍🏰'),
-      row('🧍', 'Sinun linnasi paikka', this.host.tips,
-        own('here', '📍', 'Tähän, missä komentaja seisoo'),
-        own('map', '👆', desk ? 'Napauta karttaa: linnan paikka mistä tahansa alueelta' : 'Napauta karttaa: linnan paikka käskyn kantaman sisältä'),
-        own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
-      row('🤖', 'Bottien linnat', this.host.tips,
-        bot('far', '⚖️', 'Kauas, tasaisesti alueen reunoille'),
-        bot('random', '🎲', 'Arvotut paikat'),
-        bot('together', '🤝', 'Samasta paikasta: lähelle sinun linnaasi'),
-        bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille')),
-      h('div', { class: 'cv-tiles wide' }, found, ...(desk ? [this.tile({ key: 'start:map', icon: '🗺️👆', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [])),
+    const tips = this.host.tips;
+    const maps = desk ? [this.tile({ key: 'start:map', icon: '🗺️👆', cls: 'small', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [];
+    this.open('setup', ...this.tabs([
+      {
+        id: 'who', icon: () => '🆚', tip: 'Valtakunnat: sinä ja vastustajat', rows: [
+          row('👑', 'Sinun valtakuntasi ja vastustajien määrä', tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me'),
+            h('span', { class: 'cv-gap' }), ...this.countTiles(cfg.rivals.length, 1, 3, setCount)),
+          this.rivalRow(cfg.rivals),
+        ],
+      },
+      { id: 'scenario', icon: () => SCENARIO_ICONS[cfg.scenario], tip: 'Skenaario: kohteet, joista kilpaillaan', rows: [this.scenarioRow(cfg)] },
+      {
+        id: 'rules', icon: () => '⚙️', tip: 'Säännöt: näkyvyys, käskyt ja hevonen', rows: [
+          row('🌫️', 'Näkyvyys: viholliset näkyvät vain omien joukkojen, rakennusten ja komentajan lähellä', tips,
+            this.tile({ key: 'fog:on', icon: '🌫️', cls: 'small', tip: () => 'Sumu päällä: et näe vihollisia kaukana', active: () => cfg.fog, on: set(() => { cfg.fog = true; }) }),
+            this.tile({ key: 'fog:off', icon: '👁️', cls: 'small', tip: () => 'Kaikki näkyy', active: () => !cfg.fog, on: set(() => { cfg.fog = false; }) })),
+          row('📯', 'Käskyt: kulkevatko ne komentajalta vai kuuluvatko heti kaikkialle', tips,
+            this.tile({ key: 'relay:on', icon: '🐎', cls: 'small', tip: () => 'Lähellä olevat joukot kuulevat käskyn heti, kaukaisille lähtee viestinviejä. Linna ja vartiotornit välittävät käskyjä, kun olet niiden lähellä', active: () => cfg.relay, on: set(() => { cfg.relay = true; }) }),
+            this.tile({ key: 'relay:off', icon: '⚡', cls: 'small', tip: () => 'Kaikki joukot kuulevat käskyn heti', active: () => !cfg.relay, on: set(() => { cfg.relay = false; }) })),
+          row('🐎', 'Komentajan hevonen: sillä pyöräilijä pysyy pelissä mukana', tips,
+            ...HORSE_MODES.map((m) => this.tile({ key: `horse:${m}`, icon: HORSES[m].icon, cls: 'small', tip: () => HORSES[m].info, active: () => cfg.horse === m, on: set(() => { cfg.horse = m; }) }))),
+        ],
+      },
+      {
+        id: 'spots', icon: () => '📍', tip: 'Linnojen paikat', rows: [
+          row('🧍', 'Sinun linnasi paikka', tips,
+            own('here', '📍', 'Tähän, missä komentaja seisoo'),
+            own('map', '👆', desk ? 'Napauta karttaa: linnan paikka mistä tahansa alueelta' : 'Napauta karttaa: linnan paikka käskyn kantaman sisältä'),
+            own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
+          row('🤖', 'Bottien linnat', tips,
+            bot('far', '⚖️', 'Kauas, tasaisesti alueen reunoille'),
+            bot('random', '🎲', 'Arvotut paikat'),
+            bot('together', '🤝', 'Samasta paikasta: lähelle sinun linnaasi'),
+            bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille')),
+        ],
+      },
+    ], ...maps, found));
+  }
+
+  /** Paikkahaun kenttä auki alueen valinnassa. */
+  private searching = false;
+
+  /** Uuden alueen asetukset kahdella rivillä: napautus kartalle asettaa alueen, koko ja muoto täältä, ✏️ = oma muoto kulmista. */
+  area(search: HTMLElement, cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void): void {
+    if (this.id !== 'area') this.searching = false;
+    this.start();
+    const custom = cfg.shape === 'custom';
+    const pick = <T>(key: string, icon: string, tip: string, cls: string, get: () => T, val: T, set: (v: T) => void) =>
+      this.tile({ key, icon, cls, tip: () => tip, active: () => get() === val, on: () => { set(val); change(); } });
+    const sizes = AREA_SIZES.map((s) => pick(`area:size:${s}`, `${String(s / 1000).replace('.', ',')} km`, `Alue ${s} m × ${s} m (isompi = enemmän kävelyä, raskaampi puhelimelle)`, 'small txt', () => cfg.size, s, (v) => { cfg.size = v; }));
+    const shapes = ([['square', '⬛', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '⚪', 'Pyöreä'], ['custom', '✏️', 'Oma muoto: napauta kulmat kartalle, raahaa kulmia (enintään 2 km)']] as [AreaShape, string, string][])
+      .map(([s, icon, tip]) => pick(`area:shape:${s}`, icon, tip, 'small', () => cfg.shape, s, (v) => { cfg.shape = v; }));
+    const find = this.tile({
+      key: 'area:search', icon: '🔍', cls: 'small', tip: () => 'Hae paikka nimellä', active: () => this.searching,
+      on: () => {
+        this.searching = !this.searching;
+        this.area(search, cfg, placed, change, undo, go);
+        if (this.searching) search.querySelector('input')?.focus();
+      },
+    });
+    const undoTile = this.tile({ key: 'area:undo', icon: '↩️', cls: 'small', tip: () => 'Poista viimeisin kulma', badge: () => `📍${placed}`, why: () => (placed ? null : '📍0'), quiet: true, on: undo });
+    const goTile = this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go });
+    this.open('area',
+      h('div', { class: 'cv-row' }, find, this.searching ? search : h('div', { class: 'cv-tiles' }, ...(custom ? [undoTile] : sizes))),
+      h('div', { class: 'cv-row cv-foot' }, h('div', { class: 'cv-tiles' }, ...shapes), goTile),
     );
   }
 
-  /** Uuden alueen asetukset: napautus kartalle asettaa alueen, koko ja muoto täältä, ✏️ = oma muoto kulmista. */
-  area(search: HTMLElement, cfg: AreaCfg, placed: number, change: () => void, undo: () => void, go: () => void): void {
-    this.start();
-    const custom = cfg.shape === 'custom';
-    const pick = <T>(key: string, icon: string, tip: string, get: () => T, val: T, set: (v: T) => void) =>
-      this.tile({ key, icon, tip: () => tip, active: () => get() === val, on: () => { set(val); change(); } });
-    const sizes = AREA_SIZES.map((s) => pick(`area:size:${s}`, `${String(s / 1000).replace('.', ',')} km`, `Alue ${s} m × ${s} m`, () => cfg.size, s, (v) => { cfg.size = v; }));
-    const shapes = ([['square', '⬛', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '⚪', 'Pyöreä'], ['custom', '✏️', 'Oma muoto: napauta kulmat kartalle, raahaa kulmia (enintään 2 km)']] as [AreaShape, string, string][])
-      .map(([s, icon, tip]) => pick(`area:shape:${s}`, icon, tip, () => cfg.shape, s, (v) => { cfg.shape = v; }));
-    const hint = custom ? `✏️👆 📍${placed}` : placed ? '✥ 👆🗺️' : '👆🗺️';
-    const tiles = [
-      ...(custom ? [this.tile({ key: 'area:undo', icon: '↩️', tip: () => 'Poista viimeisin kulma', why: () => (placed ? null : '📍0'), on: undo })] : []),
-      this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go }),
-    ];
-    this.open('area',
-      search,
-      h('div', { class: 'cv-msg small' }, hint),
-      ...(custom ? [] : [row('📐', 'Alueen koko (isompi = enemmän kävelyä, raskaampi puhelimelle)', this.host.tips, ...sizes)]),
-      row('🔷', 'Alueen muoto', this.host.tips, ...shapes),
-      h('div', { class: 'cv-tiles wide' }, ...tiles),
-    );
+  /** Paikka löytyi: hakukenttä pois, koot takaisin. */
+  searchDone(): void {
+    this.searching = false;
   }
 
   /** Bottiottelun asetukset. */
@@ -592,15 +654,18 @@ export class Panels {
     };
     const start = this.tile({ key: 'bots:start', icon: '▶️', cls: 'go', tip: () => 'Aloita bottiottelu', on: () => this.host.startBots(cfg) });
     const reroll = this.tile({
-      key: 'bots:dice', icon: '🎲', tip: () => 'Satunnaiset tyylit',
+      key: 'bots:dice', icon: '🎲', cls: 'small', tip: () => 'Satunnaiset tyylit',
       on: () => { for (const b of cfg.bots) b.style = 'random'; this.host.saveSetup(); this.live.run(); },
     });
-    this.open('bots',
-      this.scenarioRow(cfg),
-      this.countRow(cfg.bots.length, 2, 4, setCount),
-      ...this.rivalRows(cfg.bots, 1),
-      h('div', { class: 'cv-tiles wide' }, start, reroll),
-    );
+    this.open('bots', ...this.tabs([
+      {
+        id: 'who', icon: () => '🆚', tip: 'Valtakunnat', rows: [
+          row('🆚', 'Montako valtakuntaa', this.host.tips, ...this.countTiles(cfg.bots.length, 2, 4, setCount), h('span', { class: 'cv-gap' }), reroll),
+          this.rivalRow(cfg.bots),
+        ],
+      },
+      { id: 'scenario', icon: () => SCENARIO_ICONS[cfg.scenario], tip: 'Skenaario: kohteet, joista kilpaillaan', rows: [this.scenarioRow(cfg)] },
+    ], start));
   }
 
   // ---------- Loppu ----------
