@@ -420,3 +420,8 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .ar-ask div { display: flex; gap: 8px; }
 .ar-ask .btn { flex: 1; height: 46px; font-size: 15px; }
 .ar-ask .btn:last-child { flex: 1.6; background: #2f8f4e; }
+
+/* Uusi versio saatavilla */
+#hud > .update { position: absolute; z-index: 7; top: calc(env(safe-area-inset-top, 0px) + 78px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: max-content; max-width: 94vw; padding: 6px 6px 6px 14px; border-radius: 14px; background: rgba(43, 27, 15, .95); border: 1px solid rgba(193, 144, 63, .8); color: #ffe9b8; font-size: 15px; white-space: nowrap; }
+.update .btn { height: 40px; padding: 0 14px; font-size: 15px; background: #2f8f4e; }
+#hud.ar-on > .update { display: none; }

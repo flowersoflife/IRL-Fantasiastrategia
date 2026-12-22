@@ -60,8 +60,10 @@ self.addEventListener('fetch', (e) => {
 
   if (url.origin === self.location.origin) {
     // Verkko ensin, välimuisti varalla (uusin versio aina kun yhteys on).
+    // Sivu itse tarkistetaan aina palvelimelta: selaimen oma välimuisti antaisi vanhan sivun 10 minuuttia julkaisun jälkeen.
+    const req = e.request.mode === 'navigate' ? new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }) : e.request;
     e.respondWith(
-      fetch(e.request)
+      fetch(req)
         .then((res) => {
           const copy = res.clone();
           caches.open(APP_CACHE).then((c) => c.put(e.request, copy));

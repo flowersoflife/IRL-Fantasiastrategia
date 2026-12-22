@@ -19,6 +19,9 @@ npm run build    # julkaisuversio kansioon dist/
 Puhelimen GPS ja kompassi toimivat vain HTTPS-osoitteessa, joten puhelintestit tehdään julkaistusta
 versiosta (mikä tahansa staattinen https-palvelu, `dist/`-kansio sellaisenaan).
 
+Uusi versio: jokainen julkaisu saa tunnisteen (`versio.json`). Peli tarkistaa sen avattaessa, esiin palatessa ja 3 minuutin välein (`src/ui/update.ts`).
+Avattaessa vanha sivu ladataan itsestään uudelleen, ja kesken pelin näkyy "Uusi versio saatavilla" ja päivitysnappi. Käynnissä oleva versio: ☰ → 🐞.
+
 ## Rakenne
 
 ```

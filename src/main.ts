@@ -21,6 +21,7 @@ import { MemoryBroker, type PubSub } from './net/pubsub';
 import { deriveGameKeys, EncryptedPubSub } from './net/encryptedPubSub';
 import { LocalTowerRepository, type TowerRepository } from './net/towerRepository';
 import { Hud } from './ui/hud';
+import { BUILD, watchUpdates } from './ui/update';
 
 /*
  * Kompositiojuuri: valitsee sijaintilähteen (GPS tai simulaatio), kytkee kartan, tornit, moninpelin ja käyttöliittymän.
@@ -414,8 +415,11 @@ setInterval(() => {
   lines.push(`Suunta: ${heading.heading.toFixed(0)}° (raaka ${heading.rawHeading.toFixed(0)}°, kalibrointi ${heading.calibrationOffset.toFixed(0)}°)`);
   lines.push(`Torneja: ${towers.length}, muita pelaajia: ${others.length}`);
   lines.push(`Peli: ${GAME_ID}, palvelin: ${offline ? 'ei (paikallinen)' : net.brokerName} (${net.state})`);
+  lines.push(`Versio: ${BUILD}`);
   hud.setDebug(lines);
 }, 100);
+
+if (import.meta.env.PROD) watchUpdates(hudRoot);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Service worker epäonnistui', e));
