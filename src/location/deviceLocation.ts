@@ -14,6 +14,8 @@ export class DeviceLocationProvider implements LocationProvider {
   private attempts = 0;
 
   hasFix = false;
+  /** Selain on evännyt luvan: sijaintia ei tule ennen kuin pelaaja muuttaa asetusta. */
+  denied = false;
   current: LocationSample | null = null;
   lastRaw: LocationSample | null = null;
   statusText = 'Ei käynnistetty';
@@ -35,6 +37,11 @@ export class DeviceLocationProvider implements LocationProvider {
     document.addEventListener('visibilitychange', this.onVisibility);
   }
 
+  /** Pyytää sijaintia heti uudelleen (esim. kun lupa on juuri sallittu). */
+  retry(): void {
+    if (this.watchId !== null) this.watch();
+  }
+
   stop(): void {
     if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
@@ -51,6 +58,8 @@ export class DeviceLocationProvider implements LocationProvider {
 
   private watch(): void {
     if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.attempts++;
     this.statusText = this.hasFix ? 'GPS päällä' : this.attempts > 1 ? `Haetaan sijaintia (yritys ${this.attempts})` : 'Haetaan sijaintia…';
     this.watchId = navigator.geolocation.watchPosition(this.onPosition, this.onError, {
@@ -67,6 +76,7 @@ export class DeviceLocationProvider implements LocationProvider {
       time: p.timestamp / 1000,
     };
     this.lastRaw = raw;
+    this.denied = false;
     if (!this.filter.process(raw.coord, raw.accuracy, raw.time)) return;
     this.current = { coord: this.filter.estimate, accuracy: this.filter.accuracy, time: raw.time, speed: p.coords.speed };
     this.hasFix = true;
@@ -77,8 +87,10 @@ export class DeviceLocationProvider implements LocationProvider {
   private onError = (e: GeolocationPositionError) => {
     switch (e.code) {
       case e.PERMISSION_DENIED:
-        this.statusText = 'Sijaintilupa evätty. Salli sijainti selaimen asetuksista ja lataa sivu uudelleen.';
-        return; // uudelleenyritys ei auta ennen kuin käyttäjä muuttaa asetusta
+        this.denied = true;
+        this.hasFix = false;
+        this.statusText = 'Sijaintilupa puuttuu';
+        return; // uudelleenyritys ei auta ennen kuin pelaaja muuttaa asetusta: retry() tai paluu sivulle
       case e.POSITION_UNAVAILABLE:
         this.statusText = 'Sijaintia ei saatavilla. Onko puhelimen sijainti päällä?';
         break;

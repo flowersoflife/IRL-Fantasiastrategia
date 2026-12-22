@@ -18,6 +18,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 
 .status { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 50%; transform: translateX(-50%);
   max-width: 88%; background: rgba(20,30,25,.88); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 14px; text-align: center; }
+.status { z-index: 2; box-sizing: border-box; width: max-content; }
+.status button { margin-left: 10px; min-height: 34px; padding: 0 12px; border: 0; border-radius: 10px; background: #2f8f4e; color: #fff; font: inherit; font-weight: 700; white-space: nowrap; }
+.has-status .cv-toasts, .has-status .toast { top: var(--below-status) !important; }
+#hud:not(.solo) .status { top: calc(env(safe-area-inset-top, 0px) + 54px); }
+.to-strategy { position: absolute; z-index: 1000; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 10px; height: 38px; padding: 0 12px; border: 1px solid #c1903f; border-radius: 12px; background: rgba(43, 27, 15, .9); color: #ffe9b8; font: inherit; font-size: 14px; font-weight: 600; }
+.gps-help { position: fixed; inset: 0; z-index: 1500; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.55); }
+.gps-help > div { max-width: 360px; padding: 16px; border: 1px solid #b98a3c; border-radius: 16px; background: rgb(43, 27, 15); color: #ffe9b8; font-size: 15px; line-height: 1.4; }
+.gps-help b { font-size: 17px; }
+.gps-help ol { margin: 10px 0 14px; padding-left: 22px; }
+.gps-help li { margin-bottom: 8px; }
+.gps-help .row { display: flex; gap: 8px; justify-content: flex-end; }
+.gps-help button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: rgba(255,255,255,.12); color: inherit; font: inherit; font-weight: 600; }
+.gps-help button.go { background: #2f8f4e; color: #fff; }
 .toast { position: absolute; top: 30%; left: 50%; transform: translateX(-50%); max-width: 80%;
   background: rgba(0,0,0,.82); color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 17px; text-align: center; }
 
@@ -27,6 +40,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .menu-item { min-width: 0; min-height: 54px; border: 0; border-radius: 10px; padding: 5px 2px; color: #fff; background: rgba(255,255,255,.08); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .menu-item span { font-size: 22px; line-height: 1.1; }
 .menu-item small { font-size: 10.5px; line-height: 1.1; max-width: 100%; overflow-wrap: anywhere; opacity: .85; }
+.menu-item.gps-on { box-shadow: inset 0 0 0 2px #43d15c; }
+.menu-item.gps-off { background: #2f8f4e; }
 .menu-item.warn { background: #8a2a1c; }
 .calib { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; color: #ccc; font-size: 12px; padding: 0 4px; }
 .calib span { flex: 1; }

@@ -9,6 +9,8 @@ export interface HudActions {
   toggleTeam(): void;
   cycleTiles(): void;
   toggleSim(): void;
+  /** Pyytää sijaintia uudelleen, kun lupa on sallittu. */
+  retryGps(): void;
   enableCompass(): void;
   calibrate(delta: number | null): void;
   shareGame(): void;
@@ -23,6 +25,16 @@ export interface HudActions {
   library?(): void;
 }
 
+/** Sijainnin tila: päällä, haetaan, lupa evätty tai pois (simulaatio). */
+export type GpsState = 'on' | 'search' | 'denied' | 'off';
+
+const GPS_TILE: Record<GpsState, { icon: string; name: string; title: string }> = {
+  on: { icon: '📡', name: 'GPS päällä', title: 'GPS on päällä: sammuta ja liiku kartalla kävelemättä' },
+  search: { icon: '📡', name: 'GPS hakee', title: 'GPS hakee sijaintia: sammuta ja liiku kartalla kävelemättä' },
+  denied: { icon: '📡', name: 'GPS estetty', title: 'Sijaintilupa puuttuu: näytä ohje' },
+  off: { icon: '📡', name: 'Kytke GPS', title: 'GPS on pois päältä: kytke se takaisin' },
+};
+
 const PREF_PAD = 'tornipeli.ohjain';
 
 /** ☰-valikon nappi: symboli ja lyhyt nimi, tarkempi selitys vihjeenä. */
@@ -36,14 +48,15 @@ function label(b: HTMLElement, name: string, icon?: string): void {
 }
 
 /** Peruuttamaton toiminto: ensimmäinen painallus kysyy, toinen 4 sekunnin sisällä tekee. */
-function confirmTwice(b: HTMLButtonElement, on: () => void): void {
-  const name = b.querySelector('small')!.textContent!, icon = b.querySelector('span')!.textContent!;
-  let timer = 0;
+function confirmTwice(b: HTMLButtonElement, on: () => void, ask = 'Paina uudelleen'): void {
+  let timer = 0, name = '', icon = '';
   const reset = () => { clearTimeout(timer); timer = 0; b.classList.remove('warn'); label(b, name, icon); };
   b.onclick = () => {
     if (timer) { reset(); return on(); }
+    name = b.querySelector('small')!.textContent!;
+    icon = b.querySelector('span')!.textContent!;
     b.classList.add('warn');
-    label(b, 'Paina uudelleen', '⚠️');
+    label(b, ask, '⚠️');
     timer = window.setTimeout(reset, 4000);
   };
 }
@@ -53,13 +66,17 @@ function confirmTwice(b: HTMLButtonElement, on: () => void): void {
  * ilmoitukset ja debug-paneeli. Kaikki teksti suomeksi.
  */
 export class Hud {
-  private status = h('div', { class: 'status hidden' });
+  private statusText = h('span');
+  private statusBtn = h('button', { class: 'hidden' });
+  private status = h('div', { class: 'status hidden' }, this.statusText, this.statusBtn);
+  private help: HTMLElement | null = null;
+  private gps: GpsState | null = null;
   private toast = h('div', { class: 'toast hidden' });
   private menu = h('div', { class: 'menu hidden' });
   private debug = h('pre', { class: 'debug hidden' });
   private teamBtn = menuItem('🚩', 'Joukkue');
   private tilesBtn = menuItem('🎨', 'Kartta', 'Vaihda karttapohjaa');
-  private simBtn = menuItem('📡', 'GPS');
+  private gpsBtn = menuItem('📡', 'GPS');
   private areaBtn = menuItem('📍', 'Alue tähän', 'Aseta pelialue tähän, missä seisot');
   private compassBtn = menuItem('🧭', 'Kompassi', 'Ota kompassi käyttöön');
   private shareBtn = menuItem('🔗', 'Jaa linkki');
@@ -86,7 +103,14 @@ export class Hud {
     confirmTwice(this.areaBtn, () => { this.closeMenu(); actions.setAreaHere(); });
     this.teamBtn.onclick = () => actions.toggleTeam();
     this.tilesBtn.onclick = () => actions.cycleTiles();
-    this.simBtn.onclick = () => actions.toggleSim();
+    // Sammutus kysyy ensin, takaisin pääsee yhdellä painalluksella.
+    confirmTwice(this.gpsBtn, () => actions.toggleSim(), 'Sammuta GPS?');
+    const turnOff = this.gpsBtn.onclick!;
+    this.gpsBtn.onclick = (e) => {
+      if (this.gps === 'off') return actions.toggleSim();
+      if (this.gps === 'denied') { this.closeMenu(); return this.showGpsHelp(actions.retryGps); }
+      turnOff.call(this.gpsBtn, e);
+    };
     this.compassBtn.onclick = () => actions.enableCompass();
     this.shareBtn.onclick = () => actions.shareGame();
     confirmTwice(this.newGameBtn, () => { this.closeMenu(); actions.newGame(); });
@@ -106,8 +130,9 @@ export class Hud {
       return b;
     };
     const debugBtn = go('🐞', 'Debug', 'Debug-tiedot', () => this.debug.classList.toggle('hidden'));
-    const modeBtn = solo ? go('🗼', 'Moninpeli', 'Vaihda moninpeliin (tornit)', () => actions.toggleMode())
+    const modeBtn = solo ? menuItem('🗼', 'Tornipeli', 'Vanha moninpeli, jossa rakennetaan vain torneja')
       : go('🏰', 'Strategia', 'Vaihda strategiapeliin', () => actions.toggleMode());
+    if (solo) confirmTwice(modeBtn, () => actions.toggleMode(), 'Vaihda peliä?');
     const terrainBtn = go('🌲', 'Maasto', 'Näytä tai piilota maaston väritys', () => actions.toggleTerrain());
     const newAreaBtn = go('🗺️', 'Uusi alue', 'Uusi peli uudella alueella', () => actions.newArea?.());
     const libBtn = go('📖', 'Kirjasto', 'Rakennukset, yksiköt ja taiat', () => actions.library?.());
@@ -115,7 +140,7 @@ export class Hud {
       : go('🤖', 'Bottiottelu', 'Katso bottien ottelua', () => actions.toggleBots?.());
     this.menu.append(
       ...(solo ? [this.newGameBtn, ...(bots ? [] : [newAreaBtn]), libBtn, botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
-      this.areaBtn, this.tilesBtn, this.compassBtn, this.simBtn, this.padBtn, debugBtn, modeBtn,
+      this.areaBtn, this.tilesBtn, this.compassBtn, this.gpsBtn, this.padBtn, debugBtn, modeBtn,
       ...(solo ? [] : [this.newGameBtn]), calib
     );
     this.padBtn.onclick = () => { this.closeMenu(); this.showDpad(this.dpad.classList.contains('hidden')); };
@@ -127,6 +152,7 @@ export class Hud {
     this.solo = solo;
     this.padBtn.classList.add('hidden');
     this.dpad = this.buildDpad();
+    if (!solo) root.append(h('button', { class: 'to-strategy', title: 'Takaisin strategiapeliin', onclick: () => actions.toggleMode() }, ...rich('🏰'), ' Strategiapeliin'));
     root.append(this.netBadge, this.status, this.toast, this.debug, this.menu, this.dpad, bar);
   }
 
@@ -163,9 +189,55 @@ export class Hud {
     }
   }
 
-  setStatus(text: string | null): void {
-    this.status.textContent = text ?? '';
+  /** Tilarivi kartan yläosassa. action = nappi, joka korjaa asian heti (esim. GPS takaisin päälle). */
+  setStatus(text: string | null, action?: { name: string; on: () => void }): void {
+    if (this.statusText.textContent !== (text ?? '')) this.statusText.textContent = text ?? '';
+    if (this.statusBtn.textContent !== (action?.name ?? '')) this.statusBtn.textContent = action?.name ?? '';
+    this.statusBtn.onclick = action?.on ?? null;
+    this.statusBtn.classList.toggle('hidden', !action);
     this.status.classList.toggle('hidden', !text);
+    // Strategiapelin yläpalkin korkeus vaihtelee: tilarivi tulee sen alle ja ilmoitukset tilarivin alle.
+    const root = this.status.parentElement!;
+    const top = text && this.solo ? root.querySelector('.cv-top')?.getBoundingClientRect() : null;
+    this.status.style.top = top?.height ? `${Math.round(top.bottom) + 4}px` : '';
+    // Kameranäkymässä tilarivi on piilossa (korkeus 0).
+    const own = text && this.solo ? this.status.getBoundingClientRect() : null;
+    const below = own?.height ? `${Math.round(own.bottom) + 4}px` : '';
+    if (root.style.getPropertyValue('--below-status') !== below) root.style.setProperty('--below-status', below);
+    root.classList.toggle('has-status', !!below);
+  }
+
+  /** GPS:n tila ☰-valikon nappiin. */
+  setGps(state: GpsState): void {
+    if (state === this.gps || this.gpsBtn.classList.contains('warn')) return;
+    this.gps = state;
+    const t = GPS_TILE[state];
+    label(this.gpsBtn, t.name, t.icon);
+    this.gpsBtn.title = t.title;
+    this.gpsBtn.classList.toggle('gps-on', state === 'on');
+    this.gpsBtn.classList.toggle('gps-off', state === 'off' || state === 'denied');
+    if (state === 'on') this.closeGpsHelp();
+  }
+
+  /** Ohje, kun selain ei anna sijaintia. Sulkeutuu itsestään, kun sijainti löytyy. */
+  showGpsHelp(retry: () => void): void {
+    this.closeGpsHelp();
+    const ios = /iPhone|iPad/.test(navigator.userAgent);
+    const steps = ios
+      ? ['Avaa iPhonen Asetukset → Tietosuoja ja suojaus → Sijaintipalvelut ja varmista, että ne ovat päällä.', 'Valitse samasta listasta selaimesi ja salli sijainti.', 'Palaa peliin ja paina Yritä uudelleen.']
+      : ['Paina Chromen valikkoa ⋮ ja valitse Sivuston asetukset → Luvat → Sijainti → Salli.', 'Varmista, että puhelimen oma sijainti on päällä (pikavalikko ruudun yläreunasta).', 'Palaa peliin ja paina Yritä uudelleen.'];
+    this.help = h('div', { class: 'gps-help' }, h('div', {},
+      h('b', {}, '📡 Näin saat GPS:n päälle'),
+      h('ol', {}, ...steps.map((s) => h('li', {}, s))),
+      h('div', { class: 'row' },
+        h('button', { onclick: () => this.closeGpsHelp() }, 'Sulje'),
+        h('button', { class: 'go', onclick: () => { this.closeGpsHelp(); retry(); } }, 'Yritä uudelleen'))));
+    this.status.parentElement!.append(this.help);
+  }
+
+  private closeGpsHelp(): void {
+    this.help?.remove();
+    this.help = null;
   }
 
   showToast(text: string, ms = 3000): void {
@@ -175,11 +247,9 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => this.toast.classList.add('hidden'), ms);
   }
 
-  setMenuLabels(team: string, tiles: string, sim: boolean, needsCompassPermission: boolean): void {
+  setMenuLabels(team: string, tiles: string, needsCompassPermission: boolean): void {
     label(this.teamBtn, team);
     label(this.tilesBtn, tiles);
-    label(this.simBtn, sim ? 'Simulaatio' : 'GPS', sim ? '🖥️' : '📡');
-    this.simBtn.title = sim ? 'Simulaatio päällä: vaihda GPS:ään' : 'GPS päällä: vaihda simulaatioon (testaa kävelemättä)';
     this.compassBtn.classList.toggle('hidden', !needsCompassPermission);
   }
 

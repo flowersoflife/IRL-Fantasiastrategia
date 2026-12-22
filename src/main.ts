@@ -106,12 +106,8 @@ const hud = new Hud(hudRoot, {
     try { localStorage.setItem('tornipeli.tiles', TILE_SOURCES[tileIndex].id); } catch { /* ei tallennusta */ }
     refreshMenu();
   },
-  toggleSim: () => {
-    Storage.saveSim(!simulated);
-    const url = new URL(location.href);
-    url.searchParams.delete('sim');
-    location.href = url.toString();
-  },
+  toggleSim,
+  retryGps,
   enableCompass: async () => {
     await heading.requestPermission();
     heading.start();
@@ -165,6 +161,18 @@ const campaign = solo
 campaign?.setPhoto(TILE_SOURCES[tileIndex]);
 if (import.meta.env.DEV && campaign) (window as unknown as { __cv: CampaignView }).__cv = campaign;
 
+/** GPS pois tai takaisin päälle. Kummallakin on oma tallennettu pelinsä, joten sivu ladataan uudelleen. */
+function toggleSim() {
+  Storage.saveSim(!simulated);
+  const url = new URL(location.href);
+  url.searchParams.delete('sim');
+  location.href = url.toString();
+}
+
+function retryGps() {
+  if (loc instanceof DeviceLocationProvider) loc.retry();
+}
+
 function fitArea() {
   if (area) mapView.fitArea(area);
 }
@@ -184,7 +192,7 @@ async function shareGame() {
 }
 
 function refreshMenu() {
-  hud.setMenuLabels(TEAM_NAMES[player.team], TILE_SOURCES[tileIndex].name, simulated, needsCompassPermission && !heading.available);
+  hud.setMenuLabels(TEAM_NAMES[player.team], TILE_SOURCES[tileIndex].name, needsCompassPermission && !heading.available);
 }
 
 function applyArea(a: GameArea, store = true) {
@@ -361,6 +369,12 @@ loc.start();
 if (!needsCompassPermission) heading.start();
 refreshMenu();
 
+// Lupa sallittiin selaimen asetuksista: jatketaan heti ilman sivun lataamista.
+if (!simulated) {
+  navigator.permissions?.query({ name: 'geolocation' }).then((p) => { p.onchange = () => retryGps(); }).catch(() => { /* selain ei kerro */ });
+}
+const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 // Näytön päivitys ~10 kertaa sekunnissa: nuoli, tilarivi ja debug.
 setInterval(() => {
   const cur = loc.current;
@@ -370,11 +384,22 @@ setInterval(() => {
   const others = sync.otherPlayers();
   mapView.setOtherPlayers(others);
 
+  const denied = loc instanceof DeviceLocationProvider && loc.denied;
+  hud.setGps(simulated ? 'off' : denied ? 'denied' : loc.hasFix ? 'on' : 'search');
   let status: string | null = null;
+  let action: { name: string; on: () => void } | undefined;
   if (bots) status = null;
-  else if (!loc.hasFix) status = loc.statusText;
+  else if (denied) {
+    status = '📡 Sijaintilupa puuttuu';
+    action = { name: 'Korjaa', on: () => hud.showGpsHelp(retryGps) };
+  } else if (!loc.hasFix) status = loc.statusText;
   else if (area && cur && !area.contains(cur.coord)) status = solo ? '🚫 Olet pelialueen ulkopuolella · ☰ 📍' : 'Olet pelialueen ulkopuolella';
-  hud.setStatus(status);
+  // Puhelimella GPS:n puuttuminen näkyy aina, ja sen saa takaisin samasta rivistä. Tietokoneella ilman GPS:ää pelaaminen on tavallista.
+  if (simulated && !bots && touch) {
+    status = `${status ? '🚫 Alueen ulkopuolella · ' : ''}📡 GPS pois päältä`;
+    action = { name: 'Kytke päälle', on: toggleSim };
+  }
+  hud.setStatus(status, action);
 
   const lines = [
     `Lähde: ${loc.statusText}${simulated ? ' (simulaatio)' : ''}`,
