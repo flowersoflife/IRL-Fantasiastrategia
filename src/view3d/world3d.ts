@@ -1084,11 +1084,15 @@ export class World3D {
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
     this.updateTrees();
-    this.effects = this.effects.filter((e) => {
-      const alive = e.update(now);
-      if (!alive) this.fxGroup.remove(e.obj);
-      return alive;
+    // Osuma voi päivityksen aikana lisätä uusia efektejä (välähdys, pöly): ne kerätään uuteen listaan, jotta ne eivät huku.
+    const current = this.effects;
+    this.effects = [];
+    const alive = current.filter((e) => {
+      const on = e.update(now);
+      if (!on) this.fxGroup.remove(e.obj);
+      return on;
     });
+    this.effects = alive.concat(this.effects);
     for (const v of this.sites.values()) if (v.spin && v.spin.visible) v.spin.rotation.y = now / 1400;
     // Varjokamera seuraa katsottua kohtaa, jotta varjot pysyvät tarkkoina lähellä.
     const t = this.controls.target;
