@@ -8,6 +8,8 @@ export interface TileSource {
   /** Ulkoasu: CSS-luokka, joka sävyttää tiilet (ks. style.css, .style-*). */
   style?: 'drawn' | 'parchment' | 'oldmap' | 'relief';
   subdomains?: string;
+  /** Ilmakuva: 3D-näkymässä levitetään korkeusmallin päälle (aerial.ts). */
+  photo?: boolean;
 }
 
 /*
@@ -24,6 +26,15 @@ export const TILE_SOURCES: TileSource[] = [
     attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://www.syke.fi/avointieto">SYKE</a>',
     maxNativeZoom: 14,
     style: 'drawn',
+  },
+  {
+    // blankTile=false: puuttuvasta tiilestä tulee virhe eikä harmaa "ei kuvaa" -ruutu, joten aerial.ts osaa käyttää karkeampaa kuvaa.
+    id: 'ilmakuva',
+    name: 'Ilmakuva',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false',
+    attribution: 'Esri, Maxar, Earthstar Geographics, GIS User Community',
+    maxNativeZoom: 19,
+    photo: true,
   },
   {
     id: 'fantasy-topo',
@@ -68,6 +79,7 @@ if (mmlKey) {
       url: `https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts/1.0.0/ortokuva/default/WGS84_Pseudo-Mercator/{z}/{y}/{x}.jpg?api-key=${mmlKey}`,
       attribution: '&copy; Maanmittauslaitos',
       maxNativeZoom: 16,
+      photo: true,
     },
     {
       id: 'mml-maasto',

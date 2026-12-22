@@ -184,6 +184,38 @@ export function terrainMaterial(map: THREE.Texture, size: number, time: { value:
   return mat;
 }
 
+/** Ilmakuva maaston pintana. Kuvassa on jo omat varjonsa ja sävynsä, joten rinteitä ei värjätä; pelin vesiruudut väreilevät. */
+export function photoMaterial(photo: HTMLCanvasElement, grid: Grid, size: number, time: { value: number }, anisotropy: number): THREE.MeshLambertMaterial {
+  const map = new THREE.CanvasTexture(photo), detail = detailTexture();
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = anisotropy;
+  // Kuva on jo näytönohjaimella: selaimen oma kopio (kymmeniä megatavuja) pois.
+  map.onUpdate = () => { photo.width = photo.height = 1; map.onUpdate = null; };
+  const wet = new THREE.DataTexture(Uint8Array.from(grid.cells, (c) => (c === T.WATER ? 255 : 0)), grid.n, grid.n, THREE.RedFormat);
+  wet.unpackAlignment = 1;
+  wet.minFilter = wet.magFilter = THREE.LinearFilter;
+  wet.needsUpdate = true;
+  const mat = new THREE.MeshLambertMaterial({ map }), [r, g, b] = PALETTE[T.WATER];
+  mat.addEventListener('dispose', () => { map.dispose(); detail.dispose(); wet.dispose(); });
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uSea: { value: new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace) }, uTime: time, uDetail: { value: detail }, uWet: { value: wet }, uSize: { value: size } });
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uSize;\nuniform sampler2D uDetail;\nuniform sampler2D uWet;\nuniform vec3 uSea;')
+      .replace('#include <map_fragment>', `
+        vec3 ground = texture2D(map, vMapUv).rgb;
+        float wet = smoothstep(0.45, 0.95, texture2D(uWet, vMapUv).r);
+        vec2 m = vMapUv * uSize;
+        float wave = texture2D(uDetail, m / 60.0 + vec2(uTime * 0.018, uTime * 0.011)).b * 0.55 + texture2D(uDetail, m / 41.0 - vec2(uTime * 0.013, -uTime * 0.017)).b * 0.5;
+        // Läheltä hieman rakeisuutta, jotta kuva ei näytä sumealta kameran edessä
+        ground *= mix(0.9 + 0.2 * texture2D(uDetail, m / 9.0).g, 1.0, wet);
+        // Vesi sulautuu ympäröivän meren väriin, pohja kuultaa läpi
+        ground = mix(ground, uSea, wet * 0.6);
+        ground += wet * vec3(0.75, 0.85, 0.75) * smoothstep(0.6, 0.86, wave) * 0.16;
+        diffuseColor.rgb *= ground;`);
+  };
+  return mat;
+}
+
 /** Jyrkät rinteet kalliota ja laaksot hieman tummempia: kertoimet maaston kulmapisteille. */
 export function slopeColors(normals: ArrayLike<number>): Float32Array {
   const out = new Float32Array(normals.length);

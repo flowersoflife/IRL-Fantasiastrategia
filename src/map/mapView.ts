@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css';
 import type { GameArea } from '../core/gameArea';
 import type { GeoCoordinate } from '../core/geo';
 import { TEAM_COLORS, type Tower } from '../game/tower';
+import { aerialLayer } from './aerial';
 import { fantasyLayer } from './fantasyLayer';
 import { TILE_SOURCES, type TileSource } from './tileSources';
 
@@ -43,7 +44,7 @@ export class MapView {
     const el = this.map.getContainer();
     el.classList.remove('style-parchment', 'style-oldmap', 'style-relief', 'style-drawn');
     if (src.style) el.classList.add(`style-${src.style}`);
-    this.tileLayer = src.id === 'fantasia' ? fantasyLayer(src.attribution).addTo(this.map) : L.tileLayer(src.url, {
+    this.tileLayer = src.id === 'fantasia' ? fantasyLayer(src.attribution).addTo(this.map) : src.photo ? aerialLayer(src).addTo(this.map) : L.tileLayer(src.url, {
       subdomains: src.subdomains ?? 'abc',
       attribution: src.attribution,
       maxNativeZoom: src.maxNativeZoom,

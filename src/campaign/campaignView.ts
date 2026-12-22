@@ -21,6 +21,8 @@ import { fetchTerrain } from './vectorTiles';
 import { clock, meter, Tips, Toasts } from './viewKit';
 import { MapPieces } from './viewMap';
 import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
+import { aerialCanvas } from '../map/aerial';
+import type { TileSource } from '../map/tileSources';
 import type { World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
@@ -92,6 +94,9 @@ export class CampaignView implements Host {
   private w3d: World3D | null = null;
   private w3dCells: Uint8Array | null = null;
   private heights: { key: string; h: Float32Array | null } | null = null;
+  /** Ilmakuva 3D-maaston pinnaksi (null = pelin oma piirretty pinta). */
+  private photo: TileSource | null = null;
+  private readonly credit = h('div', { class: 'cv-credit hidden' });
   /** 3D-näkymän napautuksen näytön piste (osumat lasketaan siitä). */
   private clickAt: { x: number; y: number } | null = null;
   private ghostEl: HTMLElement | null = null;
@@ -112,7 +117,7 @@ export class CampaignView implements Host {
     this.soloCfg = loadSolo();
     this.botCfg = loadBots();
     this.buildBar();
-    root.append(this.btn3d);
+    root.append(this.btn3d, this.credit);
     this.btn3d.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btn3d)) return; this.tips.hide(); void this.toggle3D(); });
     this.tips.attach(this.btn3d, () => (this.w3d ? '🗺️ Kartta' : '🏔️ 3D-näkymä (vasen veto siirtää, oikea kääntää, rulla zoomaa)'));
     this.pieces = new MapPieces(map, (p) => this.ll(p));
@@ -1064,6 +1069,7 @@ export class CampaignView implements Host {
       this.w3d?.dispose();
       this.w3d = null;
       this.w3dCells = null;
+      this.credit.classList.add('hidden');
       this.map.getContainer().classList.remove('cv-3d-on');
       this.btn3d.textContent = '🏔️';
       const g = this.game;
@@ -1099,6 +1105,15 @@ export class CampaignView implements Host {
     await this.terrain3d(true);
   }
 
+  /** Karttapohja vaihtui: ilmakuva näkyy myös 3D-maaston pinnassa. */
+  setPhoto(src: TileSource): void {
+    const photo = src.photo ? src : null;
+    if (photo === this.photo) return;
+    this.photo = photo;
+    this.w3dCells = null;
+    if (this.w3d) void this.terrain3d(false);
+  }
+
   /** Uusi peli tai maasto: 3D-maasto ajan tasalle, ja 3D päälle, jos se oli viimeksi valittuna. */
   private after3d(): void {
     if (this.w3d) void this.terrain3d(false);
@@ -1117,7 +1132,10 @@ export class CampaignView implements Host {
     }
     if (this.w3d !== w || this.w3dCells === grid.cells) return;
     this.w3dCells = grid.cells;
-    w.setTerrain(grid, this.heights.h);
+    const photo = this.photo;
+    w.setTerrain(grid, this.heights.h, photo && aerialCanvas(photo, a.center, a.sizeMeters, w.photoPixels));
+    this.credit.textContent = photo?.attribution.replace('&copy;', '©') ?? '';
+    this.credit.classList.toggle('hidden', !photo);
     w.clearPieces();
     const g = this.game;
     if (g) w.setSquads(this.spritesOf(g), STEP);
