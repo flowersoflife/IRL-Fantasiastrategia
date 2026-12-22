@@ -18,6 +18,7 @@ import { GOAL_IDS, GOALS, goalShare, goalText, LENGTH_IDS, LENGTHS, obeliskSleep
 import { goalCount } from './viewGoal';
 import type { FormationId } from './visualTypes';
 import type { Vec2 } from '../core/geo';
+import { loadRecord, saveRecord, waveResult } from './viewWaves';
 import { clock, Live, meter, row, tile, type TileOpts, type Tips } from './viewKit';
 
 export type StylePick = BotStyle | 'random';
@@ -26,7 +27,9 @@ export interface Rival { race: RaceId; style: StylePick }
 export type OwnStart = 'here' | 'map' | 'random';
 /** Voittotapa ja sen pituus. */
 export interface GoalSetup { goal: GoalId; length: GoalLength }
-export interface SoloSetup extends GoalSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; relay: boolean; horse: HorseMode }
+/** Pelimuoto: valtakunnat vastakkain tai yksin loputtomia hirviöaaltoja vastaan. */
+export type PlayMode = 'war' | 'waves';
+export interface SoloSetup extends GoalSetup { play: PlayMode; scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; relay: boolean; horse: HorseMode }
 export interface BotSetup extends GoalSetup { scenario: ScenarioId; bots: Rival[] }
 export type Pick =
   | { kind: 'build'; type: BuildingType }
@@ -289,7 +292,7 @@ export class Panels {
     }));
     const none = () => (this.groupCount(this.host.selected) ? null : '⚔️0');
     const orders = (['guard', 'home', 'attack', 'move'] as const).map((type) => this.tile({
-      key: `o:${type}`, icon: ORDER_INFO[type][0], tip: () => ORDER_INFO[type][1], why: none, quiet: true,
+      key: `o:${type}`, icon: ORDER_INFO[type][0], tip: () => (type === 'attack' && g.s.waves ? 'Hyökätkää lähimmän hirviön kimppuun' : ORDER_INFO[type][1]), why: none, quiet: true,
       active: () => { const o = this.currentOrder(); return !!o && o.type === type && (o.type !== 'attack' || o.fid === undefined); },
       on: () => (type === 'move' ? this.host.pick({ kind: 'move', group: this.host.selected }) : this.host.order({ type } as Order, this.host.selected)),
     }));
@@ -619,14 +622,14 @@ export class Panels {
       this.host.saveSetup();
       this.setup(cfg);
     };
-    const desk = !!this.host.desktop;
+    const desk = !!this.host.desktop, waves = cfg.play === 'waves';
     const set = (f: () => void) => () => { f(); this.host.saveSetup(); this.setup(cfg); };
     const own = (v: OwnStart, icon: string, tip: string, why?: () => string | null) =>
       this.tile({ key: `own:${v}`, icon, tip: () => tip, cls: 'small', active: () => cfg.own === v, why, on: set(() => { cfg.own = v; if (v === 'map') this.host.toast('👆🗺️ 🏰', 2500); }) });
     const bot = (v: BotStartMode, icon: string, tip: string) =>
       this.tile({ key: `botstart:${v}`, icon, cls: 'small', tip: () => tip, active: () => cfg.bots === v, on: set(() => { cfg.bots = v; }) });
     if (!desk && cfg.own === 'random') cfg.own = 'here';
-    const goIcon = { here: '🏰📍', map: '🏰👆', random: '🏰🎲' }[cfg.own] + (cfg.bots === 'manual' ? '🤖👆' : '');
+    const goIcon = { here: '🏰📍', map: '🏰👆', random: '🏰🎲' }[cfg.own] + (cfg.bots === 'manual' && !waves ? '🤖👆' : '');
     const found = this.tile({
       key: 'found:here', icon: goIcon, cls: 'go', tip: () => 'Aloita: perusta linnat valituilla paikoilla', why: () => this.host.gpsProblem(),
       on: () => {
@@ -637,16 +640,22 @@ export class Panels {
     });
     const tips = this.host.tips;
     const maps = desk ? [this.tile({ key: 'start:map', icon: '🗺️👆', cls: 'small', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [];
+    const play = (v: PlayMode, icon: string, tip: string) => this.tile({ key: `play:${v}`, icon, cls: 'small', tip: () => tip, active: () => cfg.play === v, on: set(() => { cfg.play = v; }) });
+    const best = loadRecord();
     this.open('setup', ...this.tabs([
       {
-        id: 'who', icon: () => '⚔️', tip: 'Valtakunnat: sinä ja vastustajat', rows: [
-          row('👑', 'Sinun valtakuntasi ja vastustajien määrä', tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me'),
-            h('span', { class: 'cv-gap' }), ...this.countTiles(cfg.rivals.length, 1, 3, setCount)),
-          this.rivalRow(cfg.rivals),
+        id: 'who', icon: () => (waves ? '🐉' : '⚔️'), tip: 'Pelimuoto ja valtakunnat', rows: [
+          row('👑', 'Sinun valtakuntasi, pelimuoto ja vastustajien määrä', tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me'),
+            h('span', { class: 'cv-gap' }),
+            play('war', '⚔️', 'Valtakuntien sota: voita vastustajat'),
+            play('waves', '🐉', 'Loputtomat aallot: yksin yhä pahempia hirviöitä vastaan. Kuinka pitkälle pääset?'),
+            ...(waves ? [] : [h('span', { class: 'cv-gap' }), ...this.countTiles(cfg.rivals.length, 1, 3, setCount)])),
+          waves ? h('div', { class: 'cv-win-info' }, h('b', {}, 'Loputtomat aallot'), `: hirviöitä tulee portaaleista yhä enemmän, ja mukana on lohikäärmeitä. Peli päättyy, kun linna tai komentaja kaatuu.${best ? ` Ennätys: aalto ${best.wave}.` : ''}`)
+            : this.rivalRow(cfg.rivals),
         ],
       },
       { id: 'scenario', icon: () => SCENARIO_ICONS[cfg.scenario], tip: 'Skenaario: kohteet, joista kilpaillaan', rows: [this.scenarioRow(cfg)] },
-      this.goalPage(cfg),
+      ...(waves ? [] : [this.goalPage(cfg)]),
       {
         id: 'rules', icon: () => '⚙️', tip: 'Säännöt: näkyvyys, käskyt ja hevonen', rows: [
           row('🌫️', 'Näkyvyys: viholliset näkyvät vain omien joukkojen, rakennusten ja komentajan lähellä', tips,
@@ -665,11 +674,11 @@ export class Panels {
             own('here', '📍', 'Tähän, missä komentaja seisoo'),
             own('map', '👆', desk ? 'Napauta karttaa: linnan paikka mistä tahansa alueelta' : 'Napauta karttaa: linnan paikka käskyn kantaman sisältä'),
             own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
-          row('🤖', 'Bottien linnat', tips,
+          ...(waves ? [] : [row('🤖', 'Bottien linnat', tips,
             bot('far', '⚖️', 'Kauas, tasaisesti alueen reunoille'),
             bot('random', '🎲', 'Arvotut paikat'),
             bot('together', '🤝', 'Samasta paikasta: lähelle sinun linnaasi'),
-            bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille')),
+            bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille'))]),
         ],
       },
     ], ...maps, found));
@@ -765,9 +774,10 @@ export class Panels {
       this.host.tips.attach(tr, () => `${f.name} (${RACES[f.race].name}${f.style ? `, ${BOT_STYLES[f.style as BotStyle]?.name ?? f.style}` : ''})`);
       table.append(tr);
     }
+    const wave = s.waves && !bots ? { wave: s.waves.n, time: Math.floor(s.time) } : null, isNew = !!wave && wave.wave > 0 && saveRecord(wave);
     const again = this.tile({ key: 'again', icon: '🔁', cls: 'go', tip: () => (bots ? 'Uusi ottelu samoilla asetuksilla' : 'Uusi peli samalla alueella'), on: () => (bots ? this.host.botAgain() : this.host.restart()) });
     const buttons = [again];
     if (bots) buttons.push(this.tile({ key: 'bots:setup', icon: '⚙️', tip: () => 'Asetukset', on: () => this.host.restart() }));
-    this.open('end', top, sub, table, h('div', { class: 'cv-tiles wide' }, ...buttons));
+    this.open('end', top, sub, wave ? waveResult(g, loadRecord(), isNew) : table, h('div', { class: 'cv-tiles wide' }, ...buttons));
   }
 }

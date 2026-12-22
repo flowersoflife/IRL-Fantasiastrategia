@@ -309,7 +309,7 @@ export class FxLayer extends L.Layer {
       const px = this.sx(x, y), py = this.sy(x, y);
       return px > -m && py > -m && px < this.w + m && py < this.hgt + m;
     };
-    if (e.kind === 'elim' || e.kind === 'spell') {
+    if (e.kind === 'elim' || e.kind === 'spell' || e.kind === 'gate' || e.kind === 'roar') {
       const r = (e.r ?? 40) * this.ppm + m;
       const px = this.sx(e.x, e.y), py = this.sy(e.x, e.y);
       return px > -r && py > -r && px < this.w + r && py < this.hgt + r;
@@ -394,6 +394,8 @@ export class FxLayer extends L.Layer {
       case 'treasure': return this.treasure(e, t);
       case 'elim': return this.elim(e, t);
       case 'horn': return this.horn(e, t);
+      case 'gate': return this.gate(e, t);
+      case 'roar': return this.roar(e, t);
     }
   }
 
@@ -719,6 +721,25 @@ export class FxLayer extends L.Layer {
   private horn(e: Fx, t: number): void {
     const col = e.color ?? '#ffffff';
     for (let i = 0; i < 3; i++) this.ring(t + i * 0.28, 1.2, e.x, e.y, col, 2, 16, 0.55, 0.5);
+  }
+
+  /** Portaali repeää auki: violetti välähdys ja pyörre. */
+  private gate(e: Fx, t: number): void {
+    const r = Math.max(10, e.r ?? 18), M = (p: Particle) => { p.sc = r; p.mn = 30; return p; };
+    M(this.glow(t, 0.6, e.x, e.y, PURPLE, 0.4)).grow = 1.4;
+    M(this.ring(t, 0.9, e.x, e.y, PURPLE, 0.2, 1.6, 0.1));
+    for (let i = 0; i < 10; i++) {
+      const p = M(this.add(SWIRL, t + R(0, 0.3), R(1.2, 1.8), e.x, e.y));
+      p.size = R(0.6, 1); p.rot = (i / 10) * TAU; p.spin = R(3, 5); p.w = R(0.14, 0.22); p.col = i % 2 ? PURPLE : '#e9b6ff'; p.a = 0.85;
+    }
+  }
+
+  /** Pomon karjaisu: paineaaltoja, joita ei voi olla huomaamatta. */
+  private roar(e: Fx, t: number): void {
+    const r = Math.max(20, e.r ?? 40), M = (p: Particle) => { p.sc = r; p.mn = 60; return p; };
+    M(this.glow(t, 0.5, e.x, e.y, e.color ?? PURPLE, 0.4)).grow = 1.2;
+    for (let i = 0; i < 4; i++) M(this.ring(t + i * 0.22, 1.1, e.x, e.y, i % 2 ? '#ffffff' : FLAME, 0.15, 1.7, 0.07, 0.8));
+    this.puff(t, this.detail(8), e.x, e.y, SMOKE_DARK, 0.25, 0.4, 1.8, r, 60);
   }
 
   // ---------- Piirto ----------

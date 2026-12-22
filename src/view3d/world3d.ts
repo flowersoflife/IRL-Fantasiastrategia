@@ -21,10 +21,11 @@ import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type
 import { PLACES, placeState, shownPlaces, type Place } from '../campaign/places';
 import { SITES } from '../campaign/scenario';
 import { OBELISK_HEIGHT, obeliskModel, type ObeliskModel } from './obelisk';
-import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
+import { BOSS_SIZE, drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
 import { CELL, T, type Grid } from '../campaign/terrain';
 import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
 import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
+import { WAVE_COLOR } from '../campaign/waves';
 import type { Dem } from '../map/dem';
 import type { Tree } from '../map/trees';
 import { housesMeshes, type House } from './houses';
@@ -136,6 +137,8 @@ const HALLS: Partial<Record<BuildingType, { name: ModelName; h: number }>> = {
   village: { name: 'hall1', h: 14 }, hall: { name: 'hall2', h: 17 }, capitol: { name: 'hall3', h: 22 },
 };
 interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null; tower?: ObeliskModel }
+/** Aallon portaali: pystyssä oleva pyörre, valopylväs ja rengas maassa. */
+interface GateView { group: THREE.Group; swirls: THREE.Object3D[]; born: number }
 interface Effect { update(t: number): boolean; obj: THREE.Object3D }
 
 /** Instanssiosa: yksi InstancedMesh, jonka paikat täytetään joka kuvassa. */
@@ -813,7 +816,7 @@ export class World3D {
       tint.set(TINT[kind] ?? '#ffffff');
       const slots = this.slots(sp.formation, count), gap = SPACING * look.spacing * near;
       const F = { x: Math.cos(s.hd), y: Math.sin(s.hd) }, R = { x: Math.sin(s.hd), y: -Math.cos(s.hd) };
-      const size = FIG * look.size * (EXTRA[kind] ?? 1) * near, lift = FLY_HEIGHT[kind] ?? 0;
+      const size = FIG * look.size * (EXTRA[kind] ?? 1) * near * (sp.boss !== undefined ? BOSS_SIZE : 1), lift = FLY_HEIGHT[kind] ?? 0;
       q.setFromAxisAngle(up, s.hd);
       // Valmis malli, jos se on latautunut. Tarkkuus kameran etäisyyden mukaan; puhelimella aina kevyempi.
       const um = UNIT_MODEL[kind], mdl = um ? model(um.name) : null;
@@ -863,7 +866,8 @@ export class World3D {
         }
       }
       // Joukot erottuvat kuvakkeina aina, paitsi aivan läheltä katsottuna; komentaja aina.
-      const wantIcon = this.ar ? away > 12 : showIcons || boss;
+      const wantIcon = this.ar ? away > 12 : showIcons || boss || sp.boss !== undefined;
+      const life = sp.boss === undefined ? -1 : Math.ceil(sp.boss * 16);
       let icon = this.far.get(id);
       if (wantIcon) {
         if (!icon) {
@@ -873,8 +877,10 @@ export class World3D {
           this.far.set(id, icon);
           this.pieces.add(icon);
         }
-        const sz = (boss ? 0.055 : 0.032) * (small ? 0.8 : 1);
-        icon.scale.set(sz, sz, 1);
+        // Aallon pomo: iso merkki, jonka alla on kuntopalkki.
+        if (life >= 0) icon.material = this.spriteMat(`boss|${sp.icon}|${life}`, () => buildingLabel(null, sp.icon, WAVE_COLOR, false, life / 16, life / 16, 0));
+        const sz = (life >= 0 ? 0.075 : boss ? 0.055 : 0.032) * (small ? 0.8 : 1);
+        icon.scale.set(sz, life >= 0 ? sz * 1.25 : sz, 1);
         // Kuvake puiden latvojen yläpuolelle, ettei se näytä uppoavan metsään.
         // Linnassaan oleva komentaja näkyy linnan huipulla, jotta merkki ei peitä linnaa.
         const home = boss ? [...this.buildings.values()].find((v) => v.type === 'castle' && Math.hypot(v.group.position.x - s.x, -v.group.position.z - s.y) < 24) : null;
@@ -966,6 +972,7 @@ export class World3D {
       this.puff({ x: v.group.position.x, y: -v.group.position.z }, '#7d6b58', 14);
     }
     for (const site of s.sites) this.site(g, site);
+    this.syncGates(s.waves?.gates ?? []);
     const near = shownPlaces(g, o.fid), ids = new Set(near.map((p) => p.id));
     for (const [id, v] of this.places) if (!ids.has(id)) this.dropPlace(id, v.label);
     for (const p of near) this.place(g, p, o.fid);
@@ -973,6 +980,42 @@ export class World3D {
     this.syncFlags(o.fid !== null ? g.f(o.fid).orders : null);
     const f = o.fid !== null ? g.f(o.fid) : null;
     this.syncGoal(f && !f.commander.down ? o.goal ?? null : null, f?.commander ?? null, f?.color ?? '#ffd91a', o.route);
+  }
+
+  private readonly gates = new Map<number, GateView>();
+
+  /** Aaltojen portaalit: uusi repeää auki, tyhjentynyt katoaa. */
+  private syncGates(list: { id: number; x: number; y: number }[]): void {
+    for (const q of list) {
+      if (this.gates.has(q.id)) continue;
+      const group = new THREE.Group(), swirls: THREE.Object3D[] = [];
+      const lit = (color: string, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(11, 1.1, 8, 40), new THREE.MeshBasicMaterial({ color: '#4a0d63' }));
+      const face = new THREE.Mesh(new THREE.CircleGeometry(10.6, 40), new THREE.MeshBasicMaterial({ color: '#1b0526', transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+      group.add(rim, face);
+      // Pyörre: kaaria sisäkkäin, eri nopeuksilla.
+      for (let k = 0; k < 4; k++) {
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(9.4 - k * 2.2, 0.55, 6, 28, Math.PI * (1.5 - k * 0.15)), lit(k % 2 ? '#f0a8ff' : '#b13cf0', 0.9));
+        arc.position.z = 0.3;
+        group.add(arc);
+        swirls.push(arc);
+      }
+      for (const m of group.children) m.position.y = 11;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(3, 9, 150, 16, 1, true).translate(0, 75, 0), lit('#a21caf', 0.22));
+      const pool = new THREE.Mesh(new THREE.RingGeometry(9, 15, 40).rotateX(-Math.PI / 2).translate(0, 0.6, 0), lit('#d946ef', 0.7));
+      group.add(beam, pool);
+      group.position.set(q.x, this.heightAt(q.x, q.y), -q.y);
+      this.clearPlants(q.x, -q.y, 13);
+      this.pieces.add(group);
+      this.gates.set(q.id, { group, swirls, born: performance.now() });
+    }
+    for (const [id, v] of this.gates) if (!list.some((q) => q.id === id)) this.dropGate(id, v);
+  }
+
+  private dropGate(id: number, v: GateView): void {
+    this.pieces.remove(v.group);
+    disposeDeep(v.group);
+    this.gates.delete(id);
   }
 
   /** Kylä, kaupungintalo ja pääkaupunki Kingdoms of Magicin kaupungintalomalleina (katot valtakunnan värissä). */
@@ -1280,6 +1323,7 @@ export class World3D {
   clearPieces(): void {
     for (const v of this.buildings.values()) { this.pieces.remove(v.group, v.label); (v.label.material as THREE.SpriteMaterial).map?.dispose(); }
     for (const v of this.sites.values()) { this.pieces.remove(v.group, v.label); (v.label.material as THREE.SpriteMaterial).map?.dispose(); disposeDeep(v.group); }
+    for (const [id, v] of this.gates) this.dropGate(id, v);
     for (const f of this.flags.values()) this.pieces.remove(f);
     for (const f of this.far.values()) this.pieces.remove(f);
     for (const r of [...this.rings.children]) { this.rings.remove(r); disposeDeep(r); }
@@ -1316,6 +1360,7 @@ export class World3D {
       else if (e.kind === 'die') this.puff(e, '#6e655b', 8);
       else if (e.kind === 'spell') this.spellFx(e);
       else if (e.kind === 'build') this.puff(e, '#b9a27f', 10);
+      else if (e.kind === 'gate' || e.kind === 'roar' || (e.kind === 'elim' && e.side < 0)) this.shock(e);
       else if (e.kind === 'capture' || e.kind === 'level' || e.kind === 'treasure') this.flash(e, e.color ?? '#ffe066', 9);
     }
     if (this.effects.length > 400) for (const fx of this.effects.splice(0, this.effects.length - 400)) { this.fxGroup.remove(fx.obj); }
@@ -1327,20 +1372,48 @@ export class World3D {
     const color = e.weapon === 'fire' ? '#ff7a1a' : magic ? e.color ?? '#c77dff' : boulder ? '#77736d' : '#3b2f22';
     const geo = boulder ? SPHERE : magic ? SPHERE : ARROW;
     const obj = new THREE.Mesh(geo, magic ? this.basic(color) : this.lambert(color));
-    obj.scale.setScalar(boulder ? 1.1 : magic ? 0.9 : 1);
+    const air = e.flyer ? (FLY_HEIGHT[e.flyer] ?? 0) : 0, big = e.flyer === 'dragon' || e.flyer === 'drake';
+    obj.scale.setScalar(boulder ? 1.1 : big ? 2.6 : magic ? 0.9 : 1);
     const arc = boulder ? dist * 0.35 : magic ? dist * 0.05 : dist * 0.16;
-    const y0 = this.heightAt(from.x, from.y) + 3, y1 = this.heightAt(e.x, e.y) + 1.5, t0 = performance.now();
+    const y0 = this.heightAt(from.x, from.y) + 3 + air, y1 = this.heightAt(e.x, e.y) + 1.5, t0 = performance.now();
     const prev = new THREE.Vector3();
     this.fxGroup.add(obj);
     this.effects.push({
       obj,
       update: (t) => {
         const k = (t - t0) / dur;
-        if (k >= 1) { if (boulder) this.puff(e, '#8a7a66', 9); else if (magic) this.flash(e, color, 4); return false; }
+        if (k >= 1) { if (boulder) this.puff(e, '#8a7a66', 9); else if (magic) this.flash(e, color, big ? 12 : 4); return false; }
         prev.copy(obj.position);
         const x = from.x + (e.x - from.x) * k, y = from.y + (e.y - from.y) * k;
         obj.position.set(x, y0 + (y1 - y0) * k + Math.sin(k * Math.PI) * arc, -y);
         if (!boulder && !magic && k > 0) obj.lookAt(prev.negate().add(obj.position).add(obj.position));
+        return true;
+      },
+    });
+  }
+
+  /** Paineaalto maassa: portaali aukeaa, pomo karjaisee tai kaatuu. */
+  private shock(e: Fx): void {
+    const r = e.r ?? 30;
+    this.flash(e, e.color ?? '#d946ef', r * 1.4);
+    for (let i = 0; i < (e.kind === 'gate' ? 1 : 3); i++) this.wave(e, i % 2 ? '#ffffff' : e.color ?? '#d946ef', r * 2, i * 220);
+    if (e.kind !== 'gate') this.puff(e, '#3a2a40', r);
+  }
+
+  private wave(p: Vec2, color: string, r: number, delay: number): void {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    ring.position.set(p.x, this.heightAt(p.x, p.y) + 2, -p.y);
+    ring.visible = false;
+    const t0 = performance.now() + delay;
+    this.fxGroup.add(ring);
+    this.effects.push({
+      obj: ring,
+      update: (t) => {
+        const k = (t - t0) / 1000;
+        if (k >= 1) { disposeDeep(ring); return false; }
+        ring.visible = k >= 0;
+        ring.scale.setScalar(Math.max(0.1, r * k));
+        (ring.material as THREE.MeshBasicMaterial).opacity = Math.min(1, 1 - k);
         return true;
       },
     });
@@ -1498,6 +1571,11 @@ export class World3D {
     });
     this.effects = alive.concat(this.effects);
     for (const v of this.sites.values()) if (v.spin && v.spin.visible) v.spin.rotation.y = now / 1400;
+    for (const v of this.gates.values()) {   // portaali katsoo kameraan ja kasvaa auki
+      v.group.rotation.y = Math.atan2(this.camera.position.x - v.group.position.x, this.camera.position.z - v.group.position.z);
+      v.group.scale.setScalar(Math.min(1, 0.05 + (now - v.born) / 1200));
+      v.swirls.forEach((m, k) => { m.rotation.z = (now / 900) * (k % 2 ? -1.6 : 1) * (1 + k * 0.4); });
+    }
     // Varjokamera seuraa katsottua kohtaa, jotta varjot pysyvät tarkkoina lähellä.
     const t = this.controls.target;
     if (this.ar) {
@@ -1782,7 +1860,7 @@ function medal(ctx: CanvasRenderingContext2D, y: number, color: string, fill = '
   ctx.stroke();
 }
 
-function buildingLabel(art: IconName, icon: string, color: string, wip: boolean, prog: number, bar: number, lvl: number): HTMLCanvasElement {
+function buildingLabel(art: IconName | null, icon: string, color: string, wip: boolean, prog: number, bar: number, lvl: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = 96; c.height = 120;
   const ctx = c.getContext('2d')!;

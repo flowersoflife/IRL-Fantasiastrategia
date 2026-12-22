@@ -107,6 +107,8 @@ export function soundOf(e: Fx): string | null {
     case 'treasure': return 'chime';
     case 'elim': return 'gong';
     case 'horn': return 'horn';
+    case 'gate': return 'warhorn';
+    case 'roar': return 'roar';
   }
   return null;
 }
@@ -115,17 +117,17 @@ export function soundOf(e: Fx): string | null {
 const DUR: Record<string, number> = {
   clash: 0.3, tink: 0.15, thwack: 0.12, thud: 0.4, death: 0.6, collapse: 1.4, bow: 0.3, crossbow: 0.2, catapult: 1.6,
   zap: 0.25, firebolt: 0.5, buzz: 0.25, fireball: 1.3, lightning: 1.3, ice: 0.8, stone: 0.8, haste: 0.5, heal: 0.9,
-  summon: 1.2, storm: 1.8, flames: 0.7, spell: 0.6, hammer: 0.6, levelup: 0.9, capture: 1.1, chime: 1, gong: 3.2, horn: 1.4,
+  summon: 1.2, storm: 1.8, flames: 0.7, spell: 0.6, hammer: 0.6, levelup: 0.9, capture: 1.1, chime: 1, gong: 3.2, horn: 1.4, warhorn: 2.6, roar: 2.4,
 };
 /** Harvinaiset, tärkeät äänet: ohittavat kokonaisrajan. */
-const IMPORTANT = new Set(['levelup', 'capture', 'chime', 'gong', 'horn', 'fireball', 'lightning', 'summon', 'storm', 'collapse']);
+const IMPORTANT = new Set(['levelup', 'capture', 'chime', 'gong', 'horn', 'fireball', 'lightning', 'summon', 'storm', 'collapse', 'warhorn', 'roar']);
 /** Kuuluvat koko kartalle hiljaisempina, vaikka olisivat kaukana. */
-const MIN_GAIN: Record<string, number> = { gong: 0.55, horn: 0.2, capture: 0.12, levelup: 0.12 };
+const MIN_GAIN: Record<string, number> = { gong: 0.55, warhorn: 0.6, roar: 0.75, horn: 0.2, capture: 0.12, levelup: 0.12 };
 /** Äänen perusvoimakkuus (tasapainotettu: osumia on paljon, ne ovat hiljaisempia). */
 const VOL: Record<string, number> = {
   clash: 0.6, tink: 0.55, thwack: 0.6, thud: 0.7, death: 0.8, collapse: 0.8, bow: 0.6, crossbow: 0.55, catapult: 0.6,
   zap: 0.6, firebolt: 0.6, buzz: 0.45, fireball: 0.8, lightning: 0.75, ice: 0.55, stone: 0.55, haste: 0.7, heal: 0.4,
-  summon: 0.55, storm: 0.6, flames: 0.45, spell: 0.4, hammer: 0.5, levelup: 0.55, capture: 0.55, chime: 0.45, gong: 0.8, horn: 0.6,
+  summon: 0.55, storm: 0.6, flames: 0.45, spell: 0.4, hammer: 0.5, levelup: 0.55, capture: 0.55, chime: 0.45, gong: 0.8, horn: 0.6, warhorn: 0.6, roar: 1,
 };
 
 /**
@@ -651,6 +653,25 @@ export class Sfx {
         this.brass(b, 147, t, 1.1, 0.7, 0.92);
         this.brass(b, 220, t + 0.02, 1.05, 0.25, 0.92);
         break;
+      case 'warhorn':
+        // Aalto lähestyy: kaksi hyvin matalaa toitotusta ja rummut.
+        this.brass(b, 73, t, 0.9, 0.8, 0.9);
+        this.brass(b, 110, t + 0.02, 0.85, 0.3, 0.9);
+        this.brass(b, 87, t + 1.15, 1.2, 0.8, 0.9);
+        this.brass(b, 131, t + 1.17, 1.15, 0.3, 0.9);
+        for (let i = 0; i < 6; i++) this.tone(b, 'sine', 80, 38, t + i * 0.38, 0.004, 0.28, 0.7);
+        break;
+      case 'roar': {
+        // Lohikäärmeen karjaisu: matala murina, joka nousee ja särkyy, ja ilman kohina päälle.
+        const lo = this.tone(b, 'sawtooth', 62, 38, t, 0.18, 1.9, 0.55, 1.9);
+        this.lfo(lo.frequency, b, 23, 14, t, 2.1);
+        const mid = this.tone(b, 'sawtooth', 190, 70, t + 0.08, 0.22, 1.5, 0.3, 1.5);
+        this.lfo(mid.frequency, b, 31, 45, t, 1.8);
+        const f = this.noiseBurst(b, 'bandpass', 900, 260, 1.4, t, 0.25, 1.7, 0.9);
+        this.lfo(f.frequency, b, 27, 220, t, 1.9);
+        this.noiseBurst(b, 'lowpass', 260, 80, 1, t, 0.1, 2, 0.8);
+        break;
+      }
     }
   }
 
