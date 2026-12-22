@@ -11,6 +11,8 @@
 //
 // Koordinaatit: pelin x = itä, y = pohjoinen (metriä alueen keskeltä). Three.js: X = itä, Y = ylös, Z = etelä.
 
+import { drawIcon, type IconName } from '../ui/icons';
+import { BUILDING_ICON } from '../campaign/art';
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -830,7 +832,7 @@ export class World3D {
         v.group.position.y = this.heightAt(b.x, b.y) - v.height * (1 - v.up);
         const mat = v.label.material as THREE.SpriteMaterial;
         mat.map?.dispose();
-        mat.map = new THREE.CanvasTexture(buildingLabel(d.icon, color, wip, prog, hp < 0.995 || wip ? prog : -1, lvl));
+        mat.map = new THREE.CanvasTexture(buildingLabel(BUILDING_ICON[b.type], d.icon, color, wip, prog, hp < 0.995 || wip ? prog : -1, lvl));
         mat.map.colorSpace = THREE.SRGBColorSpace;
         mat.needsUpdate = true;
         const sz = b.type === 'castle' ? 0.044 : 0.034;
@@ -1535,8 +1537,8 @@ function emojiCanvas(icon: string): HTMLCanvasElement {
   const ctx = c.getContext('2d')!;
   ctx.font = `72px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText(icon, 48, 84);
+  ctx.textBaseline = 'middle';
+  drawIcon(ctx, icon, 48, 50, 90);
   return c;
 }
 
@@ -1562,7 +1564,7 @@ function goalCanvas(color: string): HTMLCanvasElement {
   ctx.font = `40px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('👑', 48, 43);
+  drawIcon(ctx, '👑', 48, 42, 50);
   return c;
 }
 
@@ -1575,7 +1577,7 @@ function iconCanvas(icon: string, color: string, big: boolean): HTMLCanvasElemen
   ctx.font = `48px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(icon, 48, 50);
+  drawIcon(ctx, icon, 48, 48, 60);
   return c;
 }
 
@@ -1593,7 +1595,7 @@ function medal(ctx: CanvasRenderingContext2D, y: number, color: string, fill = '
   ctx.stroke();
 }
 
-function buildingLabel(icon: string, color: string, wip: boolean, prog: number, bar: number, lvl: number): HTMLCanvasElement {
+function buildingLabel(art: IconName, icon: string, color: string, wip: boolean, prog: number, bar: number, lvl: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = 96; c.height = 120;
   const ctx = c.getContext('2d')!;
@@ -1601,7 +1603,7 @@ function buildingLabel(icon: string, color: string, wip: boolean, prog: number, 
   ctx.font = `44px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(icon, 48, 51);
+  drawIcon(ctx, icon, 48, 48, 62, art);
   if (lvl > 1) {
     ctx.beginPath();
     ctx.arc(80, 14, 13, 0, Math.PI * 2);
@@ -1630,7 +1632,7 @@ function placeLabel(icon: string, color: string, share: number): HTMLCanvasEleme
   x.textAlign = 'center';
   x.textBaseline = 'middle';
   x.fillStyle = '#2e1c12';
-  x.fillText(icon, 48, 51);
+  drawIcon(x, icon, 48, 48, 60);
   return c;
 }
 
@@ -1642,7 +1644,7 @@ function siteLabel(icon: string, extra: string, taken?: boolean): HTMLCanvasElem
   ctx.font = `60px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(icon, 48, 48);
+  drawIcon(ctx, icon, 48, 48, 72);
   if (extra) {
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
     ctx.beginPath();

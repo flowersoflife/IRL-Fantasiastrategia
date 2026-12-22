@@ -64,6 +64,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
   background: radial-gradient(ellipse at center, rgba(40,20,6,0) 58%, rgba(40,20,6,.42) 100%);
 }
 
+/* 3D-kuvakkeet (src/ui/icons.ts). Emoji on elementin tekstinä piilossa. */
+.ico { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.32em; background: url('./assets/icons.webp') 0 0 / 1000% 1000%; overflow: hidden; white-space: nowrap; text-indent: 200%; font-style: normal; line-height: 1; }
+
 /* ===================== Strategiapeli (campaignView): symbolit ensin ===================== */
 .terrain { image-rendering: pixelated; pointer-events: none; }
 .cv-root, .lib { --ink: #ffe9b8; --panel: rgba(43, 27, 15, .95); --edge: #b98a3c; --mute: #d9c69c; --miss: #ff7b6b; }
@@ -154,8 +157,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-tile .nm { display: none; }
 .cv-names .cv-tile .nm { display: block; font-size: 10px; line-height: 1.1; max-width: 78px; margin-top: 2px; color: var(--ink); opacity: .9; white-space: normal; overflow-wrap: break-word; hyphens: auto; }
 .cv-names .cv-tile { min-height: 62px; }
+.cv-names .cv-tile .lock { inset: 24px 0 auto; }
 .cv-row { display: flex; align-items: center; gap: 5px; }
-.cv-label { flex: none; width: 22px; text-align: center; font-size: 15px; opacity: .85; }
+.cv-label { flex: none; width: 22px; text-align: center; font-size: 17px; opacity: .85; }
 .cv-tiles { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .cv-tiles::-webkit-scrollbar { display: none; }
 .cv-tiles > * { flex: none; }
@@ -176,6 +180,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-tile { position: relative; min-width: 50px; min-height: 48px; padding: 3px 3px 2px; border: 1px solid rgba(185, 138, 60, .55); border-radius: 10px;
   background: rgba(255, 240, 200, .08); color: var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; overflow: hidden; }
 .cv-tile .ic { font-size: 22px; line-height: 1.05; }
+.cv-tile .ic > .ico { width: 34px; height: 34px; vertical-align: middle; margin: -1px 0; filter: drop-shadow(0 1px 1px rgba(0,0,0,.55)); }
+.cv-tile.small .ic > .ico { width: 30px; height: 30px; }
+.cv-tile.txt .ic > .ico { width: 1.3em; height: 1.3em; margin: 0; }
 .cv-tile.small { min-width: 44px; min-height: 44px; }
 .cv-tile.small .ic { font-size: 20px; }
 .cv-tile.txt { padding: 0 6px; }
@@ -184,7 +191,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-tile.on { background: rgba(185, 138, 60, .55); border-color: #ffe9b8; box-shadow: 0 0 0 1px #ffe9b8 inset; }
 .cv-tile.off .ic { opacity: .55; }
 .cv-tile.dim { opacity: .45; }
-.cv-tile.locked .ic { filter: grayscale(1); opacity: .35; }
+.cv-tile.locked .ic { filter: grayscale(.75); opacity: .6; }
 .cv-tile.locked .cv-sub { visibility: hidden; }
 .cv-tile.done { background: rgba(67, 209, 92, .16); }
 .cv-tile.go { flex: none; background: #2f6b45; border-color: #7fdc9a; min-width: 60px; min-height: 44px; }
@@ -196,7 +203,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-cost { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 3px; max-width: 64px; }
 .cv-cost b { font-weight: 600; }
 .cv-cost b.miss { color: var(--miss); }
-.cv-tile .lock { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
+.cv-tile .lock { position: absolute; inset: auto 0 1px; display: flex; justify-content: center; align-items: center; gap: 1px; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
 .cv-tile .lock:empty { display: none; }
 .cv-tile .badge { position: absolute; top: 1px; right: 3px; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 0 2px #000; }
 .cv-tile .badge:empty { display: none; }

@@ -2,6 +2,8 @@
 // pelin asetukset (yksinpeli ja bottiottelu) sekä loppuruutu. Kaikki napit ovat kuvakkeita;
 // suomenkielinen nimi ja selitys tulevat vihjeenä pitkällä painalluksella.
 import { h } from '../ui/dom';
+import { iconEl, rich, setText } from '../ui/icons';
+import { BUILDING_ICON, FORMATION_ICON, GROUP_ICON, SPELL_ICON, unitIcon, UPGRADE_ICON } from './art';
 import type { AreaShape } from '../core/gameArea';
 import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
 import {
@@ -31,7 +33,7 @@ export type Pick =
 
 export const SCENARIO_ICONS: Record<ScenarioId, string> = { mixed: '🗺️', goldrush: '💰', manawell: '🔮', treasure: '💎' };
 const SCENARIO_IDS = Object.keys(SCENARIOS) as ScenarioId[];
-const COUNT_ICONS = ['0️⃣', '1️⃣', '2️⃣', '3️⃣', '4️⃣'];
+
 const MEDALS = ['', '🥇', '🥈', '🥉', '4️⃣', '5️⃣'];
 const ORDER_INFO: Record<'guard' | 'home' | 'attack' | 'move', [string, string]> = {
   guard: ['🚩', 'Seuratkaa minua: joukot suojaavat komentajaa'],
@@ -176,7 +178,7 @@ export class Panels {
   // ---------- Viestit ----------
 
   message(icon: string, ...buttons: HTMLElement[]): void {
-    this.open('msg', h('div', { class: 'cv-msg' }, icon), ...(buttons.length ? [h('div', { class: 'cv-tiles wide' }, ...buttons)] : []));
+    this.open('msg', h('div', { class: 'cv-msg' }, ...rich(icon)), ...(buttons.length ? [h('div', { class: 'cv-tiles wide' }, ...buttons)] : []));
   }
 
   loading(): void {
@@ -222,7 +224,7 @@ export class Panels {
     const tiles = BUILD_MENU.map((type) => {
       const d = BUILDINGS[type];
       return this.tile({
-        key: `b:${type}`, icon: d.icon, cost: d.cost, have: this.have,
+        key: `b:${type}`, icon: d.icon, art: BUILDING_ICON[type], cost: d.cost, have: this.have,
         tip: () => `${d.name}\n${d.info}${type === 'village' ? `\n🚶 ${RULES.villageAt} m` : ''}`,
         why: () => this.menuWhy(type),
         badge: () => { const n = this.count(type); return n ? String(n) : ''; },
@@ -237,7 +239,8 @@ export class Panels {
     this.start();
     const icon = p.kind === 'build' ? BUILDINGS[p.type].icon : p.kind === 'spell' ? SPELLS[p.id].icon : p.kind === 'move' ? '📍'
       : p.kind === 'botspot' ? `🤖${p.spots.length + 1}/${p.cfg.rivals.length}` : '🏰';
-    const items: HTMLElement[] = [h('span', { class: 'cv-pick-ic' }, icon), h('span', { class: 'cv-pick-hint' }, '👆🗺️')];
+    const art = p.kind === 'build' ? BUILDING_ICON[p.type] : p.kind === 'spell' ? SPELL_ICON[p.id] : null;
+    const items: HTMLElement[] = [h('span', { class: 'cv-pick-ic' }, ...rich(icon, art)), h('span', { class: 'cv-pick-hint' }, ...rich('👆🗺️'))];
     if (p.kind === 'build') {
       items.push(this.tile({ key: 'here', icon: '🧍📍', tip: () => 'Rakenna tähän, missä seisot', why: () => this.host.gpsProblem(), on: () => this.host.placeHere(p.type) }));
     }
@@ -273,7 +276,7 @@ export class Panels {
     const present = () => GROUP_IDS.filter((x) => this.groupCount(x) > 0 || this.host.selected === x).join(',');
     const shown = present();
     const groups = (['all', ...GROUP_IDS.filter((x) => shown.split(',').includes(x))] as const).map((gid) => this.tile({
-      key: `g:${gid}`, icon: gid === 'all' ? '👥' : GROUPS[gid].icon, cls: 'small',
+      key: `g:${gid}`, icon: gid === 'all' ? '👥' : GROUPS[gid].icon, art: gid === 'all' ? 'army' : GROUP_ICON[gid], cls: 'small',
       tip: () => `${gid === 'all' ? 'Kaikki joukot' : GROUPS[gid].name}: ${this.groupCount(gid)}${this.late(gid) ? `\n📯 ${this.late(gid)} ei ole vielä saanut uutta käskyä` : ''}`,
       badge: () => `${this.groupCount(gid)}${this.late(gid) ? ` 📯${this.late(gid)}` : ''}`,
       active: () => this.host.selected === gid,
@@ -305,7 +308,7 @@ export class Panels {
     const forms = FORMATION_IDS.filter((id) => sel === 'all' || FORMATIONS[id].groups.includes(sel)).map((id) => {
       const d = FORMATIONS[id];
       return this.tile({
-        key: `f:${id}`, icon: d.icon,
+        key: `f:${id}`, icon: d.icon, art: FORMATION_ICON[id],
         tip: () => `${d.name}\n${d.info}\n💨 ×${d.speed}`,
         why: () => this.formationWhy(id),
         active: () => this.formationActive(id),
@@ -344,7 +347,7 @@ export class Panels {
       const d = SPELLS[id];
       const full = () => d.cooldown * (g.has(this.fid, 'circle') ? 0.75 : 1);
       return this.tile({
-        key: `s:${id}`, icon: d.icon, cost: { mana: d.mana }, have: this.have,
+        key: `s:${id}`, icon: d.icon, art: SPELL_ICON[id], cost: { mana: d.mana }, have: this.have,
         tip: () => `${d.name} (${d.school})\n${d.info}\n⏳${d.cooldown} s${d.range ? ` · 📏${g.spellRange(this.fid, id)} m` : ''}${d.radius ? ` · ⭕${d.radius} m` : ''}`,
         why: () => g.whyNotCast(this.fid, id),
         ring: () => Math.min(1, (g.f(this.fid).spellCd[id] ?? 0) / full()),
@@ -392,7 +395,7 @@ export class Panels {
     const ups = UPGRADE_IDS.map((id) => {
       const d = UPGRADES[id];
       return this.tile({
-        key: `u:${id}`, icon: d.icon, cost: d.cost, have: this.have, tip: () => `${d.name}\n${d.info}`,
+        key: `u:${id}`, icon: d.icon, art: UPGRADE_ICON[id], cost: d.cost, have: this.have, tip: () => `${d.name}\n${d.info}`,
         why: () => g.whyNotUpgradeTroops(this.fid, id), on: () => this.report(g.upgradeTroops(this.fid, id)),
       });
     });
@@ -406,7 +409,7 @@ export class Panels {
   private upgradeTile(b: Building): HTMLElement {
     const d = BUILDINGS[b.type];
     return this.tile({
-      key: `up:${b.id}`, icon: d.icon, cost: d.up, have: this.have, badge: () => (b.lvl >= 2 ? '2' : '1→2'),
+      key: `up:${b.id}`, icon: d.icon, art: BUILDING_ICON[b.type], cost: d.up, have: this.have, badge: () => (b.lvl >= 2 ? '2' : '1→2'),
       tip: () => `${d.name}: taso 2\n${d.info}`,
       why: () => this.g.whyNotUpgradeBuilding(this.fid, b),
       on: () => this.report(this.g.upgradeBuilding(this.fid, b)),
@@ -425,7 +428,7 @@ export class Panels {
     this.start();
     const g = this.g, d = BUILDINGS[b.type];
     const hp = meter('hp'), info = h('span', { class: 'cv-head-info' });
-    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, d.icon), h('div', { class: 'cv-head-mid' }, hp.el, info));
+    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, iconEl(BUILDING_ICON[b.type], d.icon)), h('div', { class: 'cv-head-mid' }, hp.el, info));
     this.host.tips.attach(head, () => `${d.name}\n${d.info}`);
     const children: HTMLElement[] = [head];
     const all = (d.units ?? []).flat();
@@ -434,7 +437,7 @@ export class Panels {
       const units = all.map((type: UnitType) => {
         const u = UNITS[type], look = g.look(type, this.fid);
         return this.tile({
-          key: `m:${type}`, icon: look.icon, cost: u.cost, have: this.have,
+          key: `m:${type}`, icon: look.icon, art: unitIcon(type, g.f(this.fid).race), cost: u.cost, have: this.have,
           tip: () => `${look.name}\n⚔️${u.stats.atk}${u.stats.ranged ? ` 🏹${u.stats.ranged}` : ''}${u.stats.sp ? ` ✨${u.stats.sp}` : ''} 🛡️${u.stats.def}${u.stats.armor ? ` 🦺${u.stats.armor}` : ''} ❤️${(u.stats.hp ?? 1) * u.figs} 👥${u.figs}\n📏${u.range} m 💨${u.speed} m/s ⏳${Math.round(u.every * race.train)} s · enintään ${u.cap}`,
           why: () => (g.makes(b).includes(type) ? null : '🔒⬆️2'),
           active: () => b.make === type,
@@ -453,7 +456,7 @@ export class Panels {
       if (!g.s.buildings.includes(b)) { this.close(); return; }
       const max = g.maxHpOf(b), lvl = b.type === 'castle' ? g.f(b.side).castleLevel : b.lvl;
       hp.set(b.hp / max, b.left > 0 ? '#ffd166' : undefined);
-      info.textContent = `${b.left > 0 ? `🚧 ${clock(b.left)} · ` : ''}❤️ ${Math.ceil(b.hp)}/${max}${lvl > 1 ? ` · ⭐${lvl}` : ''}`;
+      setText(info, `${b.left > 0 ? `🚧 ${clock(b.left)} · ` : ''}❤️ ${Math.ceil(b.hp)}/${max}${lvl > 1 ? ` · ⭐${lvl}` : ''}`);
     });
   }
 
@@ -464,7 +467,7 @@ export class Panels {
     const icon = b ? BUILDINGS[b.type].icon : SITES[site!.kind].icon;
     const owner = () => { const s = b ? b.side : site!.owner; return s >= 0 ? g.f(s) : null; };
     const hp = meter('hp'), info = h('span', { class: 'cv-head-info' }), who = h('span', { class: 'cv-head-who' });
-    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, icon), who, h('div', { class: 'cv-head-mid' }, hp.el, info));
+    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, ...rich(icon, b && BUILDING_ICON[b.type])), who, h('div', { class: 'cv-head-mid' }, hp.el, info));
     this.host.tips.attach(head, () => (b ? `${BUILDINGS[b.type].name}${owner() ? ` · ${owner()!.name}` : ''}` : `${SITES[site!.kind].name}\n${SITES[site!.kind].info}`));
     const go = this.tile({
       key: 'goThere', icon: owner() && owner()!.id !== this.fid ? '⚔️📍' : '📍',
@@ -475,16 +478,16 @@ export class Panels {
     this.open('info', head);
     this.live.add(() => {
       const o = owner();
-      who.textContent = o ? o.icon : '⚪';
+      setText(who, o ? o.icon : '⚪');
       who.style.setProperty('--c', o?.color ?? '#999');
       if (b) {
         if (!g.s.buildings.includes(b)) { this.close(); return; }
         hp.set(b.hp / g.maxHpOf(b));
-        info.textContent = `${b.left > 0 ? '🚧 ' : ''}❤️ ${Math.ceil(b.hp)}/${g.maxHpOf(b)}`;
+        setText(info, `${b.left > 0 ? '🚧 ' : ''}❤️ ${Math.ceil(b.hp)}/${g.maxHpOf(b)}`);
       } else {
         const guards = g.s.units.filter((u) => u.guard === site!.id).length;
         hp.set(site!.kind === 'treasure' || site!.kind === 'horse' ? (site!.taken ? 0 : 1) : site!.hold / RULES.captureTime);
-        info.textContent = site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' || site!.kind === 'horse' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`;
+        setText(info, site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' || site!.kind === 'horse' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`);
       }
     });
   }
@@ -494,17 +497,17 @@ export class Panels {
     this.start();
     const g = this.g, d = PLACES[p.kind], R = RULES.places;
     const bar = meter('hp'), info = h('span', { class: 'cv-head-info' }), who = h('span', { class: 'cv-head-who' });
-    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, d.icon), who, h('div', { class: 'cv-head-mid' }, h('b', {}, d.name), bar.el, info));
+    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, ...rich(d.icon, p.kind === 'tower' ? 'witch' : null)), who, h('div', { class: 'cv-head-mid' }, h('b', {}, d.name), bar.el, info));
     this.host.tips.attach(head, () => `${d.name}\n${d.info}`);
     if (this.host.walkTo) head.append(this.tile({ key: 'walkThere', icon: '👑🚶', tip: () => 'Komentaja tänne', on: () => { this.host.walkTo!(p.door); this.close(); } }));
-    this.open('info', head, h('div', { class: 'cv-place-info' }, d.info));
+    this.open('info', head, h('div', { class: 'cv-place-info' }, ...rich(d.info)));
     this.live.add(() => {
       const o = p.owner >= 0 ? g.f(p.owner) : null, v = g.f(this.fid)?.visit, wait = waitFor(g, this.fid, p);
-      who.textContent = o ? o.icon : d.take ? '⚪' : '';
+      setText(who, o ? o.icon : d.take ? '⚪' : '');
       who.style.setProperty('--c', o?.color ?? '#999');
       bar.set(v?.id === p.id ? v.t / R.time : 0);
-      info.textContent = (d.take ? `🚩 ${held(g, this.fid, p.kind)}/${R.max} · ` : '')
-        + (p.owner === this.fid ? '✅' : wait === null ? '🈵' : wait > 0 ? `⏳ ${clock(wait)}` : `🚶 ${R.reach} m · ${R.time} s`);
+      setText(info, (d.take ? `🚩 ${held(g, this.fid, p.kind)}/${R.max} · ` : '')
+        + (p.owner === this.fid ? '✅' : wait === null ? '🈵' : wait > 0 ? `⏳ ${clock(wait)}` : `🚶 ${R.reach} m · ${R.time} s`));
     });
   }
 
@@ -538,7 +541,7 @@ export class Panels {
   private countTiles(n: number, min: number, max: number, set: (n: number) => void): HTMLElement[] {
     const tiles: HTMLElement[] = [];
     for (let k = min; k <= max; k++) {
-      tiles.push(this.tile({ key: `n:${k}`, icon: COUNT_ICONS[k], cls: 'small', tip: () => `${k} ${k === 1 ? 'vastustaja' : 'valtakuntaa'}`, active: () => n === k, on: () => set(k) }));
+      tiles.push(this.tile({ key: `n:${k}`, icon: String(k), cls: 'small num', tip: () => `${k} ${k === 1 ? 'vastustaja' : 'valtakuntaa'}`, active: () => n === k, on: () => set(k) }));
     }
     return tiles;
   }
@@ -596,7 +599,7 @@ export class Panels {
     const maps = desk ? [this.tile({ key: 'start:map', icon: '🗺️👆', cls: 'small', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [];
     this.open('setup', ...this.tabs([
       {
-        id: 'who', icon: () => '🆚', tip: 'Valtakunnat: sinä ja vastustajat', rows: [
+        id: 'who', icon: () => '⚔️', tip: 'Valtakunnat: sinä ja vastustajat', rows: [
           row('👑', 'Sinun valtakuntasi ja vastustajien määrä', tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me'),
             h('span', { class: 'cv-gap' }), ...this.countTiles(cfg.rivals.length, 1, 3, setCount)),
           this.rivalRow(cfg.rivals),
@@ -642,7 +645,7 @@ export class Panels {
     const pick = <T>(key: string, icon: string, tip: string, cls: string, get: () => T, val: T, set: (v: T) => void) =>
       this.tile({ key, icon, cls, tip: () => tip, active: () => get() === val, on: () => { set(val); change(); } });
     const sizes = AREA_SIZES.map((s) => pick(`area:size:${s}`, `${String(s / 1000).replace('.', ',')} km`, `Alue ${s} m × ${s} m (isompi = enemmän kävelyä, raskaampi puhelimelle)`, 'small txt', () => cfg.size, s, (v) => { cfg.size = v; }));
-    const shapes = ([['square', '⬛', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '⚪', 'Pyöreä'], ['custom', '✏️', 'Oma muoto: napauta kulmat kartalle, raahaa kulmia (enintään 2 km)']] as [AreaShape, string, string][])
+    const shapes = ([['square', '■', 'Neliö'], ['wide', '▬', 'Leveä (2:1)'], ['tall', '▮', 'Korkea (1:2)'], ['round', '●', 'Pyöreä'], ['custom', '✏️', 'Oma muoto: napauta kulmat kartalle, raahaa kulmia (enintään 2 km)']] as [AreaShape, string, string][])
       .map(([s, icon, tip]) => pick(`area:shape:${s}`, icon, tip, 'small', () => cfg.shape, s, (v) => { cfg.shape = v; }));
     const find = this.tile({
       key: 'area:search', icon: '🔍', cls: 'small', tip: () => 'Hae paikka nimellä', active: () => this.searching,
@@ -653,7 +656,7 @@ export class Panels {
       },
     });
     const undoTile = this.tile({ key: 'area:undo', icon: '↩️', cls: 'small', tip: () => 'Poista viimeisin kulma', badge: () => `📍${placed}`, why: () => (placed ? null : '📍0'), quiet: true, on: undo });
-    const goTile = this.tile({ key: 'area:go', icon: '▶️', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go });
+    const goTile = this.tile({ key: 'area:go', icon: '▶\uFE0E', cls: 'go', tip: () => 'Alue valmis: seuraavaksi aloituspaikat', why: () => (custom ? (placed >= 3 ? null : `📍${placed}/3`) : placed ? null : '👆🗺️'), on: go });
     this.open('area',
       h('div', { class: 'cv-row' }, find, this.searching ? search : h('div', { class: 'cv-tiles' }, ...(custom ? [undoTile] : sizes))),
       h('div', { class: 'cv-row cv-foot' }, h('div', { class: 'cv-tiles' }, ...shapes), goTile),
@@ -674,15 +677,15 @@ export class Panels {
       this.host.saveSetup();
       this.botSetup(cfg);
     };
-    const start = this.tile({ key: 'bots:start', icon: '▶️', cls: 'go', tip: () => 'Aloita bottiottelu', on: () => this.host.startBots(cfg) });
+    const start = this.tile({ key: 'bots:start', icon: '▶\uFE0E', cls: 'go', tip: () => 'Aloita bottiottelu', on: () => this.host.startBots(cfg) });
     const reroll = this.tile({
       key: 'bots:dice', icon: '🎲', cls: 'small', tip: () => 'Satunnaiset tyylit',
       on: () => { for (const b of cfg.bots) b.style = 'random'; this.host.saveSetup(); this.live.run(); },
     });
     this.open('bots', ...this.tabs([
       {
-        id: 'who', icon: () => '🆚', tip: 'Valtakunnat', rows: [
-          row('🆚', 'Montako valtakuntaa', this.host.tips, ...this.countTiles(cfg.bots.length, 2, 4, setCount), h('span', { class: 'cv-gap' }), reroll),
+        id: 'who', icon: () => '⚔️', tip: 'Valtakunnat', rows: [
+          row('⚔️', 'Montako valtakuntaa', this.host.tips, ...this.countTiles(cfg.bots.length, 2, 4, setCount), h('span', { class: 'cv-gap' }), reroll),
           this.rivalRow(cfg.bots),
         ],
       },
@@ -700,15 +703,15 @@ export class Panels {
     let title: string;
     if (bots) title = winner ? `🏆 ${winner.icon}` : '🏁';
     else title = g.outcome === 'won' ? '🏆' : '💀';
-    const top = h('div', { class: 'cv-end-title' }, title);
+    const top = h('div', { class: 'cv-end-title' }, ...rich(title));
     if (winner) top.style.setProperty('--c', winner.color);
-    const sub = h('div', { class: 'cv-end-sub' }, `${s.reason ?? ''} · ⏱ ${clock(s.time)}`);
+    const sub = h('div', { class: 'cv-end-sub' }, ...rich(`${s.reason ?? ''} · ⏱ ${clock(s.time)}`));
     const table = h('table', { class: 'cv-table' });
-    const head = h('tr', {}, ...['', '', '⚔️', '💀', '⭐', '🏘️', '🚶'].map((t) => h('th', {}, t)));
+    const head = h('tr', {}, ...['', '', '⚔️', '💀', '⭐', '🏘️', '🚶'].map((t) => h('th', {}, ...rich(t))));
     table.append(head);
     const order = [...s.factions].sort((a, b) => (a.place ?? 99) - (b.place ?? 99));
     for (const f of order) {
-      const icon = h('td', { class: 'who' }, f.icon);
+      const icon = h('td', { class: 'who' }, ...rich(f.icon));
       icon.style.setProperty('--c', f.color);
       const tr = h('tr', { class: f.id === this.fid && !bots ? 'me' : '' },
         h('td', {}, MEDALS[f.place ?? 0] ?? String(f.place ?? '')), icon,

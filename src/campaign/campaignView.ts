@@ -3,6 +3,8 @@ import { GameArea } from '../core/gameArea';
 import { fromLocalMeters, toLocalMeters } from '../core/geo';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
 import { h } from '../ui/dom';
+import { iconHtml, rich, setText } from '../ui/icons';
+import { BUILDING_ICON } from './art';
 import { Bot, BOT_STYLE_IDS, type BotStyle } from './ai';
 import { FogLayer } from './fogLayer';
 import { openLibrary } from './library';
@@ -106,7 +108,7 @@ export class CampaignView implements Host {
   /** 3D-näkymän napautuksen näytön piste (osumat lasketaan siitä). */
   private clickAt: { x: number; y: number } | null = null;
   private ghostEl: HTMLElement | null = null;
-  private readonly btn3d = h('button', { class: 'btn cv-act' }, '🏔️');
+  private readonly btn3d = h('button', { class: 'btn cv-act' }, ...rich('🏔️'));
 
   constructor(
     private readonly map: L.Map,
@@ -429,7 +431,7 @@ export class CampaignView implements Host {
     this.w3d?.setGhost(p ? 'castle' : null, p, true);
     if (!p) return;
     this.spotMarks.addTo(this.map);
-    L.marker(this.ll(p), { interactive: false, icon: L.divIcon({ className: 'cv-flag cv-own-spot', html: '<span>🏰</span>', iconSize: [36, 36] }) }).addTo(this.spotMarks);
+    L.marker(this.ll(p), { interactive: false, icon: L.divIcon({ className: 'cv-flag cv-own-spot', html: `<span>${iconHtml('castle', '🏰')}</span>`, iconSize: [36, 36] }) }).addTo(this.spotMarks);
   }
 
   /** Bottien itse valitut paikat näkyvät kartalla valinnan ajan. */
@@ -443,8 +445,8 @@ export class CampaignView implements Host {
     pk.spots.push(p);
     const n = pk.spots.length, f = g.s.factions[n];
     this.spotMarks.addTo(this.map);
-    if (n === 1) L.marker(this.ll(pk.own), { interactive: false, icon: L.divIcon({ className: 'cv-flag', html: '<span>🏰</span>', iconSize: [30, 30] }) }).addTo(this.spotMarks);
-    L.marker(this.ll(p), { interactive: false, icon: L.divIcon({ className: 'cv-flag', html: `<span>${f?.icon ?? '🤖'}</span>`, iconSize: [30, 30] }) }).addTo(this.spotMarks);
+    if (n === 1) L.marker(this.ll(pk.own), { interactive: false, icon: L.divIcon({ className: 'cv-flag', html: `<span>${iconHtml('castle', '🏰')}</span>`, iconSize: [30, 30] }) }).addTo(this.spotMarks);
+    L.marker(this.ll(p), { interactive: false, icon: L.divIcon({ className: 'cv-flag', html: `<span>${iconHtml(null, f?.icon ?? '🤖')}</span>`, iconSize: [30, 30] }) }).addTo(this.spotMarks);
     if (n < pk.cfg.rivals.length) return this.panels.pickBar(pk);
     this.picking = null;
     this.panels.close();
@@ -898,7 +900,7 @@ export class CampaignView implements Host {
     }
     const p = this.area.toLocal({ lat: latlng.lat, lon: latlng.lng });
     const why = this.gpsProblem() ?? g.whyNotBuild(this.fid, pk.type, p);
-    const html = `<div class="cv-ghost ${why ? 'bad' : 'ok'}"><b>${BUILDINGS[pk.type].icon}</b><i>${why ? escapeHtml(why) : '✅'}</i></div>`;
+    const html = `<div class="cv-ghost ${why ? 'bad' : 'ok'}"><b>${iconHtml(BUILDING_ICON[pk.type], BUILDINGS[pk.type].icon)}</b><i>${why ? escapeHtml(why) : '✅'}</i></div>`;
     if (this.w3d && at) {
       // 3D: läpikuultava rakennus maastossa ja syy kursorin vieressä.
       this.w3d.setGhost(pk.type, p, !why);
@@ -1105,14 +1107,14 @@ export class CampaignView implements Host {
       this.w3dCells = null;
       this.credit.classList.add('hidden');
       this.map.getContainer().classList.remove('cv-3d-on');
-      this.btn3d.textContent = '🏔️';
+      setText(this.btn3d, '🏔️');
       const g = this.game;
       if (g) { this.squads.setSquads(this.spritesOf(g), STEP); this.pieces.clear(); this.pieces.terrain(g, this.area, this.showTerrain); }
       this.drawNow();
       return;
     }
     if (this.w3d) return;
-    this.btn3d.textContent = '⏳';
+    setText(this.btn3d, '⏳');
     let w: World3D;
     try {
       const { World3D } = await import('../view3d/world3d');
@@ -1120,12 +1122,12 @@ export class CampaignView implements Host {
       w = new World3D(this.map.getContainer());
     } catch (e) {
       console.warn('3D-näkymä ei käynnistynyt', e);
-      this.btn3d.textContent = '🏔️';
+      setText(this.btn3d, '🏔️');
       this.toast('🏔️❌');
       return;
     }
     this.w3d = w;
-    this.btn3d.textContent = '🗺️';
+    setText(this.btn3d, '🗺️');
     this.map.getContainer().classList.add('cv-3d-on');
     this.pieces.clear();
     this.squads.setSquads([], STEP);
@@ -1210,7 +1212,7 @@ export class CampaignView implements Host {
 
   private buildBar(): void {
     const btn = (key: string, icon: string, tip: string, on: () => void, cls = '') => {
-      const b = h('button', { class: `btn cv-act ${cls}` }, icon);
+      const b = h('button', { class: `btn cv-act ${cls}` }, ...rich(icon));
       b.dataset.k = key;
       b.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(b)) return; this.tips.hide(); on(); });
       this.tips.attach(b, () => tip);
@@ -1260,7 +1262,7 @@ export class CampaignView implements Host {
       const b = this.actionBtns.get('follow');
       if (b) {
         const icon = f ? `👁${f.icon}` : '👁';
-        if (b.textContent !== icon) b.textContent = icon;
+        setText(b, icon);
         b.style.setProperty('--rc', f?.color ?? 'transparent');
         b.classList.toggle('on', !!f);
       }
@@ -1291,7 +1293,7 @@ export class CampaignView implements Host {
     const g = this.game!, fid = this.fid;
     const chip = (icon: string, tip: () => string, cls = '') => {
       const v = h('b'), r = h('small');
-      const el = h('span', { class: `cv-chip ${cls}` }, h('span', { class: 'i' }, icon), v, r);
+      const el = h('span', { class: `cv-chip ${cls}` }, h('span', { class: 'i' }, ...rich(icon)), v, r);
       this.tips.attach(el, tip);
       return { el, v, r };
     };
@@ -1317,7 +1319,7 @@ export class CampaignView implements Host {
     const post = chip('👑', () => this.stationTip(g, fid), 'keep');
     const rivals = h('span', { class: 'cv-rivals' });
     const rivalEls = g.s.factions.filter((x) => x.id !== fid).map((x) => {
-      const el = h('span', { class: 'cv-rival' }, x.icon);
+      const el = h('span', { class: 'cv-rival' }, ...rich(x.icon));
       el.style.setProperty('--c', x.color);
       this.tips.attach(el, () => `${x.name} (${RACES[x.race].name})\n⚔️ ${g.army(x.id).length} · 🏰${x.castleLevel} · ⭐${g.level(x.id)}`);
       rivals.append(el);
@@ -1330,8 +1332,8 @@ export class CampaignView implements Host {
     this.top.className = 'cv-top solo';
     this.setMore();
     const set = (c: { v: HTMLElement; r: HTMLElement }, v: string, r = '') => {
-      if (c.v.textContent !== v) c.v.textContent = v;
-      if (c.r.textContent !== r) c.r.textContent = r;
+      setText(c.v, v);
+      setText(c.r, r);
     };
     this.topUpdate = () => {
       const x = f(), play = g.s.phase === 'play', k = g.intoMult(fid), y = g.gathering(fid);
@@ -1418,8 +1420,8 @@ export class CampaignView implements Host {
     const cards = g.s.factions.map((f) => {
       const vals = { army: h('b'), castle: h('b'), lvl: h('b'), vil: h('b') };
       const el = h('button', { class: 'cv-king' },
-        h('span', { class: 'who' }, f.icon),
-        h('span', {}, '⚔️', vals.army), h('span', { class: 'x' }, '🏰', vals.castle), h('span', { class: 'x' }, '⭐', vals.lvl), h('span', { class: 'x' }, '🏘️', vals.vil));
+        h('span', { class: 'who' }, ...rich(f.icon)),
+        h('span', {}, ...rich('⚔️'), vals.army), h('span', { class: 'x' }, ...rich('🏰'), vals.castle), h('span', { class: 'x' }, ...rich('⭐'), vals.lvl), h('span', { class: 'x' }, ...rich('🏘️'), vals.vil));
       el.style.setProperty('--c', f.color);
       el.dataset.k = `king:${f.id}`;
       el.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(el)) return; this.setFollow(this.follow === f.id ? null : f.id); });
@@ -1435,7 +1437,7 @@ export class CampaignView implements Host {
         const f = c.f;
         c.el.classList.toggle('out', !f.alive);
         c.el.classList.toggle('on', this.follow === f.id);
-        c.vals.army.textContent = f.alive ? String(g.army(f.id).length) : '💀';
+        setText(c.vals.army, f.alive ? String(g.army(f.id).length) : '💀');
         c.vals.castle.textContent = String(f.castleLevel);
         c.vals.lvl.textContent = String(g.level(f.id));
         c.vals.vil.textContent = String(g.s.buildings.reduce((k, b) => k + (b.side === f.id && b.type === 'village' ? 1 : 0), 0));

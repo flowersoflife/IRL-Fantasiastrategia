@@ -1,5 +1,7 @@
 // Kartan kiinteät osat: rakennukset (valtakunnan värinen pohja, kunto- tai rakennuspalkki), kohteet,
 // alueet (territorio), käskyn kantama ja taian kantama. Joukot piirtää SquadLayer, efektit FxLayer.
+import { iconHtml, setText } from '../ui/icons';
+import { BUILDING_ICON } from './art';
 import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
 import { buildingArt, siteArt } from './buildingArt';
@@ -132,7 +134,7 @@ export class MapPieces {
     if (!p || !f) { this.goal?.remove(); this.goal = null; this.goalLine.remove(); return; }
     if (!this.goal) {
       this.goal = L.marker(this.ll(p), {
-        icon: L.divIcon({ className: 'cv-goal', html: `<i style="--c:${f.color}"></i><span>👑</span>`, iconSize: [34, 34] }),
+        icon: L.divIcon({ className: 'cv-goal', html: `<i style="--c:${f.color}"></i><span>${iconHtml('crown', '👑')}</span>`, iconSize: [34, 34] }),
         interactive: false, keyboard: false,
       }).addTo(this.layer);
     } else this.goal.setLatLng(this.ll(p));
@@ -152,7 +154,7 @@ export class MapPieces {
       const m = L.marker(this.ll(b), {
         icon: L.divIcon({
           className: `cvb cvb-${b.type}`,
-          html: `<div class="cvb-in" style="--c:${color}"><div class="cvb-art"></div><span>${d.icon}</span><i><b></b></i><sup></sup></div>`,
+          html: `<div class="cvb-in" style="--c:${color}"><div class="cvb-art"></div><span>${iconHtml(BUILDING_ICON[b.type], d.icon)}</span><i><b></b></i><sup></sup></div>`,
           iconSize: [size, size], iconAnchor: [size / 2, size * FOOT],
         }),
         pane: PANE,
@@ -191,7 +193,7 @@ export class MapPieces {
     if (!p) {
       const art = siteArt(site.kind);
       const m = L.marker(this.ll(site), {
-        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in${art ? ' has-art' : ''}"${art ? ` style="--art:url(${art})"` : ''}><div class="cvs-art"></div><span>${SITES[site.kind].icon}</span><em></em></div>`, iconSize: [48, 48] }),
+        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in${art ? ' has-art' : ''}"${art ? ` style="--art:url(${art})"` : ''}><div class="cvs-art"></div><span>${iconHtml(null, SITES[site.kind].icon)}</span><em></em></div>`, iconSize: [48, 48] }),
         pane: PANE,
         interactive: false,
         keyboard: false,
@@ -208,7 +210,7 @@ export class MapPieces {
     el.classList.toggle('taken', !!site.taken);
     el.style.setProperty('--cap', cap || 'transparent');
     el.style.setProperty('--hold', `${hold}deg`);
-    el.querySelector('em')!.textContent = guards && !site.taken ? `⚔️${guards}` : '';
+    setText(el.querySelector('em')!, guards && !site.taken ? `⚔️${guards}` : '');
   }
 
   /** Fantasiarakennuksen merkki: omistajan väri, käynnin eteneminen ja himmeä tauon ajan. */
@@ -216,7 +218,7 @@ export class MapPieces {
     const { color, share, wait } = placeState(g, fid, place), key = `${color}|${Math.round(share * 12)}|${wait > 0 ? 1 : 0}`;
     let p = this.places.get(place.id);
     if (!p) {
-      const m = L.marker(this.ll(place), { icon: L.divIcon({ className: 'cvs', html: `<div class="cvp-in"><span>${PLACES[place.kind].icon}</span></div>`, iconSize: [30, 30] }), pane: PANE, interactive: false, keyboard: false }).addTo(this.layer);
+      const m = L.marker(this.ll(place), { icon: L.divIcon({ className: 'cvs', html: `<div class="cvp-in"><span>${iconHtml(place.kind === 'tower' ? 'witch' : null, PLACES[place.kind].icon)}</span></div>`, iconSize: [30, 30] }), pane: PANE, interactive: false, keyboard: false }).addTo(this.layer);
       p = { m, key: '' };
       this.places.set(place.id, p);
     }
@@ -260,7 +262,7 @@ export class MapPieces {
     for (const [k, p] of want) {
       if (this.flags.has(k)) continue;
       const icon = k.startsWith('orb:') ? '🧿' : '📍', pin = icon === '📍';
-      this.flags.set(k, L.marker(this.ll(p), { icon: L.divIcon({ className: pin ? 'cv-flag' : 'cv-flag cv-orb', html: `<span>${icon}</span>`, iconSize: [28, 28], iconAnchor: pin ? [14, 26] : [14, 14] }), interactive: false }).addTo(this.layer));
+      this.flags.set(k, L.marker(this.ll(p), { icon: L.divIcon({ className: pin ? 'cv-flag' : 'cv-flag cv-orb', html: `<span>${iconHtml(null, icon)}</span>`, iconSize: [28, 28], iconAnchor: pin ? [14, 26] : [14, 14] }), interactive: false }).addTo(this.layer));
     }
   }
 

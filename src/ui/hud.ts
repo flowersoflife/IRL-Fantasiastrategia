@@ -1,4 +1,5 @@
 import { h } from './dom';
+import { rich, setText } from './icons';
 
 export interface HudActions {
   build(): void;
@@ -26,12 +27,12 @@ const PREF_PAD = 'tornipeli.ohjain';
 
 /** ☰-valikon nappi: symboli ja lyhyt nimi, tarkempi selitys vihjeenä. */
 function menuItem(icon: string, name: string, title = name): HTMLButtonElement {
-  return h('button', { class: 'menu-item', title }, h('span', {}, icon), h('small', {}, name));
+  return h('button', { class: 'menu-item', title }, h('span', {}, ...rich(icon)), h('small', {}, name));
 }
 
 function label(b: HTMLElement, name: string, icon?: string): void {
   b.querySelector('small')!.textContent = name;
-  if (icon) b.querySelector('span')!.textContent = icon;
+  if (icon) setText(b.querySelector('span')!, icon);
 }
 
 /** Peruuttamaton toiminto: ensimmäinen painallus kysyy, toinen 4 sekunnin sisällä tekee. */
@@ -74,7 +75,7 @@ export class Hud {
 
   constructor(root: HTMLElement, actions: HudActions, solo: boolean, bots = false) {
     const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, 'Rakenna torni');
-    const centerBtn = h('button', { class: 'btn icon', title: 'Keskitä', onclick: () => actions.recenter() }, '◎');
+    const centerBtn = h('button', { class: 'btn icon', title: 'Keskitä', onclick: () => actions.recenter() }, ...rich('◎'));
     const menuBtn = h('button', { class: 'btn icon', title: 'Valikko', onclick: (e: Event) => { e.stopPropagation(); this.menu.classList.toggle('hidden'); } }, '☰');
     const bar = h('div', { class: 'bar' }, centerBtn, solo ? this.slot : buildBtn, menuBtn);
     // Valikko sulkeutuu, kun napautetaan muualle.
