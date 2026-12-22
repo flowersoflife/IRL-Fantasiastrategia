@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { hash } from '../campaign/squadLayer';
 import { T, type Grid } from '../campaign/terrain';
+import type { Dem } from '../map/dem';
 
 export const HAZE = '#e6d3b1';
 
@@ -125,7 +126,8 @@ export function terrainTexture(grid: Grid): THREE.DataTexture {
       }
       if (b > 0.75) water = 1;
     }
-    out[o] = mix[0]; out[o + 1] = mix[1]; out[o + 2] = mix[2]; out[o + 3] = water ? 0 : 255;
+    // Uint8Array pyörähtää yli 255:stä ympäri, jolloin kirkkaaseen viljaan tulisi vihreitä läiskiä
+    for (let q = 0; q < 3; q++) out[o + q] = Math.min(255, mix[q]); out[o + 3] = water ? 0 : 255;
   }
   const tex = new THREE.DataTexture(out, W, W, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -182,6 +184,22 @@ export function terrainMaterial(map: THREE.Texture, size: number, time: { value:
       .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vColor.rgb, vec3(1.0), wet);');
   };
   return mat;
+}
+
+/** Maanpinnan pienet muodot (ojat, kivet, penkereet) valaistusta varten: tarkkuus ei lisää kolmioita. */
+export function normalTexture(dem: Dem, size: number, scale: number): THREE.DataTexture {
+  const W = Math.min(1024, Math.round(size / 1.5)), out = new Uint8Array(W * W * 4), d = Math.max(2, size / W);
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+    const x = ((i + 0.5) / W - 0.5) * size, y = ((j + 0.5) / W - 0.5) * size, k = scale / (2 * d);
+    const gx = (dem.at({ x: x + d, y }) - dem.at({ x: x - d, y })) * k, gy = (dem.at({ x, y: y + d }) - dem.at({ x, y: y - d })) * k, len = Math.hypot(gx, 1, gy);
+    out.set([(-gx / len) * 127.5 + 127.5, 127.5 / len + 127.5, (gy / len) * 127.5 + 127.5, 255], (j * W + i) * 4);
+  }
+  const t = new THREE.DataTexture(out, W, W, THREE.RGBAFormat);
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
 }
 
 /** Ilmakuva maaston pintana. Kuvassa on jo omat varjonsa ja sävynsä, joten rinteitä ei värjätä; pelin vesiruudut väreilevät. */
