@@ -4,6 +4,7 @@ import { AREA_SHAPES, GameArea, type AreaShape } from '../core/gameArea';
 const KEYS = {
   headingOffset: 'tornipeli.headingOffset',
   arFov: 'tornipeli.arFov',
+  arTilt: 'tornipeli.arTilt',
   area: 'tornipeli.area',
   player: 'tornipeli.player',
   sim: 'tornipeli.sim',
@@ -44,6 +45,9 @@ export const Storage = {
   /** Takakameran kuvakulma pitkällä sivulla (°). Selain ei kerro sitä, joten pelaaja säätää sen kohdistuksessa. */
   loadArFov: () => Math.min(90, Math.max(45, read<number>(KEYS.arFov) ?? 65)),
   saveArFov: (v: number) => write(KEYS.arFov, v),
+  /** Kameranäkymän kallistuksen korjaus (°): asentoanturi ja kamera eivät ole aivan samassa kulmassa. */
+  loadArTilt: () => Math.min(15, Math.max(-15, read<number>(KEYS.arTilt) ?? 0)),
+  saveArTilt: (v: number) => write(KEYS.arTilt, v),
 
   /** Pelialue tallennetaan pelikohtaisesti (palvelimen kopio, jotta kartta näkyy heti avattaessa). */
   loadArea(game: string): GameArea | null {

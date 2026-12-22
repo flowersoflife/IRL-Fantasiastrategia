@@ -86,7 +86,7 @@ export class ArView {
   private opening = false;
   private stopped = false;
   private stripAt = 0;
-  private drag: { id: number; x: number; x0: number; y0: number; moved: boolean } | null = null;
+  private drag: { id: number; x: number; y: number; x0: number; y0: number; moved: boolean } | null = null;
 
   constructor(private readonly host: ArHost, make: (after: HTMLElement) => World3D, map: HTMLElement, private readonly root: HTMLElement) {
     Object.assign(this.video, { muted: true, playsInline: true, autoplay: true });
@@ -94,6 +94,7 @@ export class ArView {
     map.after(this.stage);
     this.stage.append(this.video);
     this.world = make(this.video);
+    this.world.tilt = Storage.loadArTilt();
     this.world.setLens((w, ht) => verticalFov(this.focal(w, ht), ht));
     this.video.addEventListener('loadedmetadata', () => this.relens());
     this.buildUi();
@@ -267,8 +268,8 @@ export class ArView {
     fov.setAttribute('aria-label', 'Kuvakulma');
     fov.addEventListener('input', () => { this.fov = Number(fov.value); this.relens(); });
     this.panel.append(
-      h('p', {}, 'Vedä kuvaa sivulle, kunnes ', h('i', { class: 'wall' }, 'oranssit talot'), ' ja ', h('i', { class: 'leaf' }, 'vihreät puut'), ' osuvat oikeisiin. ☀️ näyttää auringon paikan. Käytä kaukana olevaa kohdetta.'),
-      h('div', { class: 'ar-row' }, b('−1°', () => this.yaw.turn(-1)), b('+1°', () => this.yaw.turn(1)), b('↺ Kompassi', () => this.yaw.reset()), b('✓ Valmis', () => this.save(), 'ok')),
+      h('p', {}, 'Valitse talo 20–60 metrin päästä. Vedä kuvaa sivulle ja pystyyn, kunnes ', h('i', { class: 'wall' }, 'oranssin talon'), ' alareuna on oikean talon juuressa. Jos leveys ei täsmää, säädä kokoa. ', h('i', { class: 'leaf' }, 'Vihreät puut'), ' ja ☀️ auttavat, jos taloa ei näy.'),
+      h('div', { class: 'ar-row' }, b('−1°', () => this.yaw.turn(-1)), b('+1°', () => this.yaw.turn(1)), b('↺ Nollaa', () => { this.yaw.reset(); this.world.tilt = 0; }), b('✓ Valmis', () => this.save(), 'ok')),
       h('label', {}, 'Koko', fov),
       h('small', {}, 'Puut: Metsäkeskus · talot: © OpenStreetMap · maasto: Maanmittauslaitos'),
     );
@@ -288,6 +289,7 @@ export class ArView {
   private save(): void {
     this.host.offset(this.yaw.align());
     Storage.saveArFov(this.fov);
+    Storage.saveArTilt(this.world.tilt);
     this.align(false);
     this.host.toast('🧭 Suunta kohdistettu', 1800);
   }
@@ -299,14 +301,17 @@ export class ArView {
       this.drag = null;
       if (!d.moved && e.type === 'pointerup' && !this.aligning) this.host.tap({ x: e.clientX, y: e.clientY });
     };
-    s.addEventListener('pointerdown', (e) => { if (!this.drag) this.drag = { id: e.pointerId, x: e.clientX, x0: e.clientX, y0: e.clientY, moved: false }; });
+    s.addEventListener('pointerdown', (e) => { if (!this.drag) this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false }; });
     s.addEventListener('pointermove', (e) => {
       const d = this.drag;
       if (!d || d.id !== e.pointerId) return;
       if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 8) d.moved = true;
       // Kuva seuraa sormea: oikealle vedettäessä katselusuunta kääntyy vasemmalle.
       if (this.aligning && d.moved) this.yaw.turn((-Math.atan((e.clientX - d.x) / this.focal(s.clientWidth, s.clientHeight)) * 180) / Math.PI);
+      // Alas vedettäessä katse nousee ja pelin maailma laskee.
+      if (this.aligning && d.moved) this.world.tilt = Math.max(-15, Math.min(15, this.world.tilt + (Math.atan((e.clientY - d.y) / this.focal(s.clientWidth, s.clientHeight)) * 180) / Math.PI));
       d.x = e.clientX;
+      d.y = e.clientY;
     });
     s.addEventListener('pointerup', end);
     s.addEventListener('pointercancel', end);

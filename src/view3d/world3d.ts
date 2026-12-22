@@ -451,7 +451,7 @@ export class World3D {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setIndex(idx);
     const ground = (x: number, y: number) => this.heightAt(x, y), first = (o: THREE.Object3D) => { o.renderOrder = -1; return o; };
-    const land = occluderMaterial({ value: 0 }, '#000000'), wall = occluderMaterial(this.arNear, '#ff9a2e'), leaf = occluderMaterial(this.arNear, '#4ade80');
+    const land = occluderMaterial({ value: 0 }, '#000000', true), wall = occluderMaterial(this.arNear, '#ff9a2e'), leaf = occluderMaterial(this.arNear, '#4ade80');
     // Fantasiarakennus piirretään oikean talon päälle ja peittää itse takanaan olevat. Kohdistuksessa sen tilalla näkyy talon oma muoto.
     const houses = detail.houses ?? gridHouses(grid), { solid, edges } = houseOccluders(houses, ground, (h) => !h.kind);
     this.landmarks = landmarks(houses, ground);
@@ -492,6 +492,9 @@ export class World3D {
     this.fit();
   }
 
+  /** AR: kallistuksen korjaus (°), kohdistuksesta. Positiivinen nostaa katsetta, jolloin pelin maailma laskee kuvassa. */
+  tilt = 0;
+
   /**
    * AR: kamera pelaajan silmiin. Kulmat selaimen asentotapahtumasta (°), yaw = kierto gyroskoopin suunnasta kartan pohjoiseen.
    * blind = GPS:n virhe (m): sitä lähempänä olevat puut ja seinät eivät peitä.
@@ -500,6 +503,11 @@ export class World3D {
     const d = Math.PI / 180, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(e.beta * d, e.alpha * d, -e.gamma * d, 'YXZ'));
     q.multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -screenAngle * d));
     this.camera.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw * d).multiply(q);
+    if (this.tilt) {
+      // Korjaus vaakasuoran akselin ympäri: taivaanranta liikkuu, mutta suunta ei muutu.
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion), len = Math.hypot(f.x, f.z);
+      if (len > 0.2) this.camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-f.z / len, 0, f.x / len), this.tilt * d));
+    }
     this.camera.position.set(p.x, this.heightAt(p.x, p.y) + EYE, -p.y);
     this.arNear.value = Math.min(15, Math.max(6, blind));
     const dir = this.sunMark?.userData.dir as THREE.Vector3 | undefined;
@@ -1609,6 +1617,14 @@ export class World3D {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** AR: rakennuksen alla olevan maan matalin kohta, jotta rinteessä alareuna ei jää ilmaan. */
+  private lowest(group: THREE.Group): number {
+    const u = group.userData as { reach?: number; full?: number }, r = (u.reach ?? 0) * (group.scale.x / (u.full ?? 1)) * 0.7, { x, z } = group.position;
+    let low = this.heightAt(x, -z);
+    for (let k = 0; k < 8; k++) low = Math.min(low, this.heightAt(x + Math.cos((k * Math.PI) / 4) * r, -z + Math.sin((k * Math.PI) / 4) * r));
+    return low;
+  }
+
   /**
    * AR: rakennus ei saa peittää koko kuvaa. Pelin rakennus tai kohde pienenee, kun pelaaja seisoisi muuten sen sisällä
    * (oma linna on usein aivan vieressä), ja oikean talon päällä oleva jää pois, kun pelaaja on sisällä tai seinän vieressä.
@@ -1624,15 +1640,16 @@ export class World3D {
       if (group.visible) group.scale.setScalar(u.full * k);
       return Math.max(k, AR_SMALL);
     };
-    for (const v of this.sites.values()) fit(v.group);
+    for (const v of this.sites.values()) { fit(v.group); v.group.position.y = this.lowest(v.group); }
     for (const v of this.buildings.values()) {
       const k = fit(v.group), h = v.height * k;
-      v.group.position.y = this.heightAt(v.group.position.x, -v.group.position.z) - h * (1 - v.up);
+      v.group.position.y = this.lowest(v.group) - h * (1 - v.up);
       v.label.position.y = v.group.position.y + h + 5 * k;
     }
     const aligning = !!this.outline?.visible;
-    for (const { mesh, ring, x, y } of this.landmarks) {
+    for (const { mesh, shade, ring, x, y } of this.landmarks) {
       const far = Math.hypot(x - me.x, y - me.y);
+      shade.visible = far < 150;
       // Raja on väljempi näkyvälle, jotta rakennus ei vilku GPS:n heiluessa.
       mesh.visible = !aligning && far < AR_FAR && (far > 80 || toWall(ring, me) > (mesh.visible ? AR_WALL - 1 : AR_WALL));
     }

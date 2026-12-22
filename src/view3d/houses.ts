@@ -11,19 +11,19 @@ import type { LandmarkKind } from '../map/landmarks';
 /** Rakennus: ulkoreuna paikallisina metreinä (ei toistettua loppupistettä), korkeus ja fantasiarakennuksen laji (ilman sitä kallio). */
 export interface House { ring: Vec2[]; h: number; kind?: LandmarkKind | null }
 
-/** Korkeudet maastoon: tyvi rinteen alareunan alle, muu yläreunan mukaan. */
-function onGround(ring: readonly Vec2[], ground: (x: number, y: number) => number): (p: Point) => number {
-  let low = Infinity, high = -Infinity;
-  for (const p of ring) { const g = ground(p.x, p.y); low = Math.min(low, g); high = Math.max(high, g); }
-  return (p) => (p[2] ? high + p[2] : low - 1.5);
+/** Korkeudet maastoon: tyvi rinteen alareunan alle, muu yläreunan mukaan (level = true: kulmien keskikorkeuden, kuten oikea talo rinteessä). */
+function onGround(ring: readonly Vec2[], ground: (x: number, y: number) => number, level = false): (p: Point) => number {
+  const hs = ring.map((p) => ground(p.x, p.y)), low = Math.min(...hs), floor = level ? mean(hs) : Math.max(...hs);
+  return (p) => (p[2] ? floor + p[2] : low - 1.5);
 }
+export const mean = (v: readonly number[]): number => v.reduce((s, x) => s + x, 0) / v.length;
 
 /** Fantasiarakennukset oikeiden talojen pohjilla. */
-export function housesMesh(houses: readonly House[], ground: (x: number, y: number) => number): THREE.Mesh | null {
+export function housesMesh(houses: readonly House[], ground: (x: number, y: number) => number, level = false): THREE.Mesh | null {
   const pos: number[] = [], col: number[] = [], c = new THREE.Color();
   for (const { ring, h, kind } of houses) {
     if (!kind || !ring.length) continue;
-    const lift = onGround(ring, ground), tone = 0.92 + chance(ring[0].x, ring[0].y, 14) * 0.16;
+    const lift = onGround(ring, ground, level), tone = 0.92 + chance(ring[0].x, ring[0].y, 14) * 0.16;
     for (const { pts, color } of fantasyBuilding(ring, h, kind)) {
       // Vain jalustan kansi voi olla kovera
       const index = pts.length > 8 || (pts.length > 4 && pts.every((p) => p[2] === pts[0][2])) ? earcut(pts.flatMap((p) => [p[0], p[1]])) : pts.slice(2).flatMap((_, i) => [0, i + 1, i + 2]);
@@ -69,20 +69,39 @@ export function rocksMesh(houses: readonly House[], ground: (x: number, y: numbe
 }
 
 /** Kameranäkymän fantasiarakennus oikean talon päällä. top = katon huippu (m). */
-export interface Landmark { mesh: THREE.Mesh; ring: readonly Vec2[]; x: number; y: number; top: number }
+export interface Landmark { mesh: THREE.Mesh; shade: THREE.Mesh; ring: readonly Vec2[]; x: number; y: number; top: number }
 
 /** Fantasiarakennukset yksitellen, jotta pelaajan vieressä oleva voidaan piilottaa. */
 export function landmarks(houses: readonly House[], ground: (x: number, y: number) => number): Landmark[] {
   let shared: THREE.Material | null = null;
   return houses.flatMap((house) => {
-    const mesh = house.kind ? housesMesh([house], ground) : null;
+    const mesh = house.kind ? housesMesh([house], ground, true) : null;
     if (!mesh) return [];
     // Yksi yhteinen materiaali
     if (shared) { (mesh.material as THREE.Material).dispose(); mesh.material = shared; } else shared = mesh.material as THREE.Material;
     mesh.geometry.computeBoundingBox();
-    const b = mesh.geometry.boundingBox!;
-    return { mesh, ring: house.ring, x: (b.min.x + b.max.x) / 2, y: -(b.min.z + b.max.z) / 2, top: b.max.y };
+    const b = mesh.geometry.boundingBox!, shade = contactShade(house.ring, ground);
+    mesh.add(shade);
+    return { mesh, shade, ring: house.ring, x: (b.min.x + b.max.x) / 2, y: -(b.min.z + b.max.z) / 2, top: b.max.y };
   });
+}
+
+const SHADE = new THREE.MeshBasicMaterial({ color: '#000000', vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+
+/** Pehmeä varjo maassa seinän juuressa: ilman sitä rakennus näyttää kameran kuvassa leijuvan. */
+function contactShade(ring: readonly Vec2[], ground: (x: number, y: number) => number): THREE.Mesh {
+  const cx = mean(ring.map((p) => p.x)), cy = mean(ring.map((p) => p.y)), pos: number[] = [], col: number[] = [];
+  const out = ring.map((p) => { const d = Math.hypot(p.x - cx, p.y - cy) || 1; return { x: p.x + ((p.x - cx) / d) * 1.6, y: p.y + ((p.y - cy) / d) * 1.6 }; });
+  const put = (p: Vec2, a: number) => { pos.push(p.x, ground(p.x, p.y) + 0.05, -p.y); col.push(0, 0, 0, a); };
+  ring.forEach((p, i) => {
+    const j = (i + 1) % ring.length;
+    put(p, 0.6); put(ring[j], 0.6); put(out[j], 0);
+    put(p, 0.6); put(out[j], 0); put(out[i], 0);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  return new THREE.Mesh(geo, SHADE);
 }
 
 /** Etäisyys talon seinään (m), sisällä 0. */
