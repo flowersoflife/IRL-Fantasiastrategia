@@ -10,7 +10,8 @@ import { Storage } from '../location/storage';
 import { h } from '../ui/dom';
 import { rich, setText } from '../ui/icons';
 import type { World3D } from '../view3d/world3d';
-import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard, YawFuser } from './optics';
+import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard } from './optics';
+import { YawFuser } from '../location/yawFuser';
 
 /** Suuntanauhan leveys asteina. */
 const STRIP = 90;
@@ -22,6 +23,8 @@ const SETTLE = 2;
 export interface Mark { id: string; icon: string; p: Vec2 }
 
 export interface ArHost {
+  /** Kartan kanssa yhteinen suunta, jota sen omistaja päivittää. Simulaatiossa null: näkymä laskee oman. */
+  yaw: YawFuser | null;
   /** Pelaajan paikka, sen virhe (m), laitteen mittaama vauhti (m/s) ja sijainnin aika (s). */
   position(): { p: Vec2; geo: GeoCoordinate; accuracy: number; speed: number | null; time: number } | null;
   /** Suuntanauhalla näkyvät asiat (oma linna, obeliski). */
@@ -60,7 +63,7 @@ export class ArView {
   private readonly panel = h('div', { class: 'ar-align hidden' });
   private readonly ticks = new Map<string, HTMLElement>();
   private readonly pose = new PoseSwitch();
-  private readonly yaw = new YawFuser();
+  private readonly yaw: YawFuser;
   private readonly walk = new WalkGuard();
   private angles: Angles | null = null;
   private lastRel = -Infinity;
@@ -87,7 +90,8 @@ export class ArView {
     this.world.setLens((w, ht) => verticalFov(this.focal(w, ht), ht));
     this.video.addEventListener('loadedmetadata', () => this.relens());
     this.buildUi();
-    this.yaw.bias = Storage.loadHeadingOffset();
+    this.yaw = host.yaw ?? new YawFuser();
+    if (!host.yaw) this.yaw.bias = Storage.loadHeadingOffset();
     window.addEventListener('deviceorientation', this.onRelative as EventListener);
     window.addEventListener('deviceorientationabsolute', this.onAbsolute as EventListener);
     document.addEventListener('visibilitychange', this.onVisibility);
@@ -137,7 +141,7 @@ export class ArView {
     const t = e.timeStamp / 1000;
     this.lastRel = t;
     this.feed(e as Angles, t);
-    if (typeof e.webkitCompassHeading === 'number') this.yaw.absolute(e.webkitCompassHeading + screenAngle() + this.declination(), t);
+    if (!this.host.yaw && typeof e.webkitCompassHeading === 'number') this.yaw.absolute(e.webkitCompassHeading + screenAngle() + this.declination(), t);
   };
 
   private onAbsolute = (e: OrientationEvent) => {
@@ -145,13 +149,13 @@ export class ArView {
     const t = e.timeStamp / 1000;
     // Puhelin ilman gyroskooppia: asentokin tulee kompassista.
     if (t - this.lastRel > 1) this.feed(e as Angles, t);
-    this.yaw.absolute(attitude(e.alpha, e.beta, e.gamma, screenAngle()).heading + this.declination(), t);
+    if (!this.host.yaw) this.yaw.absolute(attitude(e.alpha, e.beta, e.gamma, screenAngle()).heading + this.declination(), t);
   };
 
   private feed({ alpha, beta, gamma }: Angles, t: number): void {
     const a = attitude(alpha, beta, gamma, screenAngle());
     this.angles = { alpha, beta, gamma };
-    this.yaw.relative(a.heading, t);
+    if (!this.host.yaw) this.yaw.relative(a.heading, t);
     this.pose.update(a.pitch, t, a.up);
   }
 

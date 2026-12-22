@@ -34,6 +34,7 @@ import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, 
 import { aerialCanvas } from '../map/aerial';
 import type { TileSource } from '../map/tileSources';
 import type { ArView, Mark } from '../ar/arView';
+import type { YawFuser } from '../location/yawFuser';
 import type { Detail, World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
@@ -122,6 +123,8 @@ export class CampaignView implements Host {
   private speedGps: number | null = null;
   private fixTime = 0;
   /** Kompassin korjaus kohdistuksesta (main.ts asettaa). */
+  /** Puhelimen suunta, jos se tulee antureista: sama kohdistus kartalla ja komentajan näkymässä. */
+  yaw: YawFuser | null = null;
   onHeadingOffset: ((deg: number) => void) | null = null;
   /** Asentoanturin lupa saatiin: kartan suuntanuolikin toimii. */
   onSensors: (() => void) | null = null;
@@ -1279,6 +1282,7 @@ export class CampaignView implements Host {
       const { ArView } = await import('../ar/arView');
       const { World3D } = await import('../view3d/world3d');
       ar = new ArView({
+        yaw: this.yaw,
         position: () => this.pos && this.area ? { p: this.area.toLocal(this.pos), geo: this.pos, accuracy: this.accuracy, speed: this.speedGps, time: this.fixTime } : null,
         marks: () => this.arMarks(),
         tap: (at) => this.arTap(at),

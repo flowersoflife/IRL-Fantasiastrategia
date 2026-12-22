@@ -2,20 +2,27 @@ import { normalizeDegrees } from '../core/geo';
 import { askOrientation, attitude } from './attitude';
 import { HeadingFilter } from './headingFilter';
 import { Storage } from './storage';
-import type { HeadingProvider } from './types';
+import type { HeadingProvider, LocationSample } from './types';
+import { YawFuser } from './yawFuser';
 
 type OrientationEventWithCompass = DeviceOrientationEvent & { webkitCompassHeading?: number };
 
+const screenAngle = () => screen.orientation?.angle ?? 0;
+
 /**
- * Kompassi selaimen DeviceOrientation-tapahtumista.
- * - Android/Chrome: 'deviceorientationabsolute', suunta kiertomatriisista (attitude.ts), joten se on oikein myös puhelin pystyssä.
+ * Suunta selaimen DeviceOrientation-tapahtumista: gyroskooppi antaa liikkeen, kompassi pohjoisen ja kävely GPS:n mukaan
+ * korjaa kompassin, joka on selvästi väärässä (YawFuser).
+ * - Android/Chrome: 'deviceorientation' (gyroskooppi) ja 'deviceorientationabsolute' (kompassi), suunta kiertomatriisista
+ *   (attitude.ts), joten se on oikein myös puhelin pystyssä.
  * - iOS/Safari: webkitCompassHeading (vaatii luvan napautuksesta).
- * Näytön kierto huomioidaan (screen.orientation.angle).
  */
 export class DeviceHeadingProvider implements HeadingProvider {
+  /** Sama suunta kartalle ja komentajan näkymälle. */
+  readonly yaw = new YawFuser();
   private filter = new HeadingFilter();
-  private offset = Storage.loadHeadingOffset();
   private running = false;
+  private lastRel = -Infinity;
+  private pitch = -90;
 
   /** Eranto (°): magneettisesta pohjoisesta kartan pohjoiseen. Pääohjelma asettaa sen sijainnista. */
   declination = 0;
@@ -23,16 +30,23 @@ export class DeviceHeadingProvider implements HeadingProvider {
   rawHeading = 0;
   statusText = 'Kompassi ei käynnissä';
 
+  constructor() {
+    this.yaw.bias = Storage.loadHeadingOffset();
+    this.filter.timeConstant = 0.12;   // gyroskooppi on jo tasainen
+  }
+
   get heading(): number {
-    return normalizeDegrees(this.filter.value + this.offset);
+    return this.filter.value;
   }
 
   get calibrationOffset(): number {
-    return this.offset;
+    return this.yaw.bias;
   }
   set calibrationOffset(v: number) {
-    this.offset = ((v % 360) + 540) % 360 - 180;
-    Storage.saveHeadingOffset(this.offset);
+    const b = ((v % 360) + 540) % 360 - 180;
+    // Komentajan näkymän kohdistus on jo samassa suunnassa: vain talteen, jotta kohdistus pysyy voimassa.
+    if (Math.abs(b - this.yaw.bias) > 0.01) this.yaw.setBias(b);
+    Storage.saveHeadingOffset(b);
   }
 
   async requestPermission(): Promise<void> {
@@ -42,33 +56,59 @@ export class DeviceHeadingProvider implements HeadingProvider {
   start(): void {
     if (this.running) return;
     this.running = true;
-    const w = window as Window;
-    const absolute = 'ondeviceorientationabsolute' in w;
-    w.addEventListener(absolute ? 'deviceorientationabsolute' : 'deviceorientation', this.onOrientation as EventListener);
+    window.addEventListener('deviceorientation', this.onRelative as EventListener);
+    window.addEventListener('deviceorientationabsolute', this.onAbsolute as EventListener);
     this.statusText = 'Odotetaan kompassia (liikuta puhelinta)';
   }
 
   stop(): void {
     this.running = false;
-    window.removeEventListener('deviceorientationabsolute', this.onOrientation as EventListener);
-    window.removeEventListener('deviceorientation', this.onOrientation as EventListener);
+    window.removeEventListener('deviceorientation', this.onRelative as EventListener);
+    window.removeEventListener('deviceorientationabsolute', this.onAbsolute as EventListener);
   }
 
-  private onOrientation = (e: OrientationEventWithCompass) => {
-    let heading: number | null = null;
-    const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
-    if (typeof e.webkitCompassHeading === 'number') {
-      heading = e.webkitCompassHeading + screenAngle; // iOS: valmiiksi myötäpäivään pohjoisesta
-    } else if (e.absolute !== false && typeof e.alpha === 'number') {
-      heading = attitude(e.alpha, e.beta ?? 0, e.gamma ?? 0, screenAngle).heading;
-    }
-    if (heading === null) {
-      this.statusText = 'Kompassia ei saatavilla tällä laitteella';
-      return;
-    }
-    this.rawHeading = normalizeDegrees(heading + this.declination);
-    this.filter.process(this.rawHeading, performance.now() / 1000);
-    this.available = true;
-    this.statusText = 'Kompassi päällä';
+  /** Uusi sijainti: kun pelaaja kävelee puhelin kädessä edessään, kulkusuunta paljastaa väärän kompassin. Palauttaa true, kun suunta korjattiin. */
+  walked(s: LocationSample): boolean {
+    if (s.course == null || !Number.isFinite(s.course) || (s.speed ?? 0) < 0.9 || s.accuracy > 20 || this.pitch < -85 || this.pitch > 15) return false;
+    if (!this.yaw.course(s.course, s.time)) return false;
+    Storage.saveHeadingOffset(this.yaw.bias);
+    return true;
+  }
+
+  private onRelative = (e: OrientationEventWithCompass) => {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    const t = e.timeStamp / 1000;
+    this.lastRel = t;
+    this.feed(e, t);
+    if (typeof e.webkitCompassHeading === 'number') this.compass(e.webkitCompassHeading + screenAngle(), t);
+    else if (e.absolute) this.compass(attitude(e.alpha, e.beta, e.gamma, screenAngle()).heading, t);
+    this.publish(t);
   };
+
+  private onAbsolute = (e: OrientationEventWithCompass) => {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    const t = e.timeStamp / 1000;
+    // Puhelin ilman gyroskooppia: asentokin tulee kompassista.
+    if (t - this.lastRel > 1) this.feed(e, t);
+    this.compass(attitude(e.alpha, e.beta, e.gamma, screenAngle()).heading, t);
+    this.publish(t);
+  };
+
+  private feed(e: DeviceOrientationEvent, t: number): void {
+    const a = attitude(e.alpha!, e.beta!, e.gamma!, screenAngle());
+    this.pitch = a.pitch;
+    this.yaw.relative(a.heading, t);
+  }
+
+  private compass(h: number, t: number): void {
+    this.rawHeading = normalizeDegrees(h + this.declination);
+    this.yaw.absolute(this.rawHeading, t);
+  }
+
+  private publish(t: number): void {
+    if (!this.yaw.ready) return;
+    this.filter.process(this.yaw.heading, t);
+    this.available = true;
+    this.statusText = this.yaw.aligned ? 'Kompassi päällä, suunta kohdistettu' : 'Kompassi päällä';
+  }
 }

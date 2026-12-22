@@ -8,6 +8,8 @@ export interface LocationSample {
   time: number;
   /** Laitteen mittaama vauhti (m/s), tai null, jos laite ei kerro sitä. */
   speed?: number | null;
+  /** Kulkusuunta GPS:stä (0 = pohjoinen, 90 = itä), tai null paikallaan. */
+  course?: number | null;
 }
 
 /** Sijainnin lähde: oikea GPS tai simulaatio. Muu peli käyttää vain tätä rajapintaa. */

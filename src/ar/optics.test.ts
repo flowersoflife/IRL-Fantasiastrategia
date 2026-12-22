@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { deltaAngleDegrees } from '../core/geo';
 import { attitude, declination } from '../location/attitude';
-import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard, YawFuser } from './optics';
+import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard } from './optics';
+import { YawFuser } from '../location/yawFuser';
 
 const near = (a: number, b: number, tol = 0.01) => expect(Math.abs(deltaAngleDegrees(a, b))).toBeLessThan(tol);
 
@@ -84,6 +85,40 @@ describe('katselusuunta', () => {
     f.align();
     near(run(f, 5, 30, 90), f.heading, 1);
     near(run(f, 30, 330, 0, 0.03), f.heading, 5);
+  });
+  /** Kävelee suuntaan 40° ± 30° heilahdellen; GPS antaa todellisen kulkusuunnan (kohina ±10°) kerran sekunnissa. */
+  const stroll = (f: YawFuser, from: number, to: number, err: number, skew = 0) => {
+    let fixed = 0;
+    for (let s = from; s < to; s++) if (f.course(run(f, s, s + 1, err) + skew + (s % 2 ? 10 : -10), s + 1)) fixed++;
+    return fixed;
+  };
+  it('kävely korjaa väärinpäin olevan kompassin ja korjaus pysyy', () => {
+    const f = new YawFuser();
+    run(f, 0, 3, 170);
+    expect(stroll(f, 3, 15, 170)).toBe(1);
+    near(run(f, 15, 40, 170), f.heading, 12);
+    near(f.bias, -170, 12);
+    // Kompassi toipuu: kohdistettu suunta ei käänny takaisin
+    near(run(f, 40, 60, 0), f.heading, 12);
+  });
+  it('kävely ei muuta kunnossa olevaa eikä käsin kohdistettua suuntaa', () => {
+    const f = new YawFuser();
+    run(f, 0, 3, 15);
+    expect(stroll(f, 3, 20, 15)).toBe(0);
+    f.align();
+    expect(stroll(f, 20, 40, 15, 90)).toBe(0);
+  });
+  it('kävely ei korjaa, jos kulkusuunta vaihtelee', () => {
+    const f = new YawFuser();
+    run(f, 0, 3, 0);
+    for (let s = 3; s < 30; s++) { const h = run(f, s, s + 1, 0); expect(f.course(h + 120 * Math.sin(s), s + 1)).toBe(false); }
+  });
+  it('korjaus nollataan ja asetetaan käsin', () => {
+    const f = new YawFuser();
+    f.setBias(20);
+    near(run(f, 0, 3, -20), f.heading, 1);
+    f.setBias(0);
+    near(run(f, 3, 30, 0), f.heading, 1);
   });
   it('tauon jälkeen suunta haetaan uudelleen kompassista', () => {
     const f = new YawFuser();
