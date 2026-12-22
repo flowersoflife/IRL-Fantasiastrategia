@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { housesMesh, housesMeshes, rocksMesh } from './houses';
+import { housesMesh, housesMeshes, landmarks, rocksMesh, toWall } from './houses';
 
 const ring = [[36, -14], [44, -14], [44, 0], [36, 0]].map(([x, y]) => ({ x, y }));
 
@@ -19,4 +19,17 @@ test('tavallinen talo on kallio ja valittu talo fantasiarakennus', () => {
   assert.deepEqual(count(housesMeshes([inn], 1000, () => 0)), count([housesMesh([inn], () => 0)!]));
   assert.deepEqual(count(housesMeshes([plain], 1000, () => 0)), count([rocksMesh([plain], () => 0)!]));
   assert.equal(housesMeshes([plain, inn], 1000, () => 0).length, 2);
+});
+
+test('kameranäkymän rakennukset: vain valitut talot, talon kohdalla ja huippu katossa', () => {
+  const list = landmarks([{ ring, h: 4 }, { ring, h: 4, kind: 'inn' }, { ring: ring.map((p) => ({ x: p.x + 50, y: p.y })), h: 6, kind: 'temple' }], () => 10);
+  assert.equal(list.length, 2);
+  assert.ok(Math.abs(list[0].x - 40) < 2 && Math.abs(list[0].y + 7) < 2 && list[0].top > 14);
+  assert.equal(list[0].mesh.material, list[1].mesh.material);
+});
+
+test('etäisyys seinään', () => {
+  assert.equal(toWall(ring, { x: 40, y: -7 }), 0);
+  assert.equal(toWall(ring, { x: 30, y: -7 }), 6);
+  assert.equal(toWall([...ring].reverse(), { x: 47, y: 4 }), 5);
 });

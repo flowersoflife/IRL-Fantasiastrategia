@@ -61,18 +61,19 @@ const ccw = (ring: readonly Vec2[]): Vec2[] => {
   return a < 0 ? [...ring].reverse() : [...ring];
 };
 
-/** Talot suorina lohkoina oikeilla pohjilla ja korkeuksilla, sekä niiden reunaviivat kohdistusta varten. */
-export function houseOccluders(houses: readonly House[], ground: Ground): { solid: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
+/** Talot suorina lohkoina oikeilla pohjilla ja korkeuksilla (solidIf valitsee talot), sekä kaikkien talojen reunaviivat kohdistusta varten. */
+export function houseOccluders(houses: readonly House[], ground: Ground, solidIf: (h: House) => boolean = () => true): { solid: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
   const pos: number[] = [], line: number[] = [];
   for (const house of houses) {
     if (house.ring.length < 3) continue;
     const ring = ccw(house.ring), hs = ring.map((p) => ground(p.x, p.y)), low = Math.min(...hs) - 1, top = Math.max(...hs) + house.h;
+    const full = solidIf(house);
     ring.forEach((p, i) => {
       const q = ring[(i + 1) % ring.length];
-      pos.push(p.x, low, -p.y, q.x, low, -q.y, q.x, top, -q.y, p.x, low, -p.y, q.x, top, -q.y, p.x, top, -p.y);
+      if (full) pos.push(p.x, low, -p.y, q.x, low, -q.y, q.x, top, -q.y, p.x, low, -p.y, q.x, top, -q.y, p.x, top, -p.y);
       line.push(p.x, top, -p.y, q.x, top, -q.y, p.x, hs[i], -p.y, p.x, top, -p.y);
     });
-    for (const i of earcut(ring.flatMap((p) => [p.x, p.y]))) pos.push(ring[i].x, top, -ring[i].y);
+    if (full) for (const i of earcut(ring.flatMap((p) => [p.x, p.y]))) pos.push(ring[i].x, top, -ring[i].y);
   }
   const solid = new THREE.BufferGeometry(), edges = new THREE.BufferGeometry();
   solid.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
