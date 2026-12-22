@@ -276,6 +276,16 @@ export const RULES = {
    * sekunnin ja sama laji pause sekunnin päästä. show ja badges = kuinka kauas ja montako merkkiä kartalla näkyy.
    */
   places: { reach: 15, time: 6, max: 3, mana: 0.15, gold: 0.5, sight: 180, army: 4, xp: 25, study: 8, hire: 20, reveal: 250, revealTime: 60, again: 300, pause: 90, show: 180, badges: 24, botRange: 320 },
+  /**
+   * Voittotavat (victory.ts). Obeliski herää wake sekunnin kohdalla, hallinta ulottuu reach metriin, ja paikka on vähintään
+   * gap metrin päässä linnoista; hereillä se näyttää kaikille light metriä ympäriltään. obelisk ja crown = sekunteja hallussa, points = pisteraja. Pisteet minuutissa: village, site ja
+   * place; kerralla: treasure, kill (joukko) ja conquer (valtakunta).
+   */
+  goal: {
+    wake: 180, reach: 30, gap: 70, light: 60,
+    obelisk: { short: 180, normal: 300, long: 600 }, crown: { short: 120, normal: 240, long: 480 }, points: { short: 60, normal: 100, long: 160 },
+    village: 1, site: 2, place: 1, treasure: 5, kill: 0.2, conquer: 15,
+  },
   /** Kylä: komentajan on oltava näin lähellä, ja kylät vähintään näin kaukana omista linnasta ja kylistä. */
   villageAt: 20, villageGap: 110,
   /** Muut rakennukset vain linnan tai kylän lähelle. */

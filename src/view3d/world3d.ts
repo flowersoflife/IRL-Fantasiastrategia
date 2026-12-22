@@ -20,6 +20,7 @@ import type { Vec2 } from '../core/geo';
 import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Eye, type Game, type Order } from '../campaign/rules';
 import { PLACES, placeState, shownPlaces, type Place } from '../campaign/places';
 import { SITES } from '../campaign/scenario';
+import { OBELISK_HEIGHT, obeliskModel, type ObeliskModel } from './obelisk';
 import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
 import { CELL, T, type Grid } from '../campaign/terrain';
 import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
@@ -119,7 +120,7 @@ const FLOWERS = ['#ffffff', '#ff6b5e', '#ffd84a', '#b78bff', '#6fb6ff'];
 const HALLS: Partial<Record<BuildingType, { name: ModelName; h: number }>> = {
   village: { name: 'hall1', h: 14 }, hall: { name: 'hall2', h: 17 }, capitol: { name: 'hall3', h: 22 },
 };
-interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null }
+interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null; tower?: ObeliskModel }
 interface Effect { update(t: number): boolean; obj: THREE.Object3D }
 
 /** Instanssiosa: yksi InstancedMesh, jonka paikat täytetään joka kuvassa. */
@@ -951,8 +952,11 @@ export class World3D {
     const guards = g.s.units.reduce((n, u) => n + (u.guard === site.id ? 1 : 0), 0);
     if (!v) {
       const group = new THREE.Group();
-      let spin: THREE.Object3D | null = null;
-      if (site.kind === 'mana') {
+      let spin: THREE.Object3D | null = null, tower: ObeliskModel | undefined;
+      if (site.kind === 'obelisk') {
+        tower = obeliskModel();
+        group.add(tower.group);
+      } else if (site.kind === 'mana') {
         spin = new THREE.Mesh(new THREE.OctahedronGeometry(2.6), new THREE.MeshStandardMaterial({ color: '#7fb4ff', emissive: '#3a66ff', emissiveIntensity: 0.8, roughness: 0.2, flatShading: true }));
         spin.position.y = 5;
         spin.scale.y = 1.6;
@@ -989,27 +993,33 @@ export class World3D {
         group.add(chest);
         spin = chest;
       }
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(7, 0.45, 6, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: owner }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(tower ? 9 : 7, 0.45, 6, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: owner }));
       ring.position.y = 0.4;
       group.add(ring);
       group.position.set(site.x, this.heightAt(site.x, site.y), -site.y);
       group.traverse((ch) => { ch.castShadow = true; });
+      if (tower) {   // hallinnan raja maaston pinnassa
+        const reach = this.ring(site, RULES.goal.reach, '#ffe39a', 0.8, true);
+        reach.position.copy(group.position).negate();
+        group.add(reach);
+      }
       const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
       label.center.set(0.5, 0);
       label.renderOrder = 11;
-      label.position.set(site.x, group.position.y + 11, -site.y);
+      label.position.set(site.x, group.position.y + (tower ? OBELISK_HEIGHT + 3 : 11), -site.y);
       this.pieces.add(group, label);
-      v = { group, label, ring, key: '', spin };
+      v = { group, label, ring, key: '', spin, tower };
       this.sites.set(site.id, v);
     }
-    const key = `${owner}|${guards}|${site.taken ? 1 : 0}`;
+    const key = `${owner}|${guards}|${site.taken ? 1 : 0}${site.awake ? 1 : 0}${site.contested ? 1 : 0}`;
     if (v.key === key) return;
     v.key = key;
     (v.ring.material as THREE.MeshBasicMaterial).color.set(owner);
+    v.tower?.light(site.awake ? (site.owner >= 0 ? owner : '#ffe39a') : null);
     if (site.taken && site.kind === 'treasure' && v.spin) v.spin.visible = false;
     const mat = v.label.material as THREE.SpriteMaterial;
     mat.map?.dispose();
-    mat.map = new THREE.CanvasTexture(siteLabel(SITES[site.kind].icon, guards && !site.taken ? `⚔️${guards}` : '', site.taken));
+    mat.map = new THREE.CanvasTexture(siteLabel(SITES[site.kind].icon, site.contested ? '⚔️' : v.tower && !site.awake ? '💤' : guards && !site.taken ? `⚔️${guards}` : '', site.taken));
     mat.map.colorSpace = THREE.SRGBColorSpace;
     mat.needsUpdate = true;
     v.label.scale.set(0.042, 0.0525, 1);

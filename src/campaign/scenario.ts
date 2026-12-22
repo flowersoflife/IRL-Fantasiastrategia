@@ -5,7 +5,7 @@ import type { Vec2 } from '../core/geo';
 import { RELIEF } from './relief';
 import { CELL, T, type Grid } from './terrain';
 
-export type SiteKind = 'mana' | 'gold' | 'treasure' | 'horse';
+export type SiteKind = 'mana' | 'gold' | 'treasure' | 'horse' | 'obelisk';
 export interface Site extends Vec2 {
   id: number;
   kind: SiteKind;
@@ -16,6 +16,8 @@ export interface Site extends Vec2 {
   cap?: number;
   /** Aarre on jo noudettu. */
   taken?: boolean;
+  /** Obeliski on herännyt, ja paikalla on useampi valtakunta (victory.ts). */
+  awake?: boolean; contested?: boolean;
   /** Vartijoiden määrä aloituksessa (hirviöleiri kohteen vieressä). */
   guards: number;
 }
@@ -25,6 +27,7 @@ export const SITES: Record<SiteKind, { name: string; icon: string; info: string 
   gold: { name: 'Kultasuoni', icon: '💰', info: 'Vallattuna tuottaa kultaa, kultakaivos vieressä vielä enemmän' },
   treasure: { name: 'Aarre', icon: '💎', info: 'Komentaja noutaa aarteen kävelemällä sen luo' },
   horse: { name: 'Hevoslaidun / pyöräparkki', icon: '🐎', info: 'Komentaja saa täältä hevosen: pyörällä pysyy mukana' },
+  obelisk: { name: 'Obeliski', icon: '🗼', info: 'Voittotavan kohde: kello käy sille, joka on täällä yksin' },
 };
 
 export type ScenarioId = 'mixed' | 'goldrush' | 'manawell' | 'treasure';
@@ -70,6 +73,7 @@ export function siteFit(g: Grid, i: number, kind: SiteKind): number {
     case 'mana': return Math.min(water, 12) * 4 + level * 25;
     case 'treasure': return Math.min(forest, 20) * 2;
     case 'horse': return Math.min(open, 40) - level * 20;
+    case 'obelisk': return 0;   // oma paikanhaku: victory.ts
   }
 }
 

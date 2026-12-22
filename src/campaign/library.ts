@@ -9,10 +9,11 @@ import {
   type BuildingType, type Cost, type Game, type RaceId, type UnitType,
 } from './rules';
 import { PLACES } from './places';
+import { GOAL_IDS, GOALS, goalText, LENGTH_IDS } from './victory';
 import { FOREST_SPEED, T, TERRAIN } from './terrain';
 
-type Tab = 'build' | 'units' | 'spells' | 'upgrades' | 'terrain';
-const TABS: [Tab, string, string][] = [['build', '🏗️', 'Rakennukset'], ['units', '⚔️', 'Yksiköt'], ['spells', '✨', 'Taiat'], ['upgrades', '⚒️', 'Päivitykset'], ['terrain', '🌲', 'Maasto']];
+type Tab = 'goals' | 'build' | 'units' | 'spells' | 'upgrades' | 'terrain';
+const TABS: [Tab, string, string][] = [['goals', '🏆', 'Voitto'], ['build', '🏗️', 'Rakennukset'], ['units', '⚔️', 'Yksiköt'], ['spells', '✨', 'Taiat'], ['upgrades', '⚒️', 'Päivitykset'], ['terrain', '🌲', 'Maasto']];
 
 export interface LibraryCtx { game: Game | null; fid: number; race: RaceId }
 
@@ -52,6 +53,7 @@ export function openLibrary(ctx: LibraryCtx, tab?: Tab): void {
 
 function render(t: Tab, ctx: LibraryCtx): HTMLElement[] {
   switch (t) {
+    case 'goals': return goals(ctx);
     case 'build': return buildings(ctx);
     case 'units': return units(ctx);
     case 'spells': return spells(ctx);
@@ -99,6 +101,26 @@ function status(ctx: LibraryCtx, type: BuildingType): HTMLElement | null {
   }
   const top = Math.max(...mine.map((b) => b.lvl));
   return badge(`✅ ${mine.length}${top > 1 ? ` · ⬆️${top}` : ''}`, 'ok');
+}
+
+// ---------- Voittotavat ----------
+
+function goals(ctx: LibraryCtx): HTMLElement[] {
+  const now = ctx.game && ctx.game.s.phase !== 'setup' ? ctx.game.s.goal ?? 'conquest' : null, G = RULES.goal;
+  return [
+    section('🏆 Voittotavat (valitaan ennen peliä)', h('div', { class: 'lib-grid' }, ...GOAL_IDS.map((id) => step(GOALS[id].icon, GOALS[id].name, [
+      GOALS[id].info,
+      ...(id === 'conquest' ? [] : [h('div', { class: 'lib-l dim' }, LENGTH_IDS.map((l) => goalText(id, l)).join(' · '))]),
+      ...(now === id ? [badge('📍 nyt', 'ok')] : []),
+    ])))),
+    section('📜 Aina voimassa', h('div', { class: 'lib-grid' },
+      step('💀', 'Häviö', ['Komentajan kaatuminen tai linnan menetys pudottaa pelistä.']),
+      step('⚔️', 'Viimeinen pystyssä', ['Muiden kaataminen voittaa jokaisessa voittotavassa.']))),
+    section('🗼 Obeliski', h('div', { class: 'lib-grid' },
+      step('🗼', 'Paikka', ['Linnojen puolivälissä, kuivalla maalla talojen ulkopuolella, mieluiten polun varrella.']),
+      step('💤', 'Herää', [`${G.wake / 60} minuutin kohdalla. Sen jälkeen kaikki näkevät sen ympäristön, eikä komentaja ole siellä piilossa.`]),
+      step('⏱️', 'Kello', ['Aika kertyy eikä nollaudu, vaikka paikan menettäisi. Kahden valtakunnan ollessa paikalla kello seisoo.']))),
+  ];
 }
 
 // ---------- Rakennukset ----------

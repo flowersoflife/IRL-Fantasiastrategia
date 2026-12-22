@@ -20,13 +20,15 @@ import {
 import { voiceAreas } from './relay';
 import { makePlaces, placeAt, shownPlaces, type Place } from './places';
 import { SCENARIOS, type Site } from './scenario';
+import { goalStrip } from './viewGoal';
+import { GOALS, LENGTHS } from './victory';
 import { Sfx } from './sfx';
 import { SquadLayer } from './squadLayer';
 import { applyShape, CELL, Grid } from './terrain';
 import { fetchHouses, fetchTerrain } from './vectorTiles';
 import { clock, meter, Tips, Toasts } from './viewKit';
 import { MapPieces } from './viewMap';
-import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
+import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, type Rival, type GoalSetup, type SoloSetup } from './viewPanels';
 import { aerialCanvas } from '../map/aerial';
 import type { TileSource } from '../map/tileSources';
 import type { Detail, World3D } from '../view3d/world3d';
@@ -379,6 +381,8 @@ export class CampaignView implements Host {
     state.fog = cfg.fog;
     state.horse = cfg.horse;
     state.relay = cfg.relay;
+    state.goal = cfg.goal;
+    state.goalLength = cfg.length;
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
     let spot = here ? this.findSpot(g, 0, 'castle') : at ?? this.randomSpot(g);
@@ -471,7 +475,10 @@ export class CampaignView implements Host {
     if (!a || !t) return;
     this.saveSetup();
     const setups: FactionSetup[] = cfg.bots.map((b) => ({ race: b.race, bot: true, style: pickStyle(b) }));
-    const g = new Game(newGame(a.center, a.sizeMeters, t.cells, t.relief, cfg.scenario, setups, 'bots', t.ground));
+    const state = newGame(a.center, a.sizeMeters, t.cells, t.relief, cfg.scenario, setups, 'bots', t.ground);
+    state.goal = cfg.goal;
+    state.goalLength = cfg.length;
+    const g = new Game(state);
     g.autoStart();
     this.begin(g);
     this.follow = null;
@@ -1329,7 +1336,8 @@ export class CampaignView implements Host {
       h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, hp.el, more),
       h('div', { class: 'cv-top-row cv-more-row' }, lag.el, post.el, lvl.el, fire.el, horse.el, army.el, castle.el, rivals, sound),
     );
-    this.top.className = 'cv-top solo';
+    const goal = g.s.phase === 'setup' ? null : this.goalRow(g, fid);
+    this.top.className = `cv-top solo${goal ? ' goal' : ''}`;
     this.setMore();
     const set = (c: { v: HTMLElement; r: HTMLElement }, v: string, r = '') => {
       setText(c.v, v);
@@ -1368,6 +1376,7 @@ export class CampaignView implements Host {
       set(post, `${wood ? (seen ? '🌲👀' : '🌲🫥') : ''}${high ? `${high > 1 ? '🏔️' : '⛰️'}🔭` : ''}`);
       rivals.style.display = play || g.over ? '' : 'none';
       for (const r of rivalEls) r.el.classList.toggle('out', !r.x.alive);
+      goal?.update();
     };
     this.topUpdate();
   }
@@ -1384,6 +1393,13 @@ export class CampaignView implements Host {
     if (dense) lines.push(this.spotted(g, fid) ? '🌲👀 metsässä, mutta sinut on huomattu' : `🌲🫥 piilossa: vihollinen huomaa vasta ${g.hideRange(c)} m päästä. Taika tai isku paljastaa ${RULES.hide.reveal} s`);
     if (lvl) lines.push(`${lvl > 1 ? '🏔️ vuori' : '⛰️ kukkula'}: näet ${Math.round(g.commanderVision(fid))} m, taiat kantavat ×${String(RULES.vantage.spell[lvl]).replace('.', ',')}`);
     return lines.join('\n');
+  }
+
+  /** Voittotavan rivi yläpalkin alle (ei valloituksessa). */
+  private goalRow(g: Game, fid: number | null) {
+    const goal = goalStrip(g, fid, this.tips);
+    if (goal) this.top.firstElementChild!.after(goal.el);
+    return goal;
   }
 
   /** Yläpalkin loput tiedot näkyviin tai piiloon. Oletuksena kartta edellä: puhelimella vain ohut rivi ja varoitukset. */
@@ -1429,9 +1445,11 @@ export class CampaignView implements Host {
       return { el, f, vals };
     });
     this.top.replaceChildren(h('div', { class: 'cv-kings' }, ...cards.map((c) => c.el), clk, this.soundButton(), this.moreButton()));
-    this.top.className = 'cv-top bots';
+    const goal = this.goalRow(g, null);
+    this.top.className = `cv-top bots${goal ? ' goal' : ''}`;
     this.setMore();
     this.topUpdate = () => {
+      goal?.update();
       clk.textContent = `⏱ ${clock(g.s.time)}`;
       for (const c of cards) {
         const f = c.f;
@@ -1503,10 +1521,18 @@ function rivals(v: unknown, min: number, max: number, fallback: Rival[]): Rival[
   return out.length >= min ? out : fallback;
 }
 
+function loadGoal(v: Record<string, unknown>): GoalSetup {
+  return {
+    goal: (v.goal as string) in GOALS ? (v.goal as GoalSetup['goal']) : 'conquest',
+    length: (v.length as string) in LENGTHS ? (v.length as GoalSetup['length']) : 'normal',
+  };
+}
+
 function loadSolo(): SoloSetup {
   const v = readJson('irl-strategia.asetukset') ?? {};
   return {
     scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as SoloSetup['scenario']) : 'mixed',
+    ...loadGoal(v),
     race: RACE_IDS.includes(v.race as SoloSetup['race']) ? (v.race as SoloSetup['race']) : 'human',
     rivals: rivals(v.rivals, 1, 3, [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }]),
     fog: v.fog !== false,
@@ -1521,6 +1547,7 @@ function loadBots(): BotSetup {
   const v = readJson('irl-strategia.botit.asetukset') ?? {};
   return {
     scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as BotSetup['scenario']) : 'mixed',
+    ...loadGoal(v),
     bots: rivals(v.bots, 2, 4, RACE_IDS.map((race) => ({ race, style: 'random' as const }))),
   };
 }

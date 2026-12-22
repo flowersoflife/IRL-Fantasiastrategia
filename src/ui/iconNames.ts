@@ -1,5 +1,5 @@
 // Tehty työkalulla tools/pack-icons.py, älä muokkaa käsin. Järjestys = paikka kuvassa src/assets/icons.webp.
-export const ICON_COLS = 10, ICON_ROWS = 10;
+export const ICON_COLS = 10, ICON_ROWS = 11;
 export const ICON_NAMES = [
   'farm', 'mine', 'lumber', 'village', 'hive', 'smithy', 'wasp', 'chest', 'gold', 'hammer',
   'wheat', 'mana', 'heart', 'star', 'horn', 'banner', 'swords', 'wand', 'crown', 'build',
@@ -11,4 +11,5 @@ export const ICON_NAMES = [
   'rider', 'knight', 'mage', 'catapult', 'trebuchet', 'elemental', 'goblin', 'orc', 'orcArcher', 'wolf',
   'ogre', 'rainbow', 'dragon', 'longbow', 'paladin', 'warcaster', 'pyro', 'spirit', 'giant', 'drake',
   'dragonling', 'infantry', 'scout', 'elfRider', 'horse', 'walker', 'king', 'orcLord', 'elfQueen', 'army',
+  'obelisk',
 ] as const;

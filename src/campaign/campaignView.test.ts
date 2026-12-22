@@ -185,3 +185,23 @@ test('kartta edellä: asetusten välilehti piiloutuu, ja uuden alueen valinta on
   press('area:go');
   assert.equal(made!.sizeMeters, 600);
 });
+
+test('voittotapa valitaan asetuksissa ja näkyy pelin yläreunassa', async () => {
+  await makeView();
+  assert.ok(document.querySelector('.cv-win-len.hidden'), 'valloituksella ei ole pituutta');
+  press('goal:crown');
+  press('len:short');
+  assert.match(btn('len:short').textContent!, /2 min/);
+  press('found:here');
+  const g = view.game!;
+  assert.equal(g.s.goal, 'crown');
+  assert.equal(g.s.goalLength, 'short');
+  const o = g.s.sites.find((x) => x.kind === 'obelisk')!;
+  pass(3);
+  assert.match(btn('goal').textContent!, /💤2:5\d.*m/u, 'uniaika ja matka');
+  tap(o.x, o.y);
+  assert.match(document.querySelector('.cv-info')!.textContent!, /💤/u);
+  await makeView();
+  assert.equal(view.game!.s.goal, 'crown', 'tallentuu');
+  assert.ok(document.querySelector('[data-k="goal"]'));
+});

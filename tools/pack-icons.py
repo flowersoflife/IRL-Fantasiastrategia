@@ -4,7 +4,7 @@
 Käyttö: python3 -I tools/pack-icons.py <kingdoms-of-magic/public/img>
 
 Lähteet: Kingdoms of Magicin kuvat (b_<nimi>.webp) ja tools/icons/arkki1–3.webp (4 × 4 kuvaketta, tehty samalla tyylillä).
-Uusi kuvake: lisää rivi KOM- tai SHEETS-tauluun ja aja uudelleen.
+Uusi kuvake: lisää rivi KOM-, SHEETS- tai OWN-tauluun ja aja uudelleen.
 """
 import sys
 from pathlib import Path
@@ -31,6 +31,7 @@ KOM = {
 # Johtajien kasvokuvat: lähdekuva ja rajaus (x, y, sivu) 256 pikselin kuvassa.
 FACES = {'king': ('mageBattle', 78, 8, 104), 'orcLord': ('morkoRaskas', 82, 2, 104), 'elfQueen': ('scout', 84, 2, 92)}
 
+OWN = ['obelisk']
 WHITE_GAPS = {'trebuchet', 'morkoJousi', 'catapult', 'dragon', 'morko'}
 
 
@@ -96,6 +97,10 @@ troop = Image.new('RGBA', (400, 256))
 for src, x in (('archer', 0), ('spearman', 144), ('heavyInf', 72)):
     troop.alpha_composite(kom(src), (x, 0))
 icons['army'] = fit(troop)
+
+# Omat 3D-malleista piirretyt kuvakkeet (obeliski: src/view3d/obelisk.ts).
+for name in OWN:
+    icons[name] = fit(Image.open(ROOT / f'tools/icons/{name}.webp').convert('RGBA'))
 
 rows = -(-len(icons) // COLS)
 atlas = Image.new('RGBA', (COLS * CELL, rows * CELL))

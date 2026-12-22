@@ -4,6 +4,7 @@ import { Bot, type BotStyle } from './ai';
 import { BUILDINGS, Game, newGame, UNITS, type BuildingType, type FactionSetup, type RaceId, type UnitType } from './rules';
 import { makePlaces } from './places';
 import type { ScenarioId } from './scenario';
+import { GOALS, type GoalId, type GoalLength } from './victory';
 import type { LandmarkKind } from '../map/landmarks';
 import { CELL, Grid, T } from './terrain';
 
@@ -86,6 +87,8 @@ export interface SimOptions {
   factions?: { race: RaceId; style: BotStyle; castle?: number }[];
   /** Käskyt kulkevat komentajalta 📯 (oletus päällä). */
   relay?: boolean;
+  /** Voittotapa (oletus valloitus) ja sen pituus. */
+  goal?: GoalId; length?: GoalLength;
   /** Fantasiarakennuksia kartalla: maalla noin 20, kaupungissa satoja (oletus 0). */
   places?: number;
   /** Kutsutaan joka askeleen jälkeen ennen tapahtumien tyhjennystä (vianetsintään). */
@@ -108,6 +111,7 @@ export function runMatch(o: SimOptions): SimResult {
   const state = newGame({ lat: 60, lon: 22 }, size, cells, relief, o.scenario ?? 'mixed', setups, 'bots');
   state.maxTime = o.maxTime ?? 2400;
   state.relay = o.relay ?? true;
+  if (o.goal) { state.goal = o.goal; state.goalLength = o.length ?? 'normal'; }
   const game = new Game(state, rand);
   if (o.places) state.places = randomPlaces(game.grid, o.places, seeded(o.seed + 7));
   game.autoStart();
@@ -157,6 +161,7 @@ export function summarize(results: SimResult[]): string {
   const times = results.map((r) => r.time).sort((a, b) => a - b);
   lines.push(`Otteluita ${results.length}, kesto mediaani ${Math.round(times[times.length >> 1] / 60)} min (min ${Math.round(times[0] / 60)}, max ${Math.round(times[times.length - 1] / 60)})`);
   lines.push(`Aikaraja: ${results.filter((r) => r.reason === '⏰').length}, komentaja kaatui: ${results.filter((r) => r.reason.startsWith('💀')).length}, linna tuhottiin: ${results.filter((r) => r.reason.startsWith('🏰')).length}`);
+  for (const d of Object.values(GOALS)) { const n = results.filter((r) => r.reason === `${d.icon} ${d.name}`).length; if (n) lines.push(`${d.name}: ${n}`); }
   lines.push('Tyylit:', ...by((f) => f.style));
   lines.push('Rodut:', ...by((f) => f.race));
   if (results.some((r) => r.factions.some((f) => f.cap))) lines.push('Linnan sallittu taso:', ...by((f) => `taso ${f.cap}`));
