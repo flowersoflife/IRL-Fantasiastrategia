@@ -150,10 +150,16 @@ kulmista: kulmia raahataan, napautus lisää kulman lähimmälle sivulle ja ↩�
 Sama valinta avautuu GPS:llä ☰ → 📍 Alue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: ☰ → 🖥️ Simulaatio.
 
 **Aloitusasetukset** (ennen linnaa): 🌫️ näkyvyys (sumu: viholliset näkyvät vain omien joukkojen, rakennusten ja
-komentajan lähellä; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
+komentajan näkölinjalla; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
 tietokonetilassa) ja bottien linnat ⚖️ kauas / 🎲 arvotut / 🤝 samasta paikasta lähelle / 👆 itse valitut (napautetaan
 jokaiselle botille paikka). Sumussa näkee kauas 🔭 vartiotornista (500 m), 👁️ paljastus -taika näyttää kaukaisen alueen
 30 sekunniksi ja 🧿 näkyorbi jättää pysyvän silmän (enintään 2). Nähdyt vihollisen rakennukset jäävät muistiin.
+
+**Komentajan näkö** (`src/campaign/sight.ts`): komentaja näkee aukealla 160 m, kukkulalta 1,5- ja vuorelta 2-kertaisen matkan.
+Metsä, talot, kalliot ja mäet katkaisevat näön: metsään näkee 20–40 m, mutta kukkulalta latvojen yli. 🏰-paneelin tähystys 👁️
+pidentää matkaa (160 → 200 → 250 → 300 m). Valkoinen viiva kartalla ja 3D:ssä on näköraja, ja näkemätön alue on tumma.
+Napautus maastoon näyttää hetken katkoviivalla, mitä komentaja näkisi siitä, ja kävelykohteesta näkyy sama.
+Joukot, rakennukset ja taiat näkevät yhä koko ympyränsä. Botit eivät käytä sumua: ne tietävät vihollisten paikat.
 
 **Linnan ja kylän rakennusalue**: linnan ympärille (70 / 90 / 110 m linnan tason mukaan) ja valmiin kylän ympärille (katkoviivaympyrä) voi rakentaa, vaikka komentaja on kaukana.
 Perusalue 45 m (komentajan oma kantama on 60 m), 🏛️ kaupungintalo kasvattaa sen 75 metriin (yksi per kylä) ja

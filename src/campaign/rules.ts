@@ -12,6 +12,7 @@ import { orderOf, relayTick, sendOrder, type Dispatch } from './relay';
 import { RELIEF_INFO } from './relief';
 import { held, placesTick, type Place, type Visit } from './places';
 import { SCENARIOS, siteFit, type ScenarioId, type Site } from './scenario';
+import { inSight, lookAround, type Sight } from './sight';
 import { CELL, Grid, TERRAIN, T } from './terrain';
 import { award, obeliskSpot, usesObelisk, victoryTick, type GoalId, type GoalLength } from './victory';
 import type { FigureKind, FormationId, Fx, SquadSprite, Weapon } from './visualTypes';
@@ -39,6 +40,8 @@ export interface Faction {
   /** Into 🔥 0–1: kävely nostaa, paikallaan olo laskee. */
   into: number;
   rangeLevel: number; castleLevel: number;
+  /** Tähystyksen taso 0–3 (puuttuu = 0). */
+  scoutLevel?: number;
   /** Komentajalla on hevonen (pelaajan pyörä). */
   horse?: boolean;
   upgrades: Partial<Record<UpgradeId, boolean>>;
@@ -102,7 +105,10 @@ export interface CampaignState {
 interface Lead { p: Vec2 | null; lag: boolean; route: Vec2[]; end: Vec2 | null; credit: number; until: number }
 
 /** Näköpiste: paikka ja säde (m). */
-export interface Eye extends Vec2 { r: number }
+/** sight = maaston mukaan laskettu näköala (komentaja); ilman sitä näkyy koko ympyrä. */
+export interface Eye extends Vec2 { r: number; sight?: Sight }
+/** Komentajan näköraja kartalla: now = nyt, there = kohteesta tai napautetusta paikasta, next = seuraavalla tähystyksen tasolla. */
+export interface SightRing { sight: Sight; kind: 'now' | 'there' | 'next' }
 export interface GameEvent { text: string; fid: number }
 /** Bottien aloituspaikat: kaukana toisistaan, satunnaiset, samasta paikasta (ihmisen linnan ympärillä) tai itse valitut. */
 export type BotStartMode = 'far' | 'random' | 'together' | 'manual';
@@ -797,6 +803,23 @@ export class Game {
     return null;
   }
 
+  whyNotUpgradeScout(fid: number): string | null {
+    const cost = RULES.scoutCost[this.f(fid).scoutLevel ?? 0];
+    if (this.over) return '🏁';
+    if (cost === undefined) return '✅';
+    if (!this.castleOf(fid)) return '🏰❓';
+    return this.missing(fid, cost);
+  }
+  /** Tähystys 👁️: komentaja näkee sumussa kauemmas. */
+  upgradeScout(fid: number): string | null {
+    const why = this.whyNotUpgradeScout(fid);
+    if (why) return why;
+    const f = this.f(fid), lvl = f.scoutLevel ?? 0;
+    this.pay(fid, RULES.scoutCost[lvl]);
+    f.scoutLevel = lvl + 1;
+    return null;
+  }
+
   whyNotCastleUp(fid: number): string | null {
     const f = this.f(fid), next = CASTLE_LEVELS[f.castleLevel], c = this.castleOf(fid);
     if (this.over) return '🏁';
@@ -861,9 +884,20 @@ export class Game {
   spellRange(fid: number, id: SpellId): number {
     return Math.round(SPELLS[id].range * RULES.vantage.spell[this.grid.level(this.f(fid).commander)]);
   }
-  /** Komentajan näkösäde (m): kukkulalta ja vuorelta kauemmas. */
-  commanderVision(fid: number): number {
-    return RULES.vision.commander * RULES.vantage.vision[this.grid.level(this.f(fid).commander)];
+  /** Kuinka kauas komentaja näkee aukealla (m) paikasta at: tähystyksen taso, ja kukkulalta tai vuorelta kauemmas. */
+  commanderVision(fid: number, at: Vec2 = this.f(fid).commander, scout = this.f(fid).scoutLevel ?? 0): number {
+    return Math.round(RULES.scout[scout] * RULES.vantage.vision[this.grid.level(at)]);
+  }
+  private readonly views = new Map<string, Sight>();
+  /** Mitä komentaja näkisi paikasta at: metsä, talot, kalliot ja mäet katkaisevat näön. Lasketaan uudestaan noin 3 m välein. */
+  sightFrom(fid: number, at: Vec2 = this.f(fid).commander, scout?: number): Sight {
+    const r = this.commanderVision(fid, at, scout), key = `${Math.round(at.x / 3)},${Math.round(at.y / 3)},${r}`;
+    let v = this.views.get(key);
+    if (!v) {
+      if (this.views.size > 12) this.views.clear();
+      this.views.set(key, v = lookAround(this.grid, at, r));
+    }
+    return v;
   }
   /** Miten läheltä metsässä oleva komentaja huomataan (m), tai 0, jos hän ei ole piilossa. */
   hideRange(c: Commander): number {
@@ -1692,7 +1726,7 @@ export class Game {
   /** Valtakunnan näköpisteet: komentaja, rakennukset ja joukot. */
   eyes(fid: number): Eye[] {
     const s = this.s, V = RULES.vision, out: Eye[] = [], f = this.f(fid);
-    if (f.alive && !f.commander.down) out.push({ x: f.commander.x, y: f.commander.y, r: this.commanderVision(fid) });
+    if (f.alive && !f.commander.down) out.push({ x: f.commander.x, y: f.commander.y, r: this.commanderVision(fid), sight: this.sightFrom(fid) });
     for (const b of s.buildings) if (b.side === fid) out.push({ x: b.x, y: b.y, r: b.type === 'castle' ? V.castle : b.type === 'tower' ? V.tower : b.type === 'village' ? V.village : V.building });
     for (const u of s.units) if (u.side === fid) out.push({ x: u.x, y: u.y, r: UNITS[u.type].fly ? V.fly : V.unit });
     for (const p of s.places ?? []) if (p.owner === fid && p.kind === 'keep') out.push({ x: p.x, y: p.y, r: RULES.places.sight });
@@ -1704,7 +1738,7 @@ export class Game {
 
   /** Näkyykö piste näköpisteistä. */
   static seen(eyes: Eye[], p: Vec2): boolean {
-    for (const e of eyes) { const dx = e.x - p.x, dy = e.y - p.y; if (dx * dx + dy * dy <= e.r * e.r) return true; }
+    for (const e of eyes) { const dx = e.x - p.x, dy = e.y - p.y; if (dx * dx + dy * dy <= e.r * e.r && (!e.sight || inSight(e.sight, p))) return true; }
     return false;
   }
 

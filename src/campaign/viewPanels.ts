@@ -382,6 +382,18 @@ export class Panels {
         why: () => g.whyNotUpgradeRange(this.fid),
         on: () => this.report(g.upgradeRange(this.fid)),
       }),
+      // Ilman sumua kaikki näkyy jo, eikä tähystyksestä ole hyötyä.
+      ...(g.s.fog ? [this.tile({
+        key: 'scoutUp', icon: '👁️', have: this.have,
+        cost: () => RULES.scoutCost[f().scoutLevel ?? 0] ?? null,
+        badge: () => `${RULES.scout[f().scoutLevel ?? 0]}`,
+        tip: () => {
+          const lvl = f().scoutLevel ?? 0, next = RULES.scout[lvl + 1], [, hill, mountain] = RULES.vantage.vision;
+          return `Tähystys: komentaja näkee sumussa ${RULES.scout[lvl]} m${next ? ` → ${next} m` : ''}\nKukkulalta ⛰️ ${Math.round((next ?? RULES.scout[lvl]) * hill)} m, vuorelta 🏔️ ${Math.round((next ?? RULES.scout[lvl]) * mountain)} m`;
+        },
+        why: () => g.whyNotUpgradeScout(this.fid),
+        on: () => this.report(g.upgradeScout(this.fid)),
+      })] : []),
       this.tile({
         key: 'trade', icon: '🏪', have: this.have,
         cost: () => ({ gold: RULES.trade.gold }),
@@ -403,7 +415,7 @@ export class Panels {
         why: () => g.whyNotUpgradeTroops(this.fid, id), on: () => this.report(g.upgradeTroops(this.fid, id)),
       });
     });
-    const children = [row('🏰', 'Linna ja käskyn kantama', this.host.tips, ...this.castleTiles()), row('⚒️', 'Pajan päivitykset joukoille', this.host.tips, ...ups)];
+    const children = [row('🏰', g.s.fog ? 'Linna, käskyn kantama ja tähystys' : 'Linna ja käskyn kantama', this.host.tips, ...this.castleTiles()), row('⚒️', 'Pajan päivitykset joukoille', this.host.tips, ...ups)];
     const upgradable = g.s.buildings.filter((b) => b.side === this.fid && b.lvl < maxLevel(b.type));
     if (upgradable.length) children.push(row('⬆️', 'Rakennusten seuraava taso', this.host.tips, ...upgradable.map((b) => this.upgradeTile(b))));
     this.shownKingdom = this.kingdomKey();
