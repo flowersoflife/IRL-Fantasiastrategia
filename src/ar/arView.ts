@@ -15,7 +15,7 @@ import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard, YawFuser 
 /** Suuntanauhan leveys asteina. */
 const STRIP = 90;
 /** Kamera sammuu, kun puhelin on ollut näin kauan vaakatasossa (s). */
-const CAMERA_REST = 20;
+const CAMERA_REST = 8;
 /** Sijainnin tasoitus (s): lähellä olevat asiat eivät hypi GPS:n mukana. */
 const SETTLE = 2;
 
@@ -30,8 +30,11 @@ export interface ArHost {
   toast(text: string, ms?: number): void;
   /** Kompassin korjaus muuttui (°). */
   offset(deg: number): void;
+  /** Saako nosto avata näkymän nyt (ei kesken paneelin, valinnan tai napautuksen). */
+  allow(): boolean;
   /** Vaihto kartan ja komentajan näkymän välillä. */
   shown(on: boolean): void;
+  /** Kamera ei aukea: näkymä pois. */
   exit(): void;
 }
 
@@ -63,7 +66,9 @@ export class ArView {
   private lastRel = -Infinity;
   private at: Vec2 | null = null;
   private last = 0;
-  private flatSince = 0;
+  private flatSince = performance.now() / 1000;
+  /** Pelaaja palasi karttaan napista: näkymä avautuu vasta uudesta nostosta. */
+  private dismissed = false;
   private fov = Storage.loadArFov();
   private aligning = false;
   private asked = false;
@@ -147,7 +152,7 @@ export class ArView {
     const a = attitude(alpha, beta, gamma, screenAngle());
     this.angles = { alpha, beta, gamma };
     this.yaw.relative(a.heading, t);
-    this.pose.update(a.pitch, t);
+    this.pose.update(a.pitch, t, a.up);
   }
 
   private declination(): number {
@@ -169,7 +174,8 @@ export class ArView {
       else this.at = { x: this.at.x + (pos.p.x - this.at.x) * k, y: this.at.y + (pos.p.y - this.at.y) * k };
       this.walk.update(pos.p, pos.speed, pos.time);
     }
-    const up = this.pose.upright && this.ready && !!this.at && this.yaw.ready;
+    if (!this.pose.upright) this.dismissed = false;
+    const up = this.pose.upright && !this.dismissed && this.ready && !!this.at && this.yaw.ready && (this.on || (!this.walk.walking && this.host.allow()));
     if (up !== this.on) this.show(up);
     if (!up) {
       if (this.stream && now - this.flatSince > CAMERA_REST) this.closeCamera();
@@ -248,7 +254,7 @@ export class ArView {
       return el;
     };
     this.alignBtn.addEventListener('click', (e) => { e.stopPropagation(); this.align(true); });
-    this.buttons.append(b('🗺️ Lopeta', () => this.host.exit()), this.alignBtn);
+    this.buttons.append(b('🗺️ Kartta', () => { this.dismissed = true; }), this.alignBtn);
     const fov = h('input', { type: 'range', min: '45', max: '90', step: '1', value: String(this.fov) });
     fov.setAttribute('aria-label', 'Kuvakulma');
     fov.addEventListener('input', () => { this.fov = Number(fov.value); this.relens(); });
