@@ -151,6 +151,14 @@ describe('kävely', () => {
     g.update({ x: 5, y: 0 }, 0, 5);
     expect(g.update({ x: 5, y: 0 }, 0, 6)).toBe(false);
   });
+  it('avaa, kun sijainti lakkaa päivittymästä kävelyn jälkeen', () => {
+    const g = new WalkGuard();
+    for (let t = 0; t <= 4; t++) g.update({ x: t * 1.3, y: 0 }, 1.3, t);
+    expect(g.walking).toBe(true);
+    g.rest();
+    expect(g.walking).toBe(false);
+    expect(g.update({ x: 5.2, y: 0 }, 0, 60)).toBe(false);
+  });
   it('toimii ilman laitteen vauhtia', () => {
     const g = new WalkGuard();
     for (let t = 0; t <= 8; t++) g.update({ x: t * 1.3, y: 0 }, null, t);
