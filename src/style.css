@@ -383,7 +383,8 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 @media (max-width: 480px) { .cv-win.many .cv-meter { display: none; } }
 
 /* Komentajan näkymä 📷: kameran kuva, sen päällä pelin 3D-maailma ja napit. */
-.ar-stage { position: absolute; inset: 0; z-index: 0; background: #000; overflow: hidden; touch-action: none; }
+/* z-index 1: myös 3D-näkymän canvaksen (0) päällä. #hud (1) on DOMissa myöhemmin, joten se jää ylimmäksi. */
+.ar-stage { position: absolute; inset: 0; z-index: 1; background: #000; overflow: hidden; touch-action: none; }
 .ar-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ar-stage.walk .ar-video { filter: brightness(.45); }
 .ar-stage.walk canvas.w3d { visibility: hidden; }
