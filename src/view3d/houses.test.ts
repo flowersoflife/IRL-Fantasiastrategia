@@ -33,3 +33,11 @@ test('etäisyys seinään', () => {
   assert.equal(toWall(ring, { x: 30, y: -7 }), 6);
   assert.equal(toWall([...ring].reverse(), { x: 47, y: 4 }), 5);
 });
+
+test('rinteessä kameranäkymän rakennus on kulmien keskikorkeudella ja tyvi ulottuu maan alle', () => {
+  const slope = (x: number) => 10 + (x - 36) / 4, house = { ring, h: 4, kind: 'inn' as const }, [l] = landmarks([house], slope), map = housesMesh([house], slope)!;
+  map.geometry.computeBoundingBox();
+  assert.ok(Math.abs(map.geometry.boundingBox!.max.y - l.top - 1) < 1e-3);
+  assert.ok(l.mesh.geometry.boundingBox!.min.y < 9);
+  assert.equal(l.mesh.children[0], l.shade);
+});
