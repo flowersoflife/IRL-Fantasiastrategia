@@ -767,6 +767,8 @@ export class CampaignView implements Host {
 
   /** Tietokonetila (main.ts asettaa): hiirikävely ja aloituspaikan valinta kartalta. */
   desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void; target?(): GeoCoordinate | null; teleport?(c: GeoCoordinate): void; ride?(on: boolean): void } | null = null;
+  /** Oikea sijainti nyt (main.ts asettaa), myös simulaatiossa. Kutsuu on vasta, kun sijainti löytyy; ongelmat näytetään pelaajalle. */
+  locate: ((on: (c: GeoCoordinate) => void) => void) | null = null;
   private startCb: ((c: GeoCoordinate) => void) | null = null;
   /** Seuraava karttanapsautus valitsee aloituspaikan. */
   chooseStartOnMap(cb: (c: GeoCoordinate) => void): void {
@@ -850,6 +852,15 @@ export class CampaignView implements Host {
       if (fit && ring.length >= 3) map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [24, 56], paddingBottomRight: [24, 210] });
       panel();
     };
+    /** Haettu tai oma paikka: alue siirtyy sinne ja kartta näyttää sen kokonaan. */
+    const moveTo = (c: GeoCoordinate) => {
+      if (cfg.shape === 'custom') { poly = []; added.length = 0; cfg.shape = 'square'; }
+      center = c;
+      redraw(true);
+    };
+    const locate = this.locate;
+    // Sijainti voi tulla vasta, kun valinta on jo suljettu tai avattu uudelleen.
+    const here = locate ? () => locate((c) => { if (this.panels.id === 'area' && map.hasLayer(layer)) moveTo(c); }) : undefined;
     const search = () => {
       const input = h('input', { class: 'cv-search', type: 'search', placeholder: '🔍 Livonsaari, Naantali…', enterKeyHint: 'search', value: query }) as HTMLInputElement;
       const go = () => {
@@ -857,9 +868,7 @@ export class CampaignView implements Host {
         void this.searchPlace(query).then((c) => {
           if (!c) return;
           this.panels.searchDone();
-          if (cfg.shape === 'custom') { poly = []; added.length = 0; cfg.shape = 'square'; }
-          center = c;
-          redraw(true);
+          moveTo(c);
         });
       };
       input.addEventListener('input', () => { query = input.value; });
@@ -883,7 +892,7 @@ export class CampaignView implements Host {
       this.areaTap = null;
       this.panels.close();
       done(a);
-    });
+    }, here);
     this.areaTap = (c) => {
       if (cfg.shape === 'custom') {
         // Uusi kulma lähimmälle sivulle (pienin lisäys kehään), jotta muoto ei mene ristiin.
