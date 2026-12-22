@@ -22,7 +22,7 @@ export const STATE_VERSION = 3;
 
 /** guard = seuraa komentajaa, home = puolustaa linnaa, attack = vihollisen rakennuksiin (fid = valittu valtakunta), move = paikka */
 export type Order = { type: 'guard' | 'home' } | { type: 'attack'; fid?: number } | ({ type: 'move' } & Vec2);
-export interface Commander extends Vec2 { side: number; hp: number; down: boolean; cd?: number; hd?: number }
+export interface Commander extends Vec2 { side: number; hp: number; down: boolean; cd?: number; hd?: number; /** Taika tai isku paljasti metsästä tähän aikaan asti. */ shown?: number }
 export interface Faction {
   id: number; name: string; race: RaceId; color: string; icon: string;
   /** Botti ohjaa (style = bottityyli). */
@@ -96,6 +96,21 @@ export function roughOf(type: UnitType): Partial<Record<number, number>> | null 
   const d = UNITS[type];
   if (d.fly) return null;
   return d.stats.horse ? ROUGH_HORSE : d.group === 'siege' ? ROUGH_SIEGE : null;
+}
+
+/** Paikka marssijonossa: kaksi rinnakkain, rivit marssipisteen takana sen kulkemaa reittiä (uusin ensin) pitkin. */
+function columnSlot(trail: Vec2[], head: Vec2, k: number): Vec2 {
+  let left = Math.floor(k / 2) * FORMATION_RULES.row, a = head, dx = 1, dy = 0;
+  for (const b of trail) {
+    const d = dist(a, b);
+    if (d < 0.01) continue;
+    dx = (a.x - b.x) / d; dy = (a.y - b.y) / d;
+    if (left <= d) { a = { x: a.x - dx * left, y: a.y - dy * left }; left = 0; break; }
+    left -= d;
+    a = b;
+  }
+  const side = k % 2 ? 3 : -3;
+  return { x: a.x - dx * left - dy * side, y: a.y - dy * left + dx * side };
 }
 
 export const isBuilding = (t: Target): t is Building => 'lvl' in t;
@@ -195,6 +210,8 @@ export class Game {
   /** Muodostelmien laskenta (ei tallenneta): joukon paikka rivissä, marssipisteet ja suunnat. */
   private slots = new Map<number, Vec2>();
   private march = new Map<string, Vec2>();
+  /** Marssipisteiden jäljet (uusin ensin), joita marssijono seuraa tiellä. */
+  private trails = new Map<string, Vec2[]>();
   private facing = new Map<string, number>();
   private legion = new Map<number, number>();
   private covered = new Set<number>();
@@ -792,6 +809,31 @@ export class Game {
     if (order.type === 'attack' || order.type === 'move') this.fx.push({ kind: 'horn', x: f.commander.x, y: f.commander.y, side: fid, color: f.color });
   }
 
+  // ---------- Komentajan asemapaikka ----------
+
+  /** Taian kantama (m) komentajan paikasta: kukkulalta ja vuorelta pidempi. 0 = komentajan ympärille. */
+  spellRange(fid: number, id: SpellId): number {
+    return Math.round(SPELLS[id].range * RULES.vantage.spell[this.grid.level(this.f(fid).commander)]);
+  }
+  /** Komentajan näkösäde (m): kukkulalta ja vuorelta kauemmas. */
+  commanderVision(fid: number): number {
+    return RULES.vision.commander * RULES.vantage.vision[this.grid.level(this.f(fid).commander)];
+  }
+  /** Miten läheltä metsässä oleva komentaja huomataan (m), tai 0, jos hän ei ole piilossa. */
+  hideRange(c: Commander): number {
+    return (c.shown ?? 0) > this.s.time ? 0 : RULES.hide.spot[this.grid.dense[this.grid.index(c)]];
+  }
+  /** Huomaako valtakunta side (−1 = hirviöt) komentajan? Piilossa olevan huomaa vain läheltä tai 👁️ paljastuksella. */
+  notices(side: number, c: Commander): boolean {
+    const r = this.hideRange(c), s = this.s;
+    if (!r || side === c.side) return true;
+    const own = side >= 0 ? this.f(side) : null;
+    return !!own && own.alive && !own.commander.down && dist(own.commander, c) <= r
+      || s.units.some((u) => u.side === side && u.hp > 0 && dist(u, c) <= r)
+      || s.buildings.some((b) => b.side === side && b.hp > 0 && dist(b, c) <= r)
+      || s.zones.some((z) => z.side === side && z.kind === 'eye' && dist(z, c) <= z.r);
+  }
+
   // ---------- Taiat ----------
 
   whyNotCast(fid: number, id: SpellId, p?: Vec2): string | null {
@@ -803,7 +845,8 @@ export class Game {
     if (d.circle && !this.has(fid, 'circle')) return '🔒🗿';
     if ((f.spellCd[id] ?? 0) > 0) return `⏳${Math.ceil(f.spellCd[id]!)}`;
     if (f.mana < d.mana) return `🔮❌ ${d.mana}`;
-    if (p && d.range && dist(p, f.commander) > d.range) return `📏 ${Math.round(dist(p, f.commander))}/${d.range} m`;
+    const range = this.spellRange(fid, id);
+    if (p && range && dist(p, f.commander) > range) return `📏 ${Math.round(dist(p, f.commander))}/${range} m`;
     return null;
   }
 
@@ -815,6 +858,7 @@ export class Game {
     const why = this.whyNotCast(fid, id, at);
     if (why) return why;
     f.mana -= d.mana;
+    c.shown = s.time + RULES.hide.reveal;
     f.spellCd[id] = d.cooldown * (this.has(fid, 'circle') ? 0.75 : 1);
     const sp = this.spellPower(fid), caster: Stats = { atk: 0, def: 0, sp, hits: 1 };
     const foes = (r: number) => s.units.filter((u) => u.side !== fid && u.hp > 0 && dist(u, at) < r);
@@ -1109,7 +1153,7 @@ export class Game {
     for (const f of this.s.factions) {
       if (f.id === me.side || !f.alive || f.commander.down) continue;
       const d = dist(me, f.commander);
-      if (d < bd) { bd = d; best = f.commander; }
+      if (d < bd && this.notices(me.side, f.commander)) { bd = d; best = f.commander; }
     }
     if (best || unitsOnly) return best;
     for (const b of this.s.buildings) {
@@ -1162,6 +1206,7 @@ export class Game {
   private attack(from: Target, stats: Stats, to: Target): void {
     const fu = isUnit(from) ? from : null, d = fu ? UNITS[fu.type] : null;
     let st = stats;
+    if (isCommander(from)) from.shown = this.s.time + RULES.hide.reveal;
     const sit = this.situation(from, stats, to);
     if (fu) {
       const fresh = this.s.time - (fu.ft ?? -99) > 4;
@@ -1306,7 +1351,10 @@ export class Game {
         }
         const w = Math.max(3, Math.min(8, Math.ceil(Math.sqrt(units.length * 2))));
         const fx = Math.cos(hd), fy = Math.sin(hd);
+        // Tiellä tiivis muodostelma marssii kapeana jonona marssipisteen jälkiä pitkin, jotta kaikki pysyvät tiellä.
+        const trail = this.trails.get(fkey), onRoad = tight && !!trail && (order.type === 'move' || order.type === 'attack') && dist(m, anchor) > R.columnEnd && this.isRoad(m);
         const slotOf = (k: number) => {
+          if (onRoad) return columnSlot(trail!, m, k);
           const row = Math.floor(k / w), inRow = Math.min(w, units.length - row * w), col = (k % w) - (inRow - 1) / 2;
           return { x: m.x - fx * row * R.row - fy * col * R.slot, y: m.y - fy * row * R.row + fx * col * R.slot };
         };
@@ -1321,9 +1369,16 @@ export class Game {
         if (tight && (order.type === 'move' || order.type === 'attack')) {
           const left = dist(m, anchor);
           if (left > 1 && ok >= units.length * 0.55) {
-            const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * 0.85;
-            const step = Math.min(left, v * dt);
-            m = { x: m.x + (anchor.x - m.x) / left * step, y: m.y + (anchor.y - m.y) / left * step };
+            // Nopealla maalla vähän varaa, jotta takarivit ehtivät mukaan. Hitaassa maastossa rivien odotus riittää.
+            const slack = this.grid.speedAt(this.grid.index(m)) < 1 ? 1 : 0.85;
+            const v = Math.min(...units.map((u) => UNITS[u.type].speed * FORMATIONS[f.formation[UNITS[u.type].group]].speed)) * slack;
+            m = this.marchStep(m, anchor, v * dt, RACES[f.race].forest);
+            let t = this.trails.get(fkey);
+            if (!t || t.length && dist(t[0], m) > 30) {
+              if (this.trails.size > 40) this.trails.delete(this.trails.keys().next().value!);
+              this.trails.set(fkey, t = []);
+            }
+            if (!t.length || dist(t[0], m) >= 4) { t.unshift({ x: m.x, y: m.y }); if (t.length > 120) t.pop(); }
           }
         }
         this.march.set(fkey, m);
@@ -1346,6 +1401,15 @@ export class Game {
       }
     }
   }
+  private isRoad(p: Vec2): boolean { const c = this.grid.type(p); return c === T.ROAD || c === T.PATH; }
+
+  /** Marssipisteen askel: samaa reittiä ja samoilla maastokertoimilla kuin joukot, joten myös tiivis muodostelma hyötyy tiestä. */
+  private marchStep(m: Vec2, to: Vec2, move: number, forest: boolean): Vec2 {
+    const g = this.grid, i = g.index(m), p = g.passable(i) ? { x: m.x, y: m.y } : g.center(this.passableNear(i));
+    if (this.reachable(p, to)) this.stepTowards(p, to, move, false, forest);
+    return p;
+  }
+
   /** Joukko kuuluu tiiviiseen muodostelmaan (liikkuu muiden tahdissa). */
   private isTight(f: Faction, u: Unit) { const form = f.formation[UNITS[u.type].group]; return form === 'shieldwall' || form === 'legion'; }
 
@@ -1525,7 +1589,7 @@ export class Game {
   /** Valtakunnan näköpisteet: komentaja, rakennukset ja joukot. */
   eyes(fid: number): Eye[] {
     const s = this.s, V = RULES.vision, out: Eye[] = [], f = this.f(fid);
-    if (f.alive && !f.commander.down) out.push({ x: f.commander.x, y: f.commander.y, r: V.commander });
+    if (f.alive && !f.commander.down) out.push({ x: f.commander.x, y: f.commander.y, r: this.commanderVision(fid) });
     for (const b of s.buildings) if (b.side === fid) out.push({ x: b.x, y: b.y, r: b.type === 'castle' ? V.castle : b.type === 'tower' ? V.tower : b.type === 'village' ? V.village : V.building });
     for (const u of s.units) if (u.side === fid) out.push({ x: u.x, y: u.y, r: UNITS[u.type].fly ? V.fly : V.unit });
     for (const z of s.zones) if (z.side === fid && z.kind !== 'storm') out.push({ x: z.x, y: z.y, r: z.r });
@@ -1553,7 +1617,7 @@ export class Game {
     for (const f of s.factions) {
       if (!f.alive || f.commander.down || s.phase === 'setup' && !this.castleOf(f.id)) continue;
       const c = f.commander;
-      if (hidden(f.id, c)) continue;
+      if (hidden(f.id, c) || fog && !this.notices(fog.fid, c)) continue;
       out.push({ id: 1_000_000 + f.id, x: c.x, y: c.y, hd: c.hd ?? 0, kind: 'commander', n: 1, max: 1, color: f.color, icon: f.icon, formation: 'loose', fighting: (c.cd ?? 0) > ROUND - 1, fly: false });
     }
     return out;

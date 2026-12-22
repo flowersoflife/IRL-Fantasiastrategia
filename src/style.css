@@ -61,7 +61,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 
 /* ===================== Strategiapeli (campaignView): symbolit ensin ===================== */
 .terrain { image-rendering: pixelated; pointer-events: none; }
-.cv-root { --ink: #ffe9b8; --panel: rgba(35, 24, 14, .94); --edge: #b98a3c; --mute: #d9c69c; --miss: #ff7b6b; }
+.cv-root, .lib { --ink: #ffe9b8; --panel: rgba(35, 24, 14, .94); --edge: #b98a3c; --mute: #d9c69c; --miss: #ff7b6b; }
 .solo .toast { z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 96px); width: max-content; max-width: 86%; box-sizing: border-box; font-size: 15px; pointer-events: none; }
 .solo .status { top: calc(env(safe-area-inset-top, 0px) + 78px); font-size: 13px; padding: 6px 12px; }
 .cv-root button { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; font-family: inherit; }

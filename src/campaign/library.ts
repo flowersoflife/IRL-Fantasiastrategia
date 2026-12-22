@@ -6,9 +6,10 @@ import {
   BUILDINGS, CASTLE_LEVELS, costText, FORMATION_IDS, FORMATIONS, GROUPS, RACES, RULES, SPELL_IDS, SPELLS, UNITS, UPGRADE_IDS, UPGRADES, XP_LEVELS,
   type BuildingType, type Cost, type Game, type RaceId, type UnitType,
 } from './rules';
+import { FOREST_SPEED, T, TERRAIN } from './terrain';
 
-type Tab = 'build' | 'units' | 'spells' | 'upgrades';
-const TABS: [Tab, string, string][] = [['build', '🏗️', 'Rakennukset'], ['units', '⚔️', 'Yksiköt'], ['spells', '✨', 'Taiat'], ['upgrades', '⚒️', 'Päivitykset']];
+type Tab = 'build' | 'units' | 'spells' | 'upgrades' | 'terrain';
+const TABS: [Tab, string, string][] = [['build', '🏗️', 'Rakennukset'], ['units', '⚔️', 'Yksiköt'], ['spells', '✨', 'Taiat'], ['upgrades', '⚒️', 'Päivitykset'], ['terrain', '🌲', 'Maasto']];
 
 export interface LibraryCtx { game: Game | null; fid: number; race: RaceId }
 
@@ -52,6 +53,7 @@ function render(t: Tab, ctx: LibraryCtx): HTMLElement[] {
     case 'units': return units(ctx);
     case 'spells': return spells(ctx);
     case 'upgrades': return upgrades(ctx);
+    case 'terrain': return terrain();
   }
 }
 
@@ -211,6 +213,23 @@ function spells(ctx: LibraryCtx): HTMLElement[] {
     }))));
   }
   return out;
+}
+
+// ---------- Maasto ----------
+
+function terrain(): HTMLElement[] {
+  const x = (v: number) => `×${String(v).replace('.', ',')}`, V = RULES.vantage, H = RULES.hide.spot, see = (l: number) => Math.round(RULES.vision.commander * V.vision[l]);
+  const speed = (icon: string, name: string, v: string) => step(icon, name, [`nopeus ${v}`]);
+  return [
+    section('👑 Komentajan paikka', h('div', { class: 'lib-grid' },
+      step('🌲', 'Metsä: piilossa', [`vihollinen huomaa vasta läheltä: harva ${H[1]} m, tavallinen ${H[2]} m, tiheä ${H[3]} m`, h('div', { class: 'lib-l dim' }, `taika tai isku paljastaa ${RULES.hide.reveal} s, samoin vihollisen 👁️`)]),
+      step('⛰️', 'Kukkula', [`näet ${see(1)} m (tasaisella ${see(0)} m)`, `taiat kantavat ${x(V.spell[1])}`]),
+      step('🏔️', 'Vuori', [`näet ${see(2)} m`, `taiat kantavat ${x(V.spell[2])}`]))),
+    section('⚔️ Joukkojen nopeus', h('div', { class: 'lib-grid' },
+      speed('🛣️', 'Tie', x(TERRAIN[T.ROAD].speed)), speed('🥾', 'Polku', x(TERRAIN[T.PATH].speed)), speed('🟩', 'Aukio', x(TERRAIN[T.OPEN].speed)),
+      speed('🌾', 'Pelto', x(TERRAIN[T.FIELD].speed)), speed('🌲', 'Metsä', `${x(FOREST_SPEED[1])} harva, ${x(FOREST_SPEED[2])} tavallinen, ${x(FOREST_SPEED[3])} tiheä`),
+      speed('🟫', 'Suo', x(TERRAIN[T.WETLAND].speed)), speed('〰️', 'Oja', x(TERRAIN[T.DITCH].speed)))),
+  ];
 }
 
 // ---------- Päivitykset ----------
