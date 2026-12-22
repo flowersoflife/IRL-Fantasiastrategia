@@ -38,6 +38,8 @@ const MAX_STEPS = 8, STEP_BUDGET_MS = 14;
 const SPEEDS = [0, 1, 4, 16];
 /** 3D-näkymän valinta laitteella. */
 const PREF_3D = 'tornipeli.3d';
+/** Yläpalkin lisätiedot auki laitteella. */
+const PREF_MORE = 'tornipeli.ylapalkki';
 const TERRAIN_ICONS: Record<string, string> = { avomaa: '🟩', tie: '🛣️', polku: '🥾', pelto: '🌾', metsä: '🌲', suo: '🟫', oja: '〰️', vesi: '💧', rakennus: '🏠', reuna: '🚫' };
 
 export interface ViewOptions {
@@ -103,7 +105,7 @@ export class CampaignView implements Host {
   /** 3D-näkymän napautuksen näytön piste (osumat lasketaan siitä). */
   private clickAt: { x: number; y: number } | null = null;
   private ghostEl: HTMLElement | null = null;
-  private readonly btn3d = h('button', { class: 'btn cv-3d-btn' }, '🏔️');
+  private readonly btn3d = h('button', { class: 'btn cv-act' }, '🏔️');
 
   constructor(
     private readonly map: L.Map,
@@ -120,7 +122,9 @@ export class CampaignView implements Host {
     this.soloCfg = loadSolo();
     this.botCfg = loadBots();
     this.buildBar();
-    root.append(this.btn3d, this.credit);
+    this.btn3d.dataset.k = 'view3d';
+    this.bar.append(this.btn3d);
+    root.append(this.credit);
     this.btn3d.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btn3d)) return; this.tips.hide(); void this.toggle3D(); });
     this.tips.attach(this.btn3d, () => (this.w3d ? '🗺️ Kartta' : '🏔️ 3D-näkymä (vasen veto siirtää, oikea kääntää, rulla zoomaa)'));
     this.pieces = new MapPieces(map, (p) => this.ll(p));
@@ -762,7 +766,7 @@ export class CampaignView implements Host {
         m.on('drag', () => { center = geo(m.getLatLng()); shape?.setLatLngs(area()!.outline().map(ll)); });
         m.on('dragend', () => redraw());
       }
-      if (fit && ring.length >= 3) map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [30, 110], paddingBottomRight: [30, 380] });
+      if (fit && ring.length >= 3) map.fitBounds(L.latLngBounds(ring), { paddingTopLeft: [24, 56], paddingBottomRight: [24, 210] });
       panel();
     };
     const search = () => {
@@ -771,6 +775,7 @@ export class CampaignView implements Host {
         query = input.value;
         void this.searchPlace(query).then((c) => {
           if (!c) return;
+          this.panels.searchDone();
           if (cfg.shape === 'custom') { poly = []; added.length = 0; cfg.shape = 'square'; }
           center = c;
           redraw(true);
@@ -1265,6 +1270,7 @@ export class CampaignView implements Host {
       return { el, v, r };
     };
     const f = () => g.f(fid);
+    const more = this.moreButton();
     const perMin = (x: number) => `+${Math.round(x * 60)}`;
     const gold = chip('💰', () => `Kulta ${Math.floor(f().gold)}\n${perMin(g.income(fid) * g.intoMult(fid))} / min`);
     const ham = chip('🔨', () => `Hakut ${Math.floor(f().hammers)}\n${perMin(g.gathering(fid).hammers * g.intoMult(fid))} / min`);
@@ -1282,7 +1288,7 @@ export class CampaignView implements Host {
     const horse = chip('🐎', () => `Komentajan hevonen: enimmäisvauhti ${kmh()} km/h\nMatkasta saa intoa, manaa ja kokemusta enintään kävelyvauhtia.`);
     const army = chip('⚔️', () => 'Joukkoja');
     const castle = chip('🏰', () => 'Linnan kunto: menetys = häviö');
-    const post = chip('👑', () => this.stationTip(g, fid));
+    const post = chip('👑', () => this.stationTip(g, fid), 'keep');
     const rivals = h('span', { class: 'cv-rivals' });
     const rivalEls = g.s.factions.filter((x) => x.id !== fid).map((x) => {
       const el = h('span', { class: 'cv-rival' }, x.icon);
@@ -1292,11 +1298,11 @@ export class CampaignView implements Host {
       return { el, x };
     });
     this.top.replaceChildren(
-      h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, sound),
-      h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, horse.el, lag.el, army.el, castle.el, rivals),
-      h('div', { class: 'cv-top-row' }, post.el),
+      h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, hp.el, more),
+      h('div', { class: 'cv-top-row cv-more-row' }, lag.el, post.el, lvl.el, fire.el, horse.el, army.el, castle.el, rivals, sound),
     );
     this.top.className = 'cv-top solo';
+    this.setMore();
     const set = (c: { v: HTMLElement; r: HTMLElement }, v: string, r = '') => {
       if (c.v.textContent !== v) c.v.textContent = v;
       if (c.r.textContent !== r) c.r.textContent = r;
@@ -1329,8 +1335,9 @@ export class CampaignView implements Host {
       }
       const at = x.commander, wood = g.grid.dense[g.grid.index(at)] > 0, high = g.grid.level(at);
       post.el.style.display = play && !at.down && (wood || high) ? '' : 'none';
-      const parts = [wood ? (this.spotted(g, fid) ? '🌲 👀 huomattu' : '🌲 piilossa') : '', high ? `${high > 1 ? '🏔️' : '⛰️'} näet ja taiot kauemmas` : ''];
-      set(post, '', parts.filter(Boolean).join(' · '));
+      const seen = wood && this.spotted(g, fid);
+      post.el.classList.toggle('low', seen);
+      set(post, `${wood ? (seen ? '🌲👀' : '🌲🫥') : ''}${high ? `${high > 1 ? '🏔️' : '⛰️'}🔭` : ''}`);
       rivals.style.display = play || g.over ? '' : 'none';
       for (const r of rivalEls) r.el.classList.toggle('out', !r.x.alive);
     };
@@ -1351,6 +1358,23 @@ export class CampaignView implements Host {
     return lines.join('\n');
   }
 
+  /** Yläpalkin loput tiedot näkyviin tai piiloon. Oletuksena kartta edellä: puhelimella vain ohut rivi ja varoitukset. */
+  private moreButton(): HTMLElement {
+    const b = h('button', { class: 'cv-more' });
+    b.dataset.k = 'more';
+    b.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(b)) return; this.setMore(!this.top.classList.contains('open')); });
+    this.tips.attach(b, () => 'Lisää tietoja: tulot, taso, into, joukot, linna, vastustajat ja äänet');
+    return b;
+  }
+
+  private setMore(on?: boolean): void {
+    if (on === undefined) on = (localStorage.getItem(PREF_MORE) ?? (window.innerWidth >= 760 ? '1' : '0')) === '1';
+    else try { localStorage.setItem(PREF_MORE, on ? '1' : '0'); } catch { /* ei tallennusta */ }
+    this.top.classList.toggle('open', on);
+    const b = this.top.querySelector('.cv-more');
+    if (b) b.textContent = on ? '▴' : '▾';
+  }
+
   /** 🔊/🔇: äänet päälle tai pois (muistetaan laitteella). */
   private soundButton(): HTMLElement {
     const sound = h('button', { class: 'cv-sound' });
@@ -1369,15 +1393,16 @@ export class CampaignView implements Host {
       const vals = { army: h('b'), castle: h('b'), lvl: h('b'), vil: h('b') };
       const el = h('button', { class: 'cv-king' },
         h('span', { class: 'who' }, f.icon),
-        h('span', {}, '⚔️', vals.army), h('span', {}, '🏰', vals.castle), h('span', {}, '⭐', vals.lvl), h('span', {}, '🏘️', vals.vil));
+        h('span', {}, '⚔️', vals.army), h('span', { class: 'x' }, '🏰', vals.castle), h('span', { class: 'x' }, '⭐', vals.lvl), h('span', { class: 'x' }, '🏘️', vals.vil));
       el.style.setProperty('--c', f.color);
       el.dataset.k = `king:${f.id}`;
       el.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(el)) return; this.setFollow(this.follow === f.id ? null : f.id); });
       this.tips.attach(el, () => `${f.name} (${RACES[f.race].name}, ${f.style ?? ''})\n💰${Math.floor(f.gold)} 🔨${Math.floor(f.hammers)} 🌾${Math.floor(f.food)} 🔮${Math.floor(f.mana)}\n⚔️ ${f.kills} 💀 ${f.lost} 🚶 ${Math.round(f.walked)} m 🔥 ${Math.round(f.into * 100)} %`);
       return { el, f, vals };
     });
-    this.top.replaceChildren(h('div', { class: 'cv-kings' }, ...cards.map((c) => c.el), clk, this.soundButton()));
+    this.top.replaceChildren(h('div', { class: 'cv-kings' }, ...cards.map((c) => c.el), clk, this.soundButton(), this.moreButton()));
     this.top.className = 'cv-top bots';
+    this.setMore();
     this.topUpdate = () => {
       clk.textContent = `⏱ ${clock(g.s.time)}`;
       for (const c of cards) {

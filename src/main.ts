@@ -364,7 +364,7 @@ setInterval(() => {
   let status: string | null = null;
   if (bots) status = null;
   else if (!loc.hasFix) status = loc.statusText;
-  else if (area && cur && !area.contains(cur.coord)) status = solo ? 'Olet pelialueen ulkopuolella. Uusi alue: ☰ → Aseta pelialue tähän' : 'Olet pelialueen ulkopuolella';
+  else if (area && cur && !area.contains(cur.coord)) status = solo ? '🚫 Olet pelialueen ulkopuolella · ☰ 📍' : 'Olet pelialueen ulkopuolella';
   hud.setStatus(status);
 
   const lines = [

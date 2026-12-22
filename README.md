@@ -33,6 +33,14 @@ src/
 public/      manifest, service worker (tiilet välimuistiin), ikoni
 ```
 
+## Käyttöliittymä: kartta edellä
+
+Kartta täyttää ruudun, ja valikot ovat alareunassa yhdessä pienessä palkissa symboleina: ◎ 🏗️ ⚔️ ✨ 🏰, 3D 🏔️ ja ☰.
+Yläreunassa on yksi ohut rivi: varat ja komentajan kunto. ▾ näyttää loput (tulot, taso, into, joukot, linna, vastustajat, äänet), ja varoitukset
+tulevat näkyviin itsestään. Paneeli on matala levy palkin päällä: rivit vierivät sivusuunnassa puhelimella, ja saman napin
+toinen napautus sulkee sen. Aloitusasetukset ovat välilehtinä, ja avoimen välilehden napautus piilottaa sen. ℹ️ näyttää nappien nimet.
+Tietokonetilan ohjain on piilossa: ☰ → 🕹️.
+
 ## Strategiapeli (örkkejä vastaan)
 
 Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
@@ -100,11 +108,11 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 Jos tarkkaa sijaintia ei tule (tietokone), peli tarjoaa tietokonetilan: 🖥️▶️ aloittaa selaimen karkeasta sijainnista,
 🖥️🗺️👆 kartalta valitusta paikasta (aloitusvalikon 🧍🗺️👆 siirtää myöhemmin). Napsautus tyhjään maastoon (tai hiiren
 oikea painike) kävelee komentajan siihen, W/A/S/D liikkuu kartan suunnassa, Shift juoksee ja Shift + oikea painike
-siirtää heti. Liike päivittyy joka kuvassa ilman GPS-kohinaa. Uusi peli toisella alueella: ☰ → 🗺️👆 Uusi peli uudella alueella, hae paikka 🔍-kentällä
+siirtää heti. Liike päivittyy joka kuvassa ilman GPS-kohinaa. Uusi peli toisella alueella: ☰ → 🗺️ Uusi alue, hae paikka 🔍-kentällä
 (esim. Livonsaari) ja napauta kohtaa kartalla: alue asettuu siihen. Koko (0,6–2 km) ja muoto (⬛ neliö, ▬ leveä, ▮ korkea,
 ⚪ pyöreä) valitaan paneelista, ja aluetta voi siirtää raahaamalla (tai ✥-kahvasta). ✏️ oma muoto alkaa nykyisen alueen
 kulmista: kulmia raahataan, napautus lisää kulman lähimmälle sivulle ja ↩️ poistaa viimeksi lisätyn (enintään 2 km).
-Sama valinta avautuu GPS:llä ☰ → Aseta pelialue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: ☰ → Simulaatio.
+Sama valinta avautuu GPS:llä ☰ → 📍 Alue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: ☰ → 🖥️ Simulaatio.
 
 **Aloitusasetukset** (ennen linnaa): 🌫️ näkyvyys (sumu: viholliset näkyvät vain omien joukkojen, rakennusten ja
 komentajan lähellä; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
@@ -182,7 +190,7 @@ roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` 
 ## Moninpeli
 
 Pelit erotetaan linkin pelikoodilla: `...?peli=abc123`. Ilman koodia jatketaan edellistä peliä tai luodaan
-uusi. ☰ → "Peli abc123: jaa linkki" jakaa linkin muille.
+uusi. ☰ → 🔗 Jaa abc123 jakaa linkin muille.
 
 MQTT-aiheet (`irl-tornipeli/v1/<pelikoodi>/...`):
 
@@ -198,17 +206,17 @@ Saapuvat viestit tarkistetaan (`net/validate.ts`). Testipeleihin riittää; laaj
 
 ## Simulaatiotila
 
-Avaa `?sim=1` tai valitse ☰ → Simulaatio. Liiku W/A/S/D, käänny Q/E, Shift juoksee.
+Avaa `?sim=1` tai valitse ☰ → 📡 GPS (vaihtuu simulaatioon). Liiku W/A/S/D, käänny Q/E, Shift juoksee.
 Puhelimella näytön nuolinapit. Pitkä painallus / hiiren oikea nappi kartalla siirtää pelaajan.
 
 ## Pelialue
 
 Uudessa pelissä alue luodaan ensimmäisen pelaajan ympärille (1 km × 1 km) ja jaetaan kaikille.
-Siirto: ☰ → Aseta pelialue tähän (kaksi painallusta); muutos näkyy kaikilla pelaajilla.
+Siirto: ☰ → 📍 Alue tähän (kaksi painallusta); muutos näkyy kaikilla pelaajilla.
 
 ## Karttalähteet
 
-☰ → Karttapohja → **Ilmakuva**: tarkka ilmakuva 2D-karttana, ja 3D-näkymässä se levitetään korkeusmallin päälle (`src/map/aerial.ts`,
+☰ → 🎨 (karttapohja) → **Ilmakuva**: tarkka ilmakuva 2D-karttana, ja 3D-näkymässä se levitetään korkeusmallin päälle (`src/map/aerial.ts`,
 `photoMaterial` tiedostossa `src/view3d/scenery.ts`). Kuva on Esrin World Imagery -palvelusta ilman avainta, enintään zoom 19; jos tarkinta tiiltä
 ei ole, käytetään karkeampaa. 3D:ssä koko alueen kuva on yksi tekstuuri (puhelin 3072 px, tietokone 4096 px, 1 km alueella noin 0,3 m/pikseli).
 Esrin ehdot: ilmainen käyttö edellyttää maksutonta ArcGIS-kehittäjätiliä, ei tuloja sovelluksesta ja alle miljoona tiiltä kuussa.
