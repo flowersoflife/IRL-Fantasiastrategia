@@ -1,28 +1,40 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import L from 'leaflet';
 import { Cover, CoverTile, loadCover } from './landCover';
+import { loadRelief, ReliefTile } from './elevation';
+import { TREE_FOOT, treeSprites } from './treeSprites';
 import { loadTile } from './vectorSource';
 
 /**
  * Pergamenttikartta: piirretään OpenStreetMapin vektoritiedoista vanhan käsin piirretyn kartan tyyliin.
  * Symbolit (puut, aallot, korret) sijoitetaan koko maailman pikseliruudukkoon, joten ne jatkuvat saumatta ruudusta toiseen.
  */
-const INK = '#4a3220';
+const INK = '#43291a';
 const SIZE = 256;
 const SOURCE_ZOOM = 14;
+/** Tiilien päällekkäisyys lähdetiilen kuvapisteinä: tätä leveämpi rantavyöhyke katkeaisi tiilen saumaan. */
+const BUFFER = 4;
+const MAP_FONT = 'Cinzel';
 const PLACES = /^(city|town|village|hamlet|suburb|quarter|neighbourhood|island|islet|isolated_dwelling)$/;
+
+/** Talon katto: harjan suunta ja puolileveys tiilen yksikköinä. */
+interface Roof { path: Path2D; x: number; y: number; angle: number; reach: number; tone: number }
 
 interface Sheet {
   extent: number;
   fill: Record<string, Path2D>;
   line: Record<string, Path2D>;
+  /** Rantaviiva ilman tiilen leikkausreunoja. */
+  shore: Path2D | null;
+  roofs: Roof[];
+  relief: ReliefTile | null;
   cover: CoverTile | null;
   coverTint: HTMLCanvasElement | null;
   labels: { text: string; x: number; y: number; big: boolean; water: boolean }[];
 }
 
-function prepare(tile: VectorTile, cover: CoverTile | null): Sheet {
-  const s: Sheet = { extent: 4096, fill: {}, line: {}, cover, coverTint: cover && tint(cover), labels: [] };
+function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile | null, tx: number, ty: number): Sheet {
+  const s: Sheet = { extent: 4096, fill: {}, line: {}, shore: null, roofs: [], relief, cover, coverTint: cover && tint(cover), labels: [] };
   for (const [name, layer] of Object.entries(tile.layers)) {
     s.extent = layer.extent;
     for (let i = 0; i < layer.length; i++) {
@@ -38,12 +50,45 @@ function prepare(tile: VectorTile, cover: CoverTile | null): Sheet {
       if (!kind || f.type === 1) continue;
       const group = f.type === 3 ? s.fill : s.line, path = (group[kind] ??= new Path2D());
       for (const l of f.loadGeometry()) {
+        if (kind === 'water') addShore((s.shore ??= new Path2D()), l, s.extent);
+        if (kind === 'building') { const roof = roofOf(l, tx * s.extent, ty * s.extent); if (roof) s.roofs.push(roof); }
         l.forEach((p, k) => (k ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));
         if (f.type === 3) path.closePath();
       }
     }
   }
   return s;
+}
+
+type Ring = { x: number; y: number }[];
+
+/** Rantaviivan osat. Tiilen reunaa pitkin kulkeva sivu on leikkausjälki eikä rantaa. */
+function addShore(path: Path2D, ring: Ring, extent: number): void {
+  let pen = false;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const cut = (a.x === b.x && (a.x <= 0 || a.x >= extent)) || (a.y === b.y && (a.y <= 0 || a.y >= extent));
+    if (cut) { pen = false; continue; }
+    if (!pen) path.moveTo(a.x, a.y);
+    path.lineTo(b.x, b.y);
+    pen = true;
+  }
+}
+
+/** Katon harja talon pisimmän seinän suuntaan. */
+function roofOf(ring: Ring, gx: number, gy: number): Roof | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, best = 0, angle = 0;
+  const path = new Path2D();
+  ring.forEach((p, i) => {
+    if (i) path.lineTo(p.x, p.y); else path.moveTo(p.x, p.y);
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    const q = ring[(i + 1) % ring.length], d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d > best) { best = d; angle = Math.atan2(q.y - p.y, q.x - p.x); }
+  });
+  if (ring.length < 3) return null;
+  path.closePath();
+  const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+  return { path, x, y, angle, reach: Math.hypot(x1 - x0, y1 - y0), tone: rnd(Math.floor(gx + x), Math.floor(gy + y), 71) };
 }
 
 function kindOf(layer: string, cls: string, tunnel: boolean): string | null {
@@ -66,8 +111,8 @@ function kindOf(layer: string, cls: string, tunnel: boolean): string | null {
 }
 
 const COVER_TINTS: Record<number, number[]> = {
-  [Cover.FOREST]: [96, 122, 58, 107], [Cover.SPARSE]: [140, 150, 80, 75], [Cover.FIELD]: [222, 178, 74, 97],
-  [Cover.WETLAND]: [110, 140, 120, 100], [Cover.ROCK]: [130, 120, 105, 95],
+  [Cover.FOREST]: [58, 98, 52, 150], [Cover.SPARSE]: [120, 140, 66, 105], [Cover.FIELD]: [226, 172, 58, 128],
+  [Cover.WETLAND]: [86, 128, 116, 130], [Cover.ROCK]: [128, 118, 108, 120],
 };
 /** Maanpeite pienenä värikuvana. Suurennettuna sen reunat pehmenevät vesivärimäisiksi. */
 function tint(cover: CoverTile): HTMLCanvasElement {
@@ -93,7 +138,7 @@ function paperTexture(): HTMLCanvasElement {
   paper = document.createElement('canvas');
   paper.width = paper.height = SIZE;
   const c = paper.getContext('2d')!;
-  c.fillStyle = '#ecdcb4';
+  c.fillStyle = '#e6d8a6';
   c.fillRect(0, 0, SIZE, SIZE);
   for (let i = 0; i < 46; i++) {
     const r = 18 + rnd(i, 1, 1) * 46, x = rnd(i, 2, 1) * SIZE, y = rnd(i, 3, 1) * SIZE;
@@ -113,9 +158,11 @@ function paperTexture(): HTMLCanvasElement {
 }
 
 const TINTS: [string, string][] = [
-  ['grass', 'rgba(160,170,85,.35)'], ['farmland', 'rgba(222,178,74,.38)'], ['wood', 'rgba(96,122,58,.42)'],
-  ['wetland', 'rgba(110,140,120,.4)'], ['rock', 'rgba(130,120,105,.4)'], ['sand', 'rgba(240,215,140,.6)'],
+  ['grass', 'rgba(142,166,70,.42)'], ['farmland', 'rgba(226,172,58,.5)'], ['wood', 'rgba(58,98,52,.58)'],
+  ['wetland', 'rgba(86,128,116,.5)'], ['rock', 'rgba(130,120,105,.4)'], ['sand', 'rgba(240,215,140,.6)'],
 ];
+
+const ROOFS: [string, string][] = [['#8f3f2c', '#c9694a'], ['#7a4a28', '#b98246'], ['#4f5661', '#8390a0'], ['#93692c', '#d6a950']];
 
 function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coords, dpr: number): void {
   const step = 2 ** Math.max(0, z - SOURCE_ZOOM), k = (SIZE * step) / s.extent;   // lähdetiilen yksikkö pikseleinä
@@ -155,75 +202,157 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
     for (const [x, y, r] of spots.sort((a, b) => a[1] - b[1])) draw(x, y, r);
   };
 
+  /** Tekstuurimainen kuva (maanpeite, varjostus) tiilen kohdalle; margin = reunan leveys kuvan ruutuina. */
+  const spread = (img: HTMLCanvasElement, n: number, margin: number) => {
+    const cell = (SIZE * step) / n, at = -margin * cell;
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(img, at - ox, at - oy, img.width * cell, img.height * cell);
+  };
+
   px();
   c.drawImage(paperTexture(), 0, 0, SIZE, SIZE);
   c.lineCap = c.lineJoin = 'round';
-  if (s.coverTint) {
-    const cell = (SIZE * step) / CoverTile.n, at = -CoverTile.margin * cell;
-    c.imageSmoothingEnabled = true;
-    c.drawImage(s.coverTint, at - ox, at - oy, CoverTile.full * cell, CoverTile.full * cell);
-  }
+  // Avomaa vihertää, pergamentti kuultaa läpi
+  c.fillStyle = 'rgba(146,168,72,.3)';
+  c.fillRect(0, 0, SIZE, SIZE);
+  if (s.coverTint) spread(s.coverTint, CoverTile.n, CoverTile.margin);
   units();
   for (const [kind, color] of TINTS) fill(s.fill[kind], color);
-  stroke(s.fill.farmland, 1, 'rgba(120,85,35,.45)', [5, 4]);
+  stroke(s.fill.farmland, 1.4, 'rgba(104,68,24,.55)', [6, 4]);
 
-  // Vesi: tumma ranta ja sen sisällä vaaleneva reunus
-  const w = s.fill.water;
-  if (w) {
-    fill(w, '#9dbdb5');
+  // Peltojen vaot: samansuuntaisia pätkiä, suunta vaihtuu lohkoittain
+  scatter(s.fill.farmland, [Cover.FIELD], 30, 21, (x, y, r) => {
+    const plot = rnd(Math.floor((coords.x * SIZE + x) / 260), Math.floor((coords.y * SIZE + y) / 260), 22) * Math.PI;
     c.save();
-    c.clip(w);
-    stroke(w, 26 * zoom, 'rgba(60,105,110,.16)');
-    stroke(w, 13 * zoom, 'rgba(60,105,110,.22)');
+    c.translate(x, y);
+    c.rotate(plot);
+    c.lineWidth = 1.2;
+    for (let i = -1; i <= 1; i++) {
+      c.strokeStyle = i ? 'rgba(122,78,20,.42)' : 'rgba(255,236,160,.6)';
+      c.beginPath();
+      c.moveTo(-11 + r * 4, i * 6);
+      c.quadraticCurveTo(0, i * 6 - 2, 11 - r * 3, i * 6);
+      c.stroke();
+    }
     c.restore();
-    stroke(w, 1.8, '#37565a');
-  }
-  stroke(s.line.stream, 2.6 * zoom, '#5f8f90');
-  stroke(s.line.river, 9 * zoom, '#37565a');
-  stroke(s.line.river, 6.5 * zoom, '#9dbdb5');
+  });
 
-  scatter(w, [], 46, 11, (x, y, r) => {
-    if (r > 0.55) return;
-    c.strokeStyle = 'rgba(45,80,85,.6)';
-    c.lineWidth = 1.1;
-    c.beginPath();
-    c.arc(x - 4, y, 4, Math.PI * 1.1, Math.PI * 1.9);
-    c.arc(x + 4, y, 4, Math.PI * 1.1, Math.PI * 1.9);
-    c.stroke();
+  // Mäet: valo luoteesta ja jyrkimpiin rinteisiin vanhan kartan rinneviivat
+  if (s.relief) {
+    const relief = s.relief, cell = 13, gx = coords.x * SIZE, gy = coords.y * SIZE;
+    px();
+    spread(relief.shade, relief.n, ReliefTile.margin);
+    if (z >= 15) {
+      c.beginPath();
+      for (let row = Math.floor(gy / cell) - 1; row <= (gy + SIZE) / cell + 1; row++) for (let col = Math.floor(gx / cell) - 1; col <= (gx + SIZE) / cell + 1; col++) {
+        const x = (col + rnd(col, row, 81)) * cell - gx, y = (row + rnd(col, row, 82)) * cell - gy;
+        const [sx, sy] = relief.slope((x + ox) / (SIZE * step), (y + oy) / (SIZE * step)), steep = Math.hypot(sx, sy);
+        if (steep < 0.15 || rnd(col, row, 83) > steep * 3.2) continue;
+        const len = Math.min(13, 4 + steep * 28) / steep;
+        c.moveTo(x, y);
+        c.lineTo(x - sx * len, y - sy * len);
+      }
+      c.strokeStyle = 'rgba(70,42,22,.36)';
+      c.lineWidth = 1.1;
+      c.setLineDash([]);
+      c.stroke();
+    }
+  }
+
+  // Vesi: syvä meri, rannassa vaalenevat vyöhykkeet ja musteviivat vanhojen merikarttojen tapaan
+  const w = s.fill.water;
+  units();
+  if (w) {
+    fill(w, '#3f7f88');
+    if (s.shore) {
+      c.save();
+      c.clip(w);
+      const reach = Math.min(34 * zoom, BUFFER * step * 0.95);
+      for (const [d, color] of [[1, '#54939a'], [0.62, '#74b0ac'], [0.3, '#a6d2bf']] as const) {
+        stroke(s.shore, 2 * reach * d + 1.4, 'rgba(24,62,74,.55)');
+        stroke(s.shore, 2 * reach * d, color);
+      }
+      c.restore();
+      stroke(s.shore, 4.5 * Math.max(0.6, zoom), 'rgba(248,232,184,.9)');
+      stroke(s.shore, 1.8, '#27444a');
+    }
+  }
+  stroke(s.line.stream, 4.4 * zoom, '#27444a');
+  stroke(s.line.stream, 2.8 * zoom, '#74b0ac');
+  stroke(s.line.river, 10 * zoom, '#27444a');
+  stroke(s.line.river, 7 * zoom, '#74b0ac');
+
+  scatter(w, [], 40, 11, (x, y, r) => {
+    if (r > 0.6) return;
+    for (const [dy, color] of [[1.4, 'rgba(18,54,66,.5)'], [0, 'rgba(226,246,232,.75)']] as const) {
+      c.strokeStyle = color;
+      c.lineWidth = 1.3;
+      c.beginPath();
+      c.arc(x - 5, y + dy, 5, Math.PI * 1.1, Math.PI * 1.9);
+      c.arc(x + 5, y + dy, 5, Math.PI * 1.1, Math.PI * 1.9);
+      c.stroke();
+    }
   });
   const tufts = (area: Path2D | undefined, types: number[], cell: number, salt: number, color: string) => scatter(area, types, cell, salt, (x, y, r) => {
     if (r > 0.6) return;
     c.strokeStyle = color;
-    c.lineWidth = 1;
+    c.lineWidth = 1.2;
     c.beginPath();
     for (const d of [-3, 0, 3]) { c.moveTo(x + d * 0.4, y); c.lineTo(x + d, y - 5 - (d ? 0 : 2)); }
     c.stroke();
   });
-  tufts(s.fill.farmland, [Cover.FIELD], 26, 21, 'rgba(125,88,25,.6)');
-  tufts(s.fill.grass, [], 44, 31, 'rgba(85,100,40,.55)');
-  tufts(s.fill.wetland, [Cover.WETLAND], 24, 41, 'rgba(45,85,75,.75)');
+  tufts(s.fill.grass, [Cover.NONE], 38, 31, 'rgba(92,112,40,.6)');
+  tufts(s.fill.wetland, [Cover.WETLAND], 22, 41, 'rgba(30,78,68,.8)');
 
-  // Tiet ja polut musteella
+  // Tiet ja polut: pehmeä varjo, muste ja vaalea hiekka
   units();
-  stroke(s.line.path, 2 * zoom, 'rgba(96,60,30,.85)', [5 * zoom, 4 * zoom]);
-  stroke(s.line.road, 7 * zoom, INK);
-  stroke(s.line.highway, 11 * zoom, INK);
-  stroke(s.line.road, 4.6 * zoom, '#dcbf85');
-  stroke(s.line.highway, 8 * zoom, '#d9a860');
+  stroke(s.line.path, 4.4 * zoom, 'rgba(250,232,186,.55)');
+  stroke(s.line.path, 2.2 * zoom, 'rgba(88,50,24,.9)', [5 * zoom, 4.5 * zoom]);
+  stroke(s.line.road, 11 * zoom, 'rgba(60,35,15,.2)');
+  stroke(s.line.highway, 16 * zoom, 'rgba(60,35,15,.2)');
+  stroke(s.line.road, 7.4 * zoom, INK);
+  stroke(s.line.highway, 11.5 * zoom, INK);
+  stroke(s.line.road, 4.8 * zoom, '#ecd296');
+  stroke(s.line.highway, 8.4 * zoom, '#e6bd74');
+  stroke(s.line.highway, 1.2 * zoom, 'rgba(120,76,34,.6)', [7 * zoom, 6 * zoom]);
 
-  // Talot: varjo, seinä ja katto
+  // Talot: varjo, harjakatto ja valo luoteesta
   if (z >= 15 && s.fill.building) {
-    const b = s.fill.building;
-    c.translate(2.5 * zoom / k, 3 * zoom / k);
-    fill(b, 'rgba(60,35,15,.4)');
+    const lift = 3.2 * zoom / k;
+    c.translate(lift, lift * 1.1);
+    fill(s.fill.building, 'rgba(50,28,12,.45)');
     units();
-    fill(b, '#b5654a');
-    stroke(b, 1.2, INK);
+    for (const roof of s.roofs) {
+      const [dark, light] = ROOFS[Math.floor(roof.tone * ROOFS.length)];
+      fill(roof.path, dark);
+      // Harjan valoisa puoli
+      const nx = -Math.sin(roof.angle), ny = Math.cos(roof.angle), side = nx + ny < 0 ? 1 : -1, r = roof.reach;
+      const dx = Math.cos(roof.angle) * r, dy = Math.sin(roof.angle) * r;
+      c.save();
+      c.clip(roof.path);
+      c.beginPath();
+      c.moveTo(roof.x - dx, roof.y - dy);
+      c.lineTo(roof.x + dx, roof.y + dy);
+      c.lineTo(roof.x + dx + nx * side * r, roof.y + dy + ny * side * r);
+      c.lineTo(roof.x - dx + nx * side * r, roof.y - dy + ny * side * r);
+      c.fillStyle = light;
+      c.fill();
+      c.beginPath();
+      c.moveTo(roof.x - dx, roof.y - dy);
+      c.lineTo(roof.x + dx, roof.y + dy);
+      c.lineWidth = 1.3 / k;
+      c.strokeStyle = 'rgba(50,24,12,.8)';
+      c.setLineDash([]);
+      c.stroke();
+      c.restore();
+      stroke(roof.path, 1.5, INK);
+    }
   }
 
   // Puut viimeisenä, jotta metsä peittää hieman reunojaan
-  const size = 8.5 * Math.max(0.65, zoom);
-  if (z >= 13) scatter(s.fill.wood, [Cover.FOREST, Cover.SPARSE], size * 2.1, 51, (x, y, r) => {
+  const size = 8.5 * Math.max(0.65, zoom), trees = treeSprites(size * 2.5, dpr);
+  if (z >= 13) scatter(s.fill.wood, [Cover.FOREST, Cover.SPARSE], size * 1.75, 51, (x, y, r) => {
     // Tiet, vesi ja talot jätetään näkyviin
     c.setTransform(1, 0, 0, 1, 0, 0);
     const ux = (x + ox) / k, uy = (y + oy) / k;
@@ -235,39 +364,33 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
     const blocked = onRoad || [w, s.fill.building].some((p) => p && c.isPointInPath(p, ux, uy));
     px();
     if (blocked) return;
-    const h = size * (0.85 + r * 0.5);
-    c.strokeStyle = INK;
-    c.lineWidth = 1;
-    c.fillStyle = r < 0.5 ? '#6f8548' : '#5d7640';
-    c.beginPath();
-    if (r < 0.7) {
-      c.moveTo(x, y - h * 1.5);
-      c.lineTo(x + h * 0.6, y);
-      c.lineTo(x - h * 0.6, y);
-      c.closePath();
-    } else {
-      c.arc(x, y - h * 0.7, h * 0.6, 0, Math.PI * 2);
-    }
-    c.fill();
-    c.stroke();
-    c.beginPath();
-    c.moveTo(x, y);
-    c.lineTo(x, y + h * 0.3);
-    c.stroke();
+    // Lehtipuut ryppäinä: laji vaihtuu isommissa laikuissa, ei puu kerrallaan
+    const grove = rnd(Math.floor((coords.x * SIZE + x) / 90), Math.floor((coords.y * SIZE + y) / 90), 53);
+    const pick = r * 31 % 1, leafy = pick < (grove > 0.7 ? 0.75 : 0.1);
+    const t = trees[leafy ? 6 + Math.floor(r * 97 % 1 * 3) : Math.floor(r * 57 % 1 * 6)], q = 0.78 + r * 0.42;
+    c.drawImage(t.img, x - (t.w * q) / 2, y - t.h * q * TREE_FOOT, t.w * q, t.h * q);
   });
 
   px();
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   for (const l of s.labels) {
-    c.font = `${l.water ? 'italic ' : 'bold '}${l.big ? 20 : 15}px Georgia, "Palatino Linotype", "Noto Serif", serif`;
-    c.lineWidth = 4;
-    c.strokeStyle = l.water ? 'rgba(190,212,203,.85)' : 'rgba(240,226,190,.9)';
-    c.fillStyle = l.water ? '#2d5358' : '#3a2413';
+    c.font = `${l.water ? 'italic ' : ''}700 ${l.big ? 21 : 15}px ${MAP_FONT}, Georgia, "Noto Serif", serif`;
+    c.lineWidth = 5;
+    c.lineJoin = 'round';
+    c.strokeStyle = l.water ? 'rgba(20,56,68,.6)' : 'rgba(248,234,194,.92)';
+    c.fillStyle = l.water ? '#e6f4e4' : '#4a1f14';
     const x = l.x * k - ox, y = l.y * k - oy;
     c.strokeText(l.text, x, y);
     c.fillText(l.text, x, y);
   }
+}
+
+let font: Promise<unknown> | null = null;
+/** Paikannimien kirjasin. Hidas tai puuttuva kirjasin ei saa viivästyttää karttaa kauan. */
+function mapFont(): Promise<unknown> {
+  font ??= Promise.race([document.fonts?.load(`700 16px ${MAP_FONT}`).catch(() => null), new Promise((done) => setTimeout(done, 1500))]);
+  return font;
 }
 
 const sheets = new Map<string, Promise<Sheet>>();
@@ -280,7 +403,9 @@ function sheet(z: number, x: number, y: number): Promise<Sheet> {
       setTimeout(() => sheets.delete(key), 15000);
       return null;
     });
-    s = Promise.all([loadTile(z, x, y), cover]).then(([tile, c]) => prepare(tile, c));
+    // Ilman korkeuksia kartta piirtyy muuten samana, vain varjostus puuttuu
+    const relief = loadRelief(z, x, y).catch((e) => { console.warn('Kartan korkeusvarjostus ei toiminut', e); return null; });
+    s = Promise.all([loadTile(z, x, y), cover, relief, mapFont()]).then(([tile, c, r]) => prepare(tile, c, r, x, y));
     s.catch(() => sheets.delete(key));
     sheets.set(key, s);
     if (sheets.size > 40) sheets.delete(sheets.keys().next().value!);

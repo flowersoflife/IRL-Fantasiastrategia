@@ -1,3 +1,4 @@
+@font-face { font-family: 'Cinzel'; font-weight: 700; font-display: swap; src: url('/fonts/cinzel-700.woff2') format('woff2'); }
 html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; background: #1b2a22; }
 #map { position: absolute; inset: 0; z-index: 0; }
 #hud { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
