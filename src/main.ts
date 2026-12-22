@@ -303,6 +303,7 @@ if (sim && !bots) {
     campaign.desktop = {
       walkTo: (c) => sim!.walkTo(c),
       target: () => sim!.walkTarget,
+      ride: (on) => { sim!.clickSpeed = on ? 5 : 2.5; },
       teleport: (c) => { sim!.teleport(c); Storage.saveSimStart(c); },
       chooseStart: () => campaign.newAreaFlow((a) => {
         // Komentaja alueen keskelle; tarkka oma paikka valitaan aloitusasetuksissa.

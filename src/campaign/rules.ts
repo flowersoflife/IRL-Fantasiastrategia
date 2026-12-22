@@ -6,7 +6,7 @@ import { ROUND, strike, swarmBonus, type Situation, type Stats } from './combat'
 import {
   AURA, BUILDINGS, CASTLE_LEVELS, COMMANDER, EXTRA_COLORS, FORMATION_RULES, FORMATIONS, GROUP_IDS, MONSTER_COLOR, RACES, RESOURCE_IDS, RESOURCES,
   RULES, SPELLS, UNITS, UPGRADES, XP_LEVELS, costText,
-  type BuildingType, type Cost, type Group, type RaceId, type SpellId, type UnitType, type UpgradeId,
+  type BuildingType, type Cost, type Group, type HorseMode, type RaceId, type SpellId, type UnitType, type UpgradeId,
 } from './content';
 import { RELIEF_INFO } from './relief';
 import { SCENARIOS, siteFit, type ScenarioId, type Site } from './scenario';
@@ -36,6 +36,8 @@ export interface Faction {
   /** Into 🔥 0–1: kävely nostaa, paikallaan olo laskee. */
   into: number;
   rangeLevel: number; castleLevel: number;
+  /** Komentajalla on hevonen (pelaajan pyörä). */
+  horse?: boolean;
   upgrades: Partial<Record<UpgradeId, boolean>>;
   spellCd: Partial<Record<SpellId, number>>;
   orders: Record<Group, Order>;
@@ -72,6 +74,8 @@ export interface CampaignState {
   maxTime?: number;
   /** Näkyvyys 🌫️: viholliset näkyvät vain omien näkösäteellä. */
   fog?: boolean;
+  /** Mistä komentaja saa hevosen (puuttuu = ei hevosta). */
+  horse?: HorseMode;
   /** Milloin peli tallennettiin (ms): komentaja on ehtinyt sen jälkeen kävellä pelaajan perässä. */
   savedAt?: number;
 }
@@ -309,8 +313,9 @@ export class Game {
   /**
    * Komentajan uusi sijainti (GPS tai botin kävely). Kävely kerryttää kokemusta ja manaa: matka lasketaan vasta,
    * kun komentaja on siirtynyt trailStep metriä edellisestä kohdasta, joten paikallaan GPS:n värinä ei kerrytä mitään.
+   * share = osuus matkasta, joka palkitaan (hevosella kertyy ajassa saman verran kuin kävellen).
    */
-  moveCommander(fid: number, p: Vec2): void {
+  moveCommander(fid: number, p: Vec2, share = 1): void {
     const f = this.f(fid), h = this.grid.size / 2, c = f.commander;
     const nx = Math.max(-h, Math.min(h, p.x)), ny = Math.max(-h, Math.min(h, p.y));
     if (Math.hypot(nx - c.x, ny - c.y) > 0.3) c.hd = Math.atan2(ny - c.y, nx - c.x);
@@ -322,13 +327,21 @@ export class Game {
     f.trail = { x: c.x, y: c.y };
     if (d > RULES.trailJump) return;
     f.walked += d;
-    f.mana += d / RULES.manaPerMeters;
-    f.into = Math.min(1, f.into + d / RULES.into.walk);
-    this.gainXp(fid, d / 10);
+    f.mana += d * share / RULES.manaPerMeters;
+    f.into = Math.min(1, f.into + d * share / RULES.into.walk);
+    this.gainXp(fid, d * share / 10);
   }
 
-  /** Komentajan enimmäisvauhti (m/s). Ratsut ja muut vauhtia muuttavat asiat lisätään tähän. */
-  commanderPace(_fid: number): number { return RULES.pace.max * this.paceScale; }
+  /** Komentajan enimmäisvauhti (m/s): jalan tai hevosella. */
+  commanderPace(fid: number): number { return (this.f(fid).horse ? RULES.pace.horse : RULES.pace.max) * this.paceScale; }
+
+  /** Komentaja nousee hevosen selkään. */
+  private giveHorse(f: Faction): void {
+    if (f.horse) return;
+    f.horse = true;
+    this.say(f.id, `👑🐎 Hevonen! Vauhti jopa ${Math.round(RULES.pace.horse * 3.6)} km/h`);
+    this.fx.push({ kind: 'capture', x: f.commander.x, y: f.commander.y, side: f.id, color: f.color });
+  }
 
   private lead(fid: number): Lead {
     let l = this.leads.get(fid);
@@ -397,7 +410,7 @@ export class Game {
     }
     // Reitti lasketaan uudelleen vasta, kun pelaaja on siirtynyt selvästi sen päätepisteestä.
     if (l.lag && (!l.end || dist(l.end, l.p) > 8)) { l.route = this.routeTo(c, l.p); l.end = l.p; }
-    const at = { x: c.x, y: c.y };
+    const at = { x: c.x, y: c.y }, credited = l.credit > 0;
     while (move > 0) {
       const aim = l.route[0] ?? l.p, d = dist(at, aim);
       if (d > move) {
@@ -413,7 +426,8 @@ export class Game {
       l.route.shift();
     }
     l.credit = Math.min(l.credit, move);
-    this.moveCommander(f.id, at);
+    const moved = dist(c, at), walk = RULES.pace.max * this.paceScale * dt;
+    this.moveCommander(f.id, at, f.horse && !credited && moved > walk ? walk / moved : 1);
     if (l.lag && dist(c, l.p) < R.caught) {
       l.lag = false;
       l.route = [];
@@ -663,6 +677,7 @@ export class Game {
       if (enemy) this.facing.set(`${f.id}/home`, Math.atan2(enemy.y - c.y, enemy.x - c.x));
     }
     this.placeScenario();
+    if (this.s.horse === 'start') for (const f of this.s.factions) if (!f.bot) this.giveHorse(f);
     const names = this.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ');
     if (names) this.say(-1, `⚔️ ${names}`);
   }
@@ -676,6 +691,7 @@ export class Game {
     const wants = [...SCENARIOS[s.scenario].sites];
     // Useammalle kuin kahdelle lisää kohteita, jotta jokaiselle riittää kilpailtavaa.
     if (castles.length > 2) wants.push({ kind: 'gold', guards: 2 }, { kind: 'mana', guards: 0 }, { kind: 'treasure', guards: 3 });
+    if (s.horse === 'map') wants.push({ kind: 'horse', guards: 0 }, { kind: 'horse', guards: 0 });
     const sites: Site[] = [];
     wants.forEach((want, k) => {
       let best = -1, score = -Infinity;
@@ -964,6 +980,7 @@ export class Game {
     const c = f.commander, castle = this.castleOf(f.id);
     const home = castle && castle.left <= 0 && dist(c, castle) < RULES.reviveRange;
     if (!c.down) c.hp = Math.min(this.commanderMaxHp(f.id), c.hp + COMMANDER.regen * (home ? 5 : 1) * dt);
+    if (home && !c.down && !f.bot && !f.horse && this.s.horse === 'stable' && this.s.buildings.some((b) => b.side === f.id && b.type === 'stable' && b.left <= 0)) this.giveHorse(f);
     c.cd = Math.max(0, (c.cd ?? 0) - dt);
     if (c.down || c.cd > 0) return;
     const foe = this.targetFor(c, COMMANDER.range, true);
@@ -979,6 +996,10 @@ export class Game {
     this.siteClock = 0;
     for (const site of s.sites) {
       const guarded = s.units.some((u) => u.guard === site.id);
+      if (site.kind === 'horse') {   // ei lopu: jokainen pelaaja saa oman
+        for (const f of s.factions) if (!f.bot && f.alive && !f.commander.down && dist(f.commander, site) < RULES.treasureRange) this.giveHorse(f);
+        continue;
+      }
       if (site.kind === 'treasure') {
         if (site.taken || guarded) continue;
         const who = s.factions.find((f) => f.alive && !f.commander.down && dist(f.commander, site) < RULES.treasureRange);
@@ -1026,7 +1047,8 @@ export class Game {
       b.left -= dt;
       b.hp = Math.min(this.maxHpOf(b), b.hp + d.hp * 0.8 * dt / d.time);
       if (b.left <= 0) {
-        this.say(b.side, `${d.icon}✅`);
+        const fetch = b.type === 'stable' && this.s.horse === 'stable' && !this.f(b.side).bot && !this.f(b.side).horse;
+        this.say(b.side, `${d.icon}✅${fetch ? ' Hae hevonen linnasta 🏰🐎' : ''}`);
         this.fx.push({ kind: 'build', x: b.x, y: b.y, side: b.side, color: this.f(b.side).color });
         if (b.type !== 'castle') this.gainXp(b.side, RULES.xp.building);
       }
@@ -1554,7 +1576,7 @@ export class Game {
       if (!f.alive || f.commander.down || s.phase === 'setup' && !this.castleOf(f.id)) continue;
       const c = f.commander;
       if (hidden(f.id, c)) continue;
-      out.push({ id: 1_000_000 + f.id, x: c.x, y: c.y, hd: c.hd ?? 0, kind: 'commander', n: 1, max: 1, color: f.color, icon: f.icon, formation: 'loose', fighting: (c.cd ?? 0) > ROUND - 1, fly: false });
+      out.push({ id: 1_000_000 + f.id, x: c.x, y: c.y, hd: c.hd ?? 0, kind: 'commander', n: 1, max: 1, color: f.color, icon: f.icon, formation: 'loose', fighting: (c.cd ?? 0) > ROUND - 1, fly: false, mounted: !!f.horse });
     }
     return out;
   }

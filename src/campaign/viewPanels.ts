@@ -5,9 +5,9 @@ import { h } from '../ui/dom';
 import type { AreaShape } from '../core/gameArea';
 import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
 import {
-  BUILD_MENU, BUILDINGS, CASTLE_LEVELS, FORMATION_IDS, FORMATIONS, GROUP_IDS, GROUPS, RACE_IDS, RACES, RULES, SPELL_IDS, SPELLS,
+  BUILD_MENU, BUILDINGS, CASTLE_LEVELS, FORMATION_IDS, FORMATIONS, GROUP_IDS, GROUPS, HORSE_MODES, HORSES, RACE_IDS, RACES, RULES, SPELL_IDS, SPELLS,
   UNITS, UPGRADE_IDS, UPGRADES,
-  type BotStartMode, type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType,
+  type BotStartMode, type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType, type HorseMode,
 } from './rules';
 import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
 import type { FormationId } from './visualTypes';
@@ -18,7 +18,7 @@ export type StylePick = BotStyle | 'random';
 export interface Rival { race: RaceId; style: StylePick }
 /** Oma linnan paikka: tähän missä seisot, kartalta tai arvottu (arvonta vain tietokonetilassa). */
 export type OwnStart = 'here' | 'map' | 'random';
-export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean }
+export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; horse: HorseMode }
 export interface BotSetup { scenario: ScenarioId; bots: Rival[] }
 export type Pick =
   | { kind: 'build'; type: BuildingType }
@@ -453,8 +453,8 @@ export class Panels {
         info.textContent = `${b.left > 0 ? '🚧 ' : ''}❤️ ${Math.ceil(b.hp)}/${g.maxHpOf(b)}`;
       } else {
         const guards = g.s.units.filter((u) => u.guard === site!.id).length;
-        hp.set(site!.kind === 'treasure' ? (site!.taken ? 0 : 1) : site!.hold / RULES.captureTime);
-        info.textContent = site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`;
+        hp.set(site!.kind === 'treasure' || site!.kind === 'horse' ? (site!.taken ? 0 : 1) : site!.hold / RULES.captureTime);
+        info.textContent = site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' || site!.kind === 'horse' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`;
       }
     });
   }
@@ -533,6 +533,8 @@ export class Panels {
       row('🌫️', 'Näkyvyys: viholliset näkyvät vain omien joukkojen, rakennusten ja komentajan lähellä', this.host.tips,
         this.tile({ key: 'fog:on', icon: '🌫️', tip: () => 'Sumu päällä: et näe vihollisia kaukana', active: () => cfg.fog, on: set(() => { cfg.fog = true; }) }),
         this.tile({ key: 'fog:off', icon: '👁️', tip: () => 'Kaikki näkyy', active: () => !cfg.fog, on: set(() => { cfg.fog = false; }) })),
+      row('🐎', 'Komentajan hevonen: sillä pyöräilijä pysyy pelissä mukana', this.host.tips,
+        ...HORSE_MODES.map((m) => this.tile({ key: `horse:${m}`, icon: HORSES[m].icon, tip: () => HORSES[m].info, active: () => cfg.horse === m, on: set(() => { cfg.horse = m; }) }))),
       h('div', { class: 'cv-sect' }, '📍🏰'),
       row('🧍', 'Sinun linnasi paikka', this.host.tips,
         own('here', '📍', 'Tähän, missä komentaja seisoo'),
