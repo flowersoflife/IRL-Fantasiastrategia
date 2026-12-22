@@ -508,7 +508,7 @@ export class CampaignView implements Host {
       const fog = this.fogOf(g);
       const sprites = this.spritesOf(g, fog);
       let ev = g.fx.splice(0);
-      if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || Game.seen(fog.eyes, e));
+      if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || Game.seen(fog.eyes, e) && !this.betrays(g, fog.fid, e));
       if (this.w3d) {
         this.w3d.setSquads(sprites, STEP * steps);
         this.w3d.pushFx(ev);
@@ -540,6 +540,11 @@ export class CampaignView implements Host {
       this.drawNow();
       this.panels.end(!solo);
     }
+  }
+
+  /** Paljastaisiko efekti metsässä piilossa olevan vihollisen komentajan paikan (käskyn torvi, tason nousu)? */
+  private betrays(g: Game, fid: number, e: { kind: string; side: number }): boolean {
+    return (e.kind === 'horn' || e.kind === 'level') && e.side >= 0 && !g.notices(fid, g.f(e.side).commander);
   }
 
   /** Piirrettävät joukot: sumussa vain näkyvät viholliset (kaikki kutsut tätä kautta, ettei mikään paljasta niitä). */
@@ -612,7 +617,7 @@ export class CampaignView implements Host {
       shown: fog ? (b: Building) => b.side === fog.fid || this.known.has(b.id) : undefined,
       fid: this.mode === 'solo' ? this.fid : this.follow,
       placing: !!p && p.kind === 'build',
-      spellRange: p && p.kind === 'spell' ? SPELLS[p.id].range : 0,
+      spellRange: p && p.kind === 'spell' && this.fid >= 0 ? g.spellRange(this.fid, p.id) : 0,
       showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
       goal: this.commanderGoal(),
       route: this.mode === 'solo' && this.fid >= 0 ? g.lagging(this.fid)?.route : undefined,
@@ -1130,9 +1135,11 @@ export class CampaignView implements Host {
   /** Napautus tyhjään kohtaan: maasto symboleina (kulku, puolustus, tuotto). */
   private terrainTip(g: Game, p: Vec2): void {
     const t = g.grid.info(p), lvl = g.grid.level(p), speed = g.grid.speedAt(g.grid.index(p)), y = g.cellYield(p);
-    const parts = [`${TERRAIN_ICONS[t.name] ?? ''}${lvl ? ['', '⛰️', '🏔️'][lvl] : ''}`, speed === 0 ? '⛔' : speed < 0.8 ? '🐢' : speed > 1.1 ? '🐇' : '🚶'];
+    const parts = [`${TERRAIN_ICONS[t.name] ?? ''}${lvl ? ['', '⛰️', '🏔️'][lvl] : ''}`, speed === 0 ? '⛔' : `${speed < 0.8 ? '🐢' : speed > 1.1 ? '🐇' : '🚶'}×${speed.toFixed(1).replace('.', ',')}`];
     const def = t.def + lvl;
     if (def) parts.push(`🛡️${def > 0 ? '+' : ''}${def}`);
+    if (g.grid.dense[g.grid.index(p)]) parts.push('👑🫥');
+    if (lvl) parts.push('👑🔭');
     if (y.hammers) parts.push(`🔨${y.hammers.toFixed(1)}`);
     if (y.food) parts.push(`🌾${y.food.toFixed(1)}`);
     if (g.s.phase !== 'setup' && this.fid >= 0) parts.push(`📏${Math.round(Math.hypot(p.x - g.f(this.fid).commander.x, p.y - g.f(this.fid).commander.y))} m`);
@@ -1246,6 +1253,7 @@ export class CampaignView implements Host {
     const horse = chip('🐎', () => `Komentajan hevonen: enimmäisvauhti ${kmh()} km/h\nMatkasta saa intoa, manaa ja kokemusta enintään kävelyvauhtia.`);
     const army = chip('⚔️', () => 'Joukkoja');
     const castle = chip('🏰', () => 'Linnan kunto: menetys = häviö');
+    const post = chip('👑', () => this.stationTip(g, fid));
     const rivals = h('span', { class: 'cv-rivals' });
     const rivalEls = g.s.factions.filter((x) => x.id !== fid).map((x) => {
       const el = h('span', { class: 'cv-rival' }, x.icon);
@@ -1257,6 +1265,7 @@ export class CampaignView implements Host {
     this.top.replaceChildren(
       h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, sound),
       h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, horse.el, lag.el, army.el, castle.el, rivals),
+      h('div', { class: 'cv-top-row' }, post.el),
     );
     this.top.className = 'cv-top solo';
     const set = (c: { v: HTMLElement; r: HTMLElement }, v: string, r = '') => {
@@ -1289,10 +1298,28 @@ export class CampaignView implements Host {
         set(castle, `${Math.ceil(c.hp)}`);
         castle.el.classList.toggle('low', c.hp < g.maxHpOf(c) * 0.4);
       }
+      const at = x.commander, wood = g.grid.dense[g.grid.index(at)] > 0, high = g.grid.level(at);
+      post.el.style.display = play && !at.down && (wood || high) ? '' : 'none';
+      const parts = [wood ? (this.spotted(g, fid) ? '🌲 👀 huomattu' : '🌲 piilossa') : '', high ? `${high > 1 ? '🏔️' : '⛰️'} näet ja taiot kauemmas` : ''];
+      set(post, '', parts.filter(Boolean).join(' · '));
       rivals.style.display = play || g.over ? '' : 'none';
       for (const r of rivalEls) r.el.classList.toggle('out', !r.x.alive);
     };
     this.topUpdate();
+  }
+
+  /** Näkeekö joku vastustaja oman komentajan (piilosta huolimatta)? */
+  private spotted(g: Game, fid: number): boolean {
+    const c = g.f(fid).commander;
+    return !g.hideRange(c) || g.notices(-1, c) || g.alive().some((o) => o.id !== fid && g.notices(o.id, c));
+  }
+
+  /** Komentajan asemapaikan edut sanoina. */
+  private stationTip(g: Game, fid: number): string {
+    const c = g.f(fid).commander, lvl = g.grid.level(c), dense = g.grid.dense[g.grid.index(c)], lines = ['Komentajan paikka'];
+    if (dense) lines.push(this.spotted(g, fid) ? '🌲👀 metsässä, mutta sinut on huomattu' : `🌲🫥 piilossa: vihollinen huomaa vasta ${g.hideRange(c)} m päästä. Taika tai isku paljastaa ${RULES.hide.reveal} s`);
+    if (lvl) lines.push(`${lvl > 1 ? '🏔️ vuori' : '⛰️ kukkula'}: näet ${Math.round(g.commanderVision(fid))} m, taiat kantavat ×${String(RULES.vantage.spell[lvl]).replace('.', ',')}`);
+    return lines.join('\n');
   }
 
   /** 🔊/🔇: äänet päälle tai pois (muistetaan laitteella). */

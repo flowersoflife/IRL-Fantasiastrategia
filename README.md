@@ -41,6 +41,10 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   nopeuttavat joukkoja, pelto, metsä, suo ja oja hidastavat, metsä suojaa, ja vesi ja talot estävät kulun.
   Metsässä kulku riippuu tiheydestä: metsän reuna ja pienet metsiköt ovat harvaa (0,8×), tavallinen metsä 0,6× ja
   yhtenäisen metsän sisus tiheää (0,42×). Tiheys lasketaan siitä, kuinka suuri osa 50 m ympäristöstä on metsää.
+  Kilpimuuri ja legioona marssivat tiellä kapeana jonona, joten nekin saavat tien vauhdin.
+- Komentajan paikka ratkaisee (`RULES.vantage`, `RULES.hide`): metsässä komentaja on piilossa, eli vihollinen näkee hänet ja
+  hyökkää vasta 40 / 30 / 20 m päästä (harva / tavallinen / tiheä metsä). Taika tai isku paljastaa 8 s, samoin 👁️. Kukkulalta
+  komentaja näkee 1,5× ja vuorelta 2× kauemmas, ja taiat kantavat 1,25× ja 1,5×. Yläpalkin 👑 kertoo voimassa olevat edut.
 - Pelaaja on komentaja: rakennuttaa käskyn kantaman sisälle ja käskee joukkoja, kaikkia tai lajeittain.
 - Korkeuserot: AWS:n avoimet Terrarium-korkeustiilet (Suomessa ArcticDEM 5 m) luokitellaan kukkuloiksi ja vuoriksi.
   Kulkusuunta ratkaisee: ylämäki hidastaa kaikkia joukkoja (10 % nousu ≈ 0,67×, jyrkimmillään 0,4×) ja alamäki

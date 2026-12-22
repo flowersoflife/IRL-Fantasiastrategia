@@ -447,6 +447,85 @@ test('linnan oma rakennusalue: linnan viereen voi rakentaa komentajan ollessa ka
   assert.equal(g.whyNotBuild(0, 'farm', { x: 85, y: 0 }), null, 'linnoitus: 90 m');
 });
 
+test('metsä piilottaa komentajan: vihollinen huomaa vasta läheltä, taika paljastaa', () => {
+  const g = start(new Uint8Array(2500).fill(T.FOREST));
+  found(g);
+  rich(g);
+  g.s.units.length = 0;
+  const c = g.f(0).commander, foe = g.spawn('archer', 1, { x: 40, y: 0 });
+  Object.assign(foe, { x: 40, y: 0 });
+  g.moveCommander(0, { x: 0, y: 0 });
+  const seen = () => g.sprites(undefined, { fid: 1, eyes: g.eyes(1) }).some((s) => s.id === 1_000_000);
+  assert.equal(g.hideRange(c), RULES.hide.spot[3]);
+  assert.notOk(g.notices(1, c));
+  assert.notOk(seen(), 'piilossa, vaikka on näkösäteellä');
+  foe.x = 15;
+  assert.ok(g.notices(1, c) && seen(), 'läheltä huomaa');
+  foe.x = 40;
+  g.s.zones.push({ kind: 'eye', side: 1, x: 0, y: 0, r: 50, until: 1e9 });
+  assert.ok(g.notices(1, c), '👁️ paljastaa');
+  g.s.zones.length = 0;
+  assert.equal(g.cast(0, 'heal'), null);
+  assert.ok(g.notices(1, c) && seen(), 'taika paljastaa');
+  c.shown = 0;
+  g.grid.cells.fill(T.OPEN);
+  g.grid.refreshDensity();
+  assert.ok(g.notices(1, c), 'aukiolla ei piiloa');
+});
+
+test('vihollinen ei ammu metsään piiloutunutta komentajaa, aukiolla ampuu', () => {
+  const hpAfter = (type: number) => {
+    const g = start(new Uint8Array(2500).fill(type));
+    found(g, { x: 0, y: -200 });
+    g.s.units.length = 0;
+    g.moveCommander(0, { x: 0, y: 0 });
+    for (let k = 0; k < 4; k++) g.spawn('archer', 1, { x: 38, y: 0 });
+    g.command(1, { type: 'move', x: 38, y: 0 });
+    let hits = 0;
+    run(g, 20, () => { hits += g.fx.splice(0).filter((e) => e.kind === 'shot' && Math.hypot(e.x, e.y) < 1).length; });
+    return hits;
+  };
+  assert.equal(hpAfter(T.FOREST), 0);
+  assert.ok(hpAfter(T.OPEN) > 0);
+});
+
+test('kukkulalta komentaja näkee ja taikoo kauemmas', () => {
+  const at = (level: number) => {
+    const g = start(new Uint8Array(2500), new Uint8Array(2500).fill(level));
+    found(g);
+    rich(g);
+    return { sight: g.eyes(0)[0].r, range: g.spellRange(0, 'fireball'), why: g.whyNotCast(0, 'fireball', { x: 80, y: 0 }) };
+  };
+  const flat = at(0), hill = at(1), mountain = at(2);
+  assert.equal(flat.sight, RULES.vision.commander);
+  assert.equal(flat.range, SPELLS.fireball.range);
+  assert.match(flat.why ?? '', /📏/);
+  assert.equal(hill.why, null);
+  assert.ok(mountain.sight > hill.sight && hill.sight > flat.sight && mountain.range > hill.range && hill.range > flat.range);
+});
+
+test('tie on nopein, sitten aukio, sitten metsä, myös legioonalle', () => {
+  const time = (base: number, road: boolean, form: 'loose' | 'legion') => {
+    const n = 100, cells = new Uint8Array(n * n).fill(base);
+    if (road) for (let x = 0; x < n; x++) cells[50 * n + x] = T.ROAD;
+    const g = start(cells, undefined, 1000);
+    found(g, { x: -400, y: 5 });
+    g.s.units.length = 0;
+    g.s.sites.length = 0;
+    g.s.buildings = g.s.buildings.filter((b) => b.side === 0);
+    const troops = Array.from({ length: 8 }, () => g.spawn('sword', 0, { x: -380, y: 5 }));
+    g.f(0).formation.inf = form;
+    g.command(0, { type: 'move', x: 100, y: 5 });
+    let t = 0;
+    for (; t < 900 && troops.reduce((a, u) => a + u.x, 0) / 8 < 60; t += 0.25) g.tick(0.25);
+    return t;
+  };
+  for (const form of ['loose', 'legion'] as const) {
+    const road = time(T.OPEN, true, form), open = time(T.OPEN, false, form), forest = time(T.FOREST, false, form);
+    assert.ok(road < open * 0.8 && open < forest * 0.8, `${form}: tie ${road} s, aukio ${open} s, metsä ${forest} s`);
+  }
+});
+
 /** Pelaaja kulkee vauhdilla v (m/s) pisteestä toiseen, komentaja seuraa. */
 const travel = (g: Game, from: { x: number; y: number }, to: { x: number; y: number }, v: number) => {
   const d = Math.hypot(to.x - from.x, to.y - from.y);
