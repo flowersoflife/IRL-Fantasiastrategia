@@ -41,6 +41,11 @@ tulevat näkyviin itsestään. Paneeli on matala levy palkin päällä: rivit vi
 toinen napautus sulkee sen. Aloitusasetukset ovat välilehtinä, ja avoimen välilehden napautus piilottaa sen. ℹ️ näyttää nappien nimet.
 Tietokonetilan ohjain on piilossa: ☰ → 🕹️.
 
+Symbolit ovat 3D-kuvakkeita yhdessä kuvassa (`src/assets/icons.webp`). Koodissa ja teksteissä käytetään edelleen emojeja, ja
+`src/ui/icons.ts` vaihtaa ne näytölle kuvakkeiksi. Rakennusten, joukkojen, taikojen ja päivitysten omat kuvat ovat tiedostossa
+`src/campaign/art.ts`. Kuvat ovat Kingdoms of Magicista ja arkeista `tools/icons/`; uusi kuvake lisätään työkalulla
+`python3 -I tools/pack-icons.py <kingdoms-of-magic/public/img>`.
+
 ## Strategiapeli (örkkejä vastaan)
 
 Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.

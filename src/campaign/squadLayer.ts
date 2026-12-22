@@ -2,6 +2,7 @@
 // jotka marssivat muodostelmassa. Laskenta pysyy joukkokohtaisena, vain piirto monistuu.
 // Hahmot piirretään canvas-poluilla ilman kuvia. Samanväriset osat kaikista hahmoista kootaan yhteen polkuun
 // (yksi fill per väri per kerros), jotta 3000 hahmoa jaksaa liikkua puhelimellakin.
+import { drawIcon, iconsReady } from '../ui/icons';
 import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
 import type { FigureKind, FormationId, SquadSprite } from './visualTypes';
@@ -1450,7 +1451,7 @@ export class SquadLayer extends L.Layer {
   }
 
   private banner(s: SquadState): HTMLCanvasElement {
-    const key = `${s.color}|${s.icon}|${Math.max(0, Math.ceil(s.n))}|${s.max > 1 ? 1 : 0}`;
+    const key = `${s.color}|${s.icon}|${Math.max(0, Math.ceil(s.n))}|${s.max > 1 ? 1 : 0}|${iconsReady() ? 1 : 0}`;
     let c = this.sprites.get(key);
     if (c) return c;
     if (this.sprites.size > 400) this.sprites.clear();
@@ -1474,7 +1475,7 @@ export class SquadLayer extends L.Layer {
       x.lineWidth = 1.2; x.strokeStyle = 'rgba(0,0,0,0.55)'; x.stroke();
       x.font = '12px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",system-ui,sans-serif';
       x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(s.icon, BANNER_FOOT_X + 12, 14);
+      drawIcon(x, s.icon, BANNER_FOOT_X + 12, 13.5, 18);
       if (s.max > 1) {
         const t = String(Math.max(0, Math.ceil(s.n)));
         x.font = 'bold 9px system-ui,sans-serif';

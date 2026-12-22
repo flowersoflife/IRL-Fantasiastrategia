@@ -2,6 +2,7 @@
 // Periaate (Veikon toive): napeissa symbolit, ei tekstiä. Suomenkielinen nimi ja selitys näkyvät vihjeenä,
 // kun nappia painaa pitkään (puhelin) tai hiiri on sen päällä (tietokone).
 import { h } from '../ui/dom';
+import { rich, setText, type IconName } from '../ui/icons';
 import { costText, RESOURCE_IDS, RESOURCES, type Cost, type Resource } from './content';
 
 /** Päivitettävät osat: avoimen paneelin luvut päivitetään paikallaan noin 4 kertaa sekunnissa. */
@@ -51,7 +52,7 @@ export class Tips {
 
   show(target: HTMLElement, text: string): void {
     clearTimeout(this.hideTimer);
-    this.el.textContent = text;
+    this.el.replaceChildren(...rich(text));
     this.el.classList.remove('hidden');
     const r = target.getBoundingClientRect(), w = this.el.offsetWidth || 200, vw = window.innerWidth || 400;
     const left = Math.max(6, Math.min(vw - w - 6, r.left + r.width / 2 - w / 2));
@@ -81,11 +82,11 @@ export class Toasts {
     if (last && last.dataset.t === text && !last.classList.contains('out')) {
       const n = Number(last.dataset.n ?? 1) + 1;
       last.dataset.n = String(n);
-      last.textContent = `${text} ×${n}`;
+      last.replaceChildren(...rich(`${text} ×${n}`));
       this.expire(last, ms);
       return;
     }
-    const t = h('div', { class: 'cv-toast' }, text);
+    const t = h('div', { class: 'cv-toast' }, ...rich(text));
     t.dataset.t = text;
     this.el.append(t);
     while (this.el.children.length > 3) this.el.firstElementChild!.remove();
@@ -109,7 +110,7 @@ export function costEl(cost: Cost): { el: HTMLElement; update(have: Record<Resou
   const parts: [Resource, HTMLElement][] = [];
   for (const k of RESOURCE_IDS) {
     if (!cost[k]) continue;
-    const b = h('b', {}, `${Math.round(cost[k]!)}${RESOURCES[k].icon}`);
+    const b = h('b', {}, ...rich(`${Math.round(cost[k]!)}${RESOURCES[k].icon}`));
     parts.push([k, b]);
     el.append(b);
   }
@@ -151,6 +152,8 @@ export function explain(why: string | null): string {
 
 export interface TileOpts {
   icon: string | (() => string);
+  /** 3D-kuvake symbolin tilalle (muuten symbolin yleinen kuvake). */
+  art?: IconName;
   tip: () => string;
   on: () => void;
   /** Syy, miksi ei käytettävissä (null = käytettävissä). Lukko näkyy napin päällä, hinta punaisena. */
@@ -210,14 +213,14 @@ export function tile(o: TileOpts, tips: Tips, live: Live, toast: (t: string) => 
     const name = o.tip().split('\n')[0].replace(/ \(.*\)$/, '');
     if (nm.textContent !== name) nm.textContent = name;
     const icon = typeof o.icon === 'function' ? o.icon() : o.icon;
-    if (ic.textContent !== icon) ic.textContent = icon;
+    setText(ic, icon, o.art);
     const why = o.why?.() ?? null;
     lastWhy = why;
     const locked = !!why && why.startsWith('🔒');
     btn.classList.toggle('off', !!why);
     btn.classList.toggle('locked', locked);
     btn.classList.toggle('done', why === '✅');
-    lock.textContent = locked ? why! : '';
+    setText(lock, locked ? why! : '');
     const cost = typeof o.cost === 'function' ? o.cost() : o.cost ?? null;
     const ck = cost ? JSON.stringify(cost) : '';
     if (ck !== costKey) {
@@ -228,7 +231,7 @@ export function tile(o: TileOpts, tips: Tips, live: Live, toast: (t: string) => 
     // Muu syy kuin hinta tai lukko (etäisyys, lataus, valmis) näytetään hinnan paikalla.
     const other = why && !locked && !o.quiet && !/[💰🔨🌾🔮]❌/u.test(why) ? why : '';
     costBox.classList.toggle('why', !!other);
-    if (other) { if (costBox.textContent !== other) costBox.textContent = other; costKey = '#'; }
+    if (other) { if (costBox.textContent !== other) costBox.replaceChildren(...rich(other)); costKey = '#'; }
     else if (costPart && o.have) costPart.update(o.have());
     btn.classList.toggle('on', !!o.active?.());
     btn.classList.toggle('dim', !!o.dim?.());
@@ -236,7 +239,7 @@ export function tile(o: TileOpts, tips: Tips, live: Live, toast: (t: string) => 
     const p = o.ring?.() ?? 0;
     btn.style.setProperty('--ring', `${Math.round(p * 360)}deg`);
     btn.classList.toggle('cooling', p > 0);
-    badge.textContent = o.badge?.() ?? '';
+    setText(badge, o.badge?.() ?? '');
     const b = o.bar?.() ?? null;
     bar.style.display = b === null ? 'none' : '';
     if (b !== null) (bar.firstChild as HTMLElement).style.width = `${Math.round(Math.max(0, Math.min(1, b)) * 100)}%`;
@@ -246,7 +249,7 @@ export function tile(o: TileOpts, tips: Tips, live: Live, toast: (t: string) => 
 
 /** Rivi: symboli vasemmalla (vihjeellä), napit oikealla. */
 export function row(label: string, tip: string | null, tips: Tips, ...items: HTMLElement[]): HTMLElement {
-  const l = h('span', { class: 'cv-label' }, label);
+  const l = h('span', { class: 'cv-label' }, ...rich(label));
   if (tip) tips.attach(l, () => tip);
   return h('div', { class: 'cv-row' }, l, h('div', { class: 'cv-tiles' }, ...items));
 }
