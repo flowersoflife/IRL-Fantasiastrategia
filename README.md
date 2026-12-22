@@ -69,6 +69,15 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 - Taistelu Kingdoms of Magicin säännöillä (`combat.ts`): d8, lähitaistelu osuu 5+ − (hyökkäys − puolustus), kaukohyökkäys 6+,
   panssariheitto torjuu, swarm-bonus täydelle joukolle. Yksiköt ja tilastot Kingdomsista (Heavy Infantry, Archer, Horseman,
   Battlemage, Orc Warrior, Wolf Rider, Ogre). Reaaliajassa jokainen hyökkää 2,5 s välein.
+- Voittotavat (`victory.ts`, luvut `RULES.goal`), valitaan aloitusasetusten 🏆-välilehdeltä ja toimivat jokaisen skenaarion kanssa. Komentajan
+  tai linnan menetys on aina häviö, ja viimeinen pystyssä oleva voittaa aina.
+  - ⚔️ Valloitus: vain muiden kaataminen (oletus).
+  - 🗼 Obeliskin herruus: kello käy, kun omia joukkoja tai komentaja on alle 30 m päässä eikä vihollisia ole paikalla (3 / 5 / 10 min).
+  - 👑 Kruunajaiset: sama, mutta komentajan on itse seistävä obeliskilla (2 / 4 / 8 min).
+  - 🚩 Valtapisteet: kylä 1, kohde 2 ja fantasiarakennus 1 pistettä minuutissa, aarre 5, kaadettu joukko 0,2, kaadettu valtakunta 15 (60 / 100 / 160 p).
+
+  Obeliski on linnojen puolivälissä kuivalla maalla, vähintään ruudun päässä taloista ja vedestä, mieluiten polulla eikä ajotiellä. Se herää
+  3 minuutin kohdalla ja näyttää kaikille ympäristönsä. Aika ei nollaudu, vaikka paikan menettää. Eteneminen näkyy yläpalkin alla.
 - Skenaariot (`scenario.ts`): pelaajien väliin sijoitetaan maaston mukaan manalähteitä, kultasuonia ja aarteita, joita
   vartioivat hirviöleirit. Kohde vallataan rakentamalla viereen tai pitämällä joukkoja paikalla 8 s. Komentaja noutaa aarteen.
 - Fantasiarakennukset (`places.ts`) oikeiden talojen päällä toimivat, kun komentaja seisoo 6 s alle 15 m päässä seinästä.
@@ -206,7 +215,7 @@ GPS ei vaikuta otteluun, eikä ottelua tallenneta.
 `npm run sim` pelaa botteja keskenään satunnaisilla kartoilla ilman näyttöä ja tulostaa voittoprosentit tyyleittäin ja
 roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` (oletus 30), `SIM_MODE=styles|races|fixed`,
 `SIM_STYLES=rush,turtle,mobile` (fixed), `SIM_MAX` (aikaraja sekunteina, oletus 2400), `SIM_FROM` (aloituskohta rinnakkaisia ajoja varten),
-`SIM_RELAY=0` (käskyt perille heti).
+`SIM_RELAY=0` (käskyt perille heti), `SIM_GOAL=conquest|obelisk|crown|points` ja `SIM_LENGTH=short|normal|long` (voittotapa).
 
 - `node tools/sim.mjs 120 styles`: iso mittaus kaikilla ytimillä. `node tools/sim.mjs 96 tiers` kertoo, kannattaako pidemmälle
   rakentaminen: kolme samanlaista bottia, joista yhden linna saa kasvaa tasolle 1, toisen 2 ja kolmannen 3.

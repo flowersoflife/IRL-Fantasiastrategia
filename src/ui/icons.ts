@@ -16,7 +16,7 @@ const EMOJI: Record<string, IconName> = {
   '☄️': 'fireball', '💚': 'heal', '💨': 'boot', '🌪️': 'tornado', '🌩️': 'storm', '🌠': 'meteor',
   '🏰': 'castle', '🏘️': 'village', '🪵': 'lumber', '🏛️': 'hall', '🏯': 'capitol', '🔭': 'tower', '⚒️': 'smithy', '🎖️': 'warschool', '🐴': 'horse', '🏪': 'market',
   '⛩️': 'temple', '🛒': 'market', '🏴': 'keep', '🎓': 'university', '🍺': 'inn',
-  '🔱': 'spear', '🗡️': 'sword', '🦅': 'eagle', '🏹': 'archer', '🐎': 'horse', '🏇': 'knight', '🧙': 'mage', '🪨': 'catapult', '🐝': 'wasp', '🗿': 'elemental',
+  '🔱': 'spear', '🗡️': 'sword', '🦅': 'eagle', '🏹': 'archer', '🗼': 'obelisk', '🐎': 'horse', '🏇': 'knight', '🧙': 'mage', '🪨': 'catapult', '🐝': 'wasp', '🗿': 'elemental',
   '🪓': 'infantry', '🪶': 'longbow', '⚜️': 'paladin', '🔯': 'warcaster', '🧨': 'pyro', '🛞': 'trebuchet', '🕯️': 'spirit', '🗻': 'giant', '🐲': 'drake', '🦎': 'dragonling',
   '👹': 'orc', '🐺': 'wolf', '🐗': 'wolf', '🧝': 'scout', '🦌': 'elfRider', '🧌': 'ogre', '🌈': 'rainbow', '🐉': 'dragon',
   '🤴': 'king', '👺': 'orcLord', '🧝‍♀️': 'elfQueen', '🚶': 'walker', '🧱': 'shieldwall', '🔺': 'wedge',
@@ -26,7 +26,7 @@ const INDEX = new Map<string, number>(ICON_NAMES.map((n, i) => [n, i]));
 
 const place = (name: IconName) => {
   const i = INDEX.get(name)!;
-  return `background-position:${((i % ICON_COLS) / (ICON_COLS - 1)) * 100}% ${(Math.floor(i / ICON_COLS) / (ICON_ROWS - 1)) * 100}%`;
+  return `background-size:${ICON_COLS * 100}% ${ICON_ROWS * 100}%;background-position:${((i % ICON_COLS) / (ICON_COLS - 1)) * 100}% ${(Math.floor(i / ICON_COLS) / (ICON_ROWS - 1)) * 100}%`;
 };
 
 /** Yksi kuvake (koko fontin mukaan). Oma elementtinimi, ettei osu merkkien omiin i- ja span-valitsimiin. text = emoji, jonka tilalla kuvake on. */

@@ -65,7 +65,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 }
 
 /* 3D-kuvakkeet (src/ui/icons.ts). Emoji on elementin tekstinä piilossa. */
-.ico { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.32em; background: url('./assets/icons.webp') 0 0 / 1000% 1000%; overflow: hidden; white-space: nowrap; text-indent: 200%; font-style: normal; line-height: 1; }
+.ico { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.32em; background: url('./assets/icons.webp') no-repeat; overflow: hidden; white-space: nowrap; text-indent: 200%; font-style: normal; line-height: 1; }
 
 /* ===================== Strategiapeli (campaignView): symbolit ensin ===================== */
 .terrain { image-rendering: pixelated; pointer-events: none; }
@@ -337,3 +337,32 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .lib-chip { font-size: 12px; padding: 2px 6px; border-radius: 8px; background: rgba(0,0,0,.3); }
 .lib-stats { display: flex; flex-wrap: wrap; gap: 6px; }
 .lib-stat { font-size: 13px; background: rgba(0,0,0,.25); padding: 1px 5px; border-radius: 6px; }
+
+/* Voittotavan rivi yläpalkin alla (viewGoal.ts) ja sen valinta aloitusasetuksissa. */
+.cv-win { pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 2px 9px 2px 6px; border-radius: 13px; border: 1px solid rgba(193, 144, 63, .7);
+  background: rgba(43, 27, 15, .8); color: var(--ink); font: inherit; font-size: 12px; line-height: 20px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.cv-win-lead, .cv-win-who { display: flex; align-items: center; gap: 3px; }
+.cv-win-lead .i { font-size: 16px; }
+.cv-win-lead small { font-size: 11px; font-variant-numeric: tabular-nums; }
+.cv-win-who .i { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; border: 2px solid var(--c); box-sizing: border-box; font-size: 13px; }
+.cv-win-who b { font-variant-numeric: tabular-nums; }
+.cv-win-who .cv-meter { margin: 0; width: 24px; }
+.cv-win-who.holds { border-radius: 10px; box-shadow: 0 0 0 2px var(--c); }
+.cv-win-who.near b { color: #ff8d7a; }
+.cv-win-who.out { opacity: .35; filter: grayscale(1); }
+.cv-top.goal ~ .cv-toasts { top: calc(env(safe-area-inset-top, 0px) + 74px); }
+.cv-top.goal.open ~ .cv-toasts { top: calc(env(safe-area-inset-top, 0px) + 106px); }
+.cv-win-len { display: contents; }
+.cv-win-len.hidden { display: none; }
+.cv-win-info { padding: 2px 8px 5px; font-size: 12px; line-height: 1.35; }
+.cvs-in.obelisk::before { inset: 14px; top: 26px; bottom: 2px; }
+.cvs-in.obelisk.asleep .cvs-art { filter: saturate(.35) brightness(.85); animation: none; }
+.cv-win-len .cv-gap { display: none; }
+@media (max-width: 620px) {
+  .lib-head > b { flex: 1; }
+  .lib-tabs { order: 3; flex: 1 0 100%; flex-wrap: nowrap; gap: 3px; }
+  .lib-tab { flex: 1 1 0; min-width: 0; padding: 4px 0; }
+  .lib-tab small { font-size: 9.5px; }
+}
+.cv-win.many { gap: 5px; }
+@media (max-width: 480px) { .cv-win.many .cv-meter { display: none; } }

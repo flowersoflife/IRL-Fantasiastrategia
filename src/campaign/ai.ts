@@ -7,7 +7,8 @@ import {
   type Building, type BuildingType, type Cost, type Game, type Group, type SpellId, type Unit, type UnitType, type UpgradeId,
 } from './rules';
 import { goodPlace } from './places';
-import { capturable } from './scenario';
+import { capturable, type Site } from './scenario';
+import { goalOf, goalShare, obeliskOf, usesObelisk } from './victory';
 
 export type BotStyle = 'balanced' | 'rush' | 'turtle' | 'mobile' | 'magic';
 export const BOT_STYLES: Record<BotStyle, { name: string; icon: string; info: string }> = {
@@ -36,7 +37,7 @@ const TUNE: Record<BotStyle, { attackRatio: number; minArmy: number; minTime: nu
 };
 
 interface Memory {
-  think: number; goal: Vec2 | null; mode: 'idle' | 'defend' | 'gather' | 'attack';
+  think: number; goal: Vec2 | null; mode: 'idle' | 'defend' | 'gather' | 'attack' | 'goal';
   rally?: Vec2; since: number; picked?: number;
   target: number; force: number; waves: number; waitFor: string; waited: number; patrol: number;
   spot?: Vec2 | null; spotType?: BuildingType;
@@ -53,7 +54,8 @@ export class Bot {
 
   constructor(private readonly game: Game, readonly fid: number, private readonly random: () => number = Math.random) {
     this.style = (game.f(fid).style as BotStyle) in PLANS ? (game.f(fid).style as BotStyle) : 'balanced';
-    this.tune = TUNE[this.style];
+    // Pisteet tulevat kylistä ja kohteista: silloin myös puolustava botti lähtee liikkeelle.
+    this.tune = goalOf(game) === 'points' ? { ...TUNE[this.style], walk: true, sites: true } : TUNE[this.style];
   }
 
   private get f() { return this.game.f(this.fid); }
@@ -94,6 +96,11 @@ export class Bot {
       const small = raid < this.power(this.fid) * (tc && dist(centre, tc) < 220 ? 0.4 : dist(threat, castle) > 90 ? 0.25 : 0);
       if (tc && small) { m.goal = castle; threat = null; this.economy(m, true); return; }
     }
+    // Obeliskilta ei lähdetä pienen ryöstöretken takia.
+    if (threat && m.mode === 'goal') {
+      const raid = g.s.units.filter((u) => u.side !== this.fid && u.side >= 0 && dist(u, threat!) < 60).reduce((a, u) => a + value(u), 0);
+      if (raid < this.power(this.fid) * 0.35) threat = null;
+    }
     if (threat) {
       // Uusi käsky vain, kun uhka on siirtynyt: muuten rivit järjestäytyisivät alusta joka ajatuksella eivätkä ehtisi perille.
       const last = f.orders.inf;
@@ -105,6 +112,7 @@ export class Bot {
     }
     if (m.mode === 'defend') { m.mode = 'idle'; g.command(this.fid, { type: 'guard' }); }
     if (hurt) { m.goal = castle; this.economy(m, true); return; }
+    if (this.objective(m, castle)) return;
     this.warfare(m, castle);
     if (m.mode === 'attack' || m.mode === 'gather') {
       // Rikas komentaja palaa rakentamaan sen sijaan, että seuraisi armeijaa koko hyökkäyksen ajan.
@@ -119,6 +127,46 @@ export class Bot {
       if (p) { m.goal = { ...p.door }; return; }
     }
     this.idle(m, castle);
+  }
+
+  /** Kuinka lähellä voittoa edellä oleva vastustaja on (0..1). */
+  private rivalShare(): number {
+    return Math.max(0, ...this.game.alive().filter((o) => o.id !== this.fid).map((o) => goalShare(this.game, o.id)));
+  }
+
+  /**
+   * Obeliskista pelattaessa: armeija obeliskille, kun se pärjää siellä oleville tai vastustaja on jo lähellä voittoa.
+   * Kruunajaisissa komentaja menee perässä, kun omat joukot pitävät paikkaa. Palauttaa true, jos tästä tuli päätös.
+   */
+  private objective(m: Memory, castle: Building): boolean {
+    const g = this.game, s = g.s, site = usesObelisk(goalOf(g)) ? obeliskOf(g) : null;
+    if (!site || s.time < RULES.goal.wake - 60 || !g.reachable(castle, site)) return false;
+    const army = g.army(this.fid).filter((u) => u.guard === undefined), mine = this.power(this.fid), rival = this.rivalShare();
+    const foes = s.units.filter((u) => u.side >= 0 && u.side !== this.fid && dist(u, site) < 120).reduce((a, u) => a + value(u), 0);
+    const urgent = rival > 0.6, busy = m.mode === 'attack' || m.mode === 'gather';
+    if (busy && !(urgent && site.owner !== this.fid)) return false;
+    const stay = m.mode === 'goal' ? 0.5 : 0.9;   // aloitettua ei jätetä kesken pienestä
+    if (army.length < (urgent ? 2 : 4) || mine < foes * (urgent ? 0.4 : stay)) {
+      if (m.mode === 'goal') this.retreat(m);
+      return false;
+    }
+    m.mode = 'goal';
+    const o = this.f.orders.inf;
+    if (o.type !== 'move' || dist(o, site) > 1) g.command(this.fid, { type: 'move', x: site.x, y: site.y });
+    if (goalOf(g) === 'crown') {
+      if (this.safeAt(site) && s.time > RULES.goal.wake - 30) {
+        this.economy(m, true);
+        m.goal = { x: site.x, y: site.y };
+      } else if (!this.economy(m, false)) m.goal = this.behind(site, castle, 90);
+    } else if (!this.economy(m, false)) this.idle(m, castle);
+    return true;
+  }
+
+  /** Uskaltaako komentaja obeliskille: vihollisia ei ole lähellä tai omat joukot ovat siellä vahvempia. */
+  private safeAt(site: Site): boolean {
+    const near = (mine: boolean) => this.game.s.units.reduce((a, u) => a + (u.side >= 0 && (u.side === this.fid) === mine && dist(u, site) < (mine ? 70 : 100) ? value(u) : 0), 0);
+    const foes = near(false);
+    return foes === 0 || near(true) > foes * 1.4;
   }
 
   /** Vihollisia omien rakennusten lähellä: palauttaa niiden keskipisteen. */
@@ -204,7 +252,8 @@ export class Bot {
       if (!oc || !g.reachable(castle, oc)) continue;
       const towers = g.s.buildings.filter((b) => b.side === o.id && (b.type === 'tower' || b.type === 'castle') && dist(b, oc) < 160).length;
       const def = this.power(o.id, oc, 170) + towers * 18 + 10;
-      const score = def * (1 + dist(castle, oc) / 1500) * (this.style === 'rush' ? 0.8 : 1);
+      // Voittoa lähestyvä vastustaja on houkuttelevin kohde.
+      const score = def * (1 + dist(castle, oc) / 1500) * (this.style === 'rush' ? 0.8 : 1) * (1 - 0.6 * goalShare(g, o.id));
       if (score < bestScore) { bestScore = score; best = o.id; bestDef = def; }
     }
     return { best, def: bestDef };

@@ -312,6 +312,15 @@ const ART: Record<BuildingType, (c: C, color: string, lvl: number) => void> = {
 };
 
 const SITE_ART: Record<string, (c: C) => void> = {
+  obelisk(c) {
+    glow(c, 50, 40, 46, 'rgba(255,214,120,.75)');
+    oval(c, 50, 90, 30, 7, 'rgba(35,20,8,.4)', false);
+    rect(c, 24, 84, 52, 8, '#5f5868'); rect(c, 31, 77, 38, 8, '#8f8a9c'); rect(c, 36, 73, 28, 5, GOLD);
+    poly(c, [[39, 73], [43, 20], [57, 20], [61, 73]], '#a49fb2');
+    poly(c, [[52, 73], [51, 20], [57, 20], [61, 73]], '#77718a', false);
+    poly(c, [[43, 20], [50, 5], [57, 20]], GOLD);
+    for (const [x, y, w, t] of [[45, 28, 7, 2.6], [47, 36, 2.6, 7], [44, 48, 8, 2.6], [46.5, 56, 2.6, 8]]) rect(c, x, y, w, t, '#8fe0ff', false);
+  },
   mana(c) {
     glow(c, 50, 54, 48, 'rgba(90,150,255,.8)');
     oval(c, 50, 82, 34, 9, '#6d7f86');

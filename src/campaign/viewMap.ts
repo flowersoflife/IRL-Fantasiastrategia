@@ -8,6 +8,7 @@ import { buildingArt, siteArt } from './buildingArt';
 import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type Eye, type Game, type Order } from './rules';
 import { PLACES, placeState, shownPlaces, type Place } from './places';
 import { SITES } from './scenario';
+import { goalShare } from './victory';
 import { CELL, TERRAIN } from './terrain';
 import type { GameArea } from '../core/gameArea';
 
@@ -186,20 +187,22 @@ export class MapPieces {
   private site(g: Game, site: Game['s']['sites'][number]): void {
     const owner = site.owner >= 0 ? g.f(site.owner).color : '';
     const guards = g.s.units.reduce((n, u) => n + (u.guard === site.id ? 1 : 0), 0);
-    const cap = site.cap !== undefined && site.hold > 0 && site.cap !== site.owner ? g.f(site.cap).color : '';
-    const hold = cap ? Math.round((site.hold / RULES.captureTime) * 360) : 0;
-    const key = `${owner}|${guards}|${site.taken ? 1 : 0}|${cap}|${Math.round(hold / 30)}`;
+    const tall = site.kind === 'obelisk', share = tall && site.owner >= 0 ? goalShare(g, site.owner) : 0;
+    const cap = tall ? owner : site.cap !== undefined && site.hold > 0 && site.cap !== site.owner ? g.f(site.cap).color : '';
+    const hold = tall ? Math.round(share * 360) : cap ? Math.round((site.hold / RULES.captureTime) * 360) : 0;
+    const key = `${owner}|${guards}|${site.taken ? 1 : 0}|${cap}|${Math.round(hold / (tall ? 6 : 30))}|${site.contested ? 1 : 0}${site.awake ? 1 : 0}`;
     let p = this.sites.get(site.id);
     if (!p) {
       const art = siteArt(site.kind);
       const m = L.marker(this.ll(site), {
-        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in${art ? ' has-art' : ''}"${art ? ` style="--art:url(${art})"` : ''}><div class="cvs-art"></div><span>${iconHtml(null, SITES[site.kind].icon)}</span><em></em></div>`, iconSize: [48, 48] }),
+        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in${tall ? ' obelisk' : ''}${art ? ' has-art' : ''}"${art ? ` style="--art:url(${art})"` : ''}><div class="cvs-art"></div><span>${iconHtml(null, SITES[site.kind].icon)}</span><em></em></div>`, iconSize: tall ? [76, 76] : [48, 48] }),
         pane: PANE,
         interactive: false,
         keyboard: false,
       }).addTo(this.layer);
       p = { m, key: '' };
       this.sites.set(site.id, p);
+      if (tall) L.circle(this.ll(site), { radius: RULES.goal.reach, color: '#ffe39a', weight: 2, dashArray: '3 7', fillColor: '#ffe39a', fillOpacity: 0.1, interactive: false }).addTo(this.layer);
     }
     if (p.key === key) return;
     p.key = key;
@@ -210,7 +213,8 @@ export class MapPieces {
     el.classList.toggle('taken', !!site.taken);
     el.style.setProperty('--cap', cap || 'transparent');
     el.style.setProperty('--hold', `${hold}deg`);
-    setText(el.querySelector('em')!, guards && !site.taken ? `⚔️${guards}` : '');
+    el.classList.toggle('asleep', tall && !site.awake);
+    setText(el.querySelector('em')!, site.contested ? '⚔️' : tall && !site.awake ? '💤' : guards && !site.taken ? `⚔️${guards}` : '');
   }
 
   /** Fantasiarakennuksen merkki: omistajan väri, käynnin eteneminen ja himmeä tauon ajan. */

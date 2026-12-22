@@ -13,6 +13,7 @@ import { RELIEF_INFO } from './relief';
 import { held, placesTick, type Place, type Visit } from './places';
 import { SCENARIOS, siteFit, type ScenarioId, type Site } from './scenario';
 import { CELL, Grid, TERRAIN, T } from './terrain';
+import { award, obeliskSpot, usesObelisk, victoryTick, type GoalId, type GoalLength } from './victory';
 import type { FigureKind, FormationId, Fx, SquadSprite, Weapon } from './visualTypes';
 
 export * from './content';
@@ -45,12 +46,14 @@ export interface Faction {
   orders: Record<Group, Order>;
   formation: Record<Group, FormationId>;
   kills: number; lost: number;
+  /** Voittotavan eteneminen: sekunteja obeliskilla tai valtapisteitä (victory.ts). */
+  goal?: number;
   /** Komentajan käynti paikassa (places.ts), ja milloin kukin palvelu on taas saatavilla. */
   visit?: Visit; served?: Partial<Record<string, number>>;
   /** Botin muisti (JSON). */
   ai?: Record<string, unknown>;
 }
-export interface Building extends Vec2 { id: number; type: BuildingType; side: number; hp: number; left: number; train: number; cd?: number; lvl: number; make?: UnitType }
+export interface Building extends Vec2 { id: number; type: BuildingType; side: number; hp: number; left: number; train: number; cd?: number; lvl: number; make?: UnitType; /** Viimeisin osuja. */ by?: number }
 /**
  * Joukko: yksi laskettava kappale, piirretään figs hahmona. side -1 = hirviö.
  * guard = vartioitavan kohteen id, ft = viimeisin taistelu, run = matka viime taistelusta (rynnäkkö),
@@ -78,6 +81,8 @@ export interface CampaignState {
   winner?: number; reason?: string;
   factions: Faction[]; buildings: Building[]; units: Unit[]; sites: Site[]; zones: Zone[];
   nextId: number; scenario: ScenarioId;
+  /** Voittotapa ja sen pituus (puuttuu = valloitus). */
+  goal?: GoalId; goalLength?: GoalLength;
   /** Fantasiarakennukset oikeiden talojen päällä (puuttuu, kunnes talot on luettu). */
   places?: Place[];
   /** Simulaatiossa: peli päättyy viimeistään tähän (s), voittaja pisteillä. */
@@ -732,6 +737,7 @@ export class Game {
     if (castles.length > 2) wants.push({ kind: 'gold', guards: 2 }, { kind: 'mana', guards: 0 }, { kind: 'treasure', guards: 3 });
     if (s.horse === 'map') wants.push({ kind: 'horse', guards: 0 }, { kind: 'horse', guards: 0 });
     const sites: Site[] = [];
+    if (usesObelisk(s.goal ?? 'conquest')) sites.push({ id: s.nextId++, kind: 'obelisk', ...obeliskSpot(this, castles), owner: -1, hold: 0, guards: 0 });
     wants.forEach((want, k) => {
       let best = -1, score = -Infinity;
       for (let tries = 0; tries < 500; tries++) {
@@ -741,7 +747,7 @@ export class Game {
         if (Math.abs(p.x) > g.size / 2 - CELL * 2 || Math.abs(p.y) > g.size / 2 - CELL * 2) continue;
         const ds = castles.map((c) => dist(c, p)), near = Math.min(...ds), far = Math.max(...ds);
         if (near < Math.max(60, span * 0.3)) continue;
-        if (sites.some((x) => dist(x, p) < Math.max(60, span * 0.2)) || !this.reachable(castles[0], p)) continue;
+        if (sites.some((x) => dist(x, p) < Math.max(x.kind === 'obelisk' ? 100 : 60, span * 0.2)) || !this.reachable(castles[0], p)) continue;
         // Tasapuolisuus: lähimmän ja kaukaisimman linnan ero pieni. Ensimmäinen kohde keskelle.
         const fair = -(far - near) * 0.5;
         const place = k === 0 ? -dist(p, mid) * 0.8 : -Math.abs(dist(p, mid) - span * 0.25) * 0.4;
@@ -1063,7 +1069,9 @@ export class Game {
     const step = this.siteClock;
     this.siteClock = 0;
     placesTick(this, step);
+    victoryTick(this, step);
     for (const site of s.sites) {
+      if (site.kind === 'obelisk') continue;
       const guarded = s.units.some((u) => u.guard === site.id);
       if (site.kind === 'horse') {   // ei lopu: jokainen pelaaja saa oman
         for (const f of s.factions) if (!f.bot && f.alive && !f.commander.down && dist(f.commander, site) < RULES.treasureRange) this.giveHorse(f);
@@ -1076,6 +1084,7 @@ export class Game {
           site.taken = true;
           for (const k of RESOURCE_IDS) who[k] += RULES.treasure[k] ?? 0;
           this.gainXp(who.id, RULES.xp.treasure);
+          award(this, who.id, RULES.goal.treasure);
           this.say(who.id, `💎 ${costText(RULES.treasure)}`);
           this.fx.push({ kind: 'treasure', x: site.x, y: site.y, side: who.id, color: who.color });
         }
@@ -1311,20 +1320,21 @@ export class Game {
 
   damage(to: Target, amount: number, by: number, weapon?: Weapon): void {
     to.hp -= amount;
-    if (isUnit(to)) to.by = by;
+    if (isUnit(to) || isBuilding(to)) to.by = by;
     this.fx.push({ kind: 'hit', x: to.x, y: to.y, side: to.side, n: amount, weapon, big: !isUnit(to) });
     if (isCommander(to) && to.hp <= 0 && !to.down) {
       to.hp = 0;
       to.down = true;
       const killer = by >= 0 ? this.f(by) : null;
-      this.eliminate(to.side, `💀 ${this.f(to.side).icon}${killer ? ` ⚔️ ${killer.icon}` : ''}`);
+      this.eliminate(to.side, `💀 ${this.f(to.side).icon}${killer ? ` ⚔️ ${killer.icon}` : ''}`, by);
     }
   }
 
   /** Veikon sääntö: komentajan kaatuminen tai linnan menetys pudottaa valtakunnan pelistä. */
-  private eliminate(fid: number, reason: string): void {
+  private eliminate(fid: number, reason: string, by = -1): void {
     const s = this.s, f = this.f(fid);
-    if (!f.alive) return;
+    if (!f.alive || this.over) return;
+    if (by >= 0 && by !== fid) award(this, by, RULES.goal.conquer);
     f.alive = false;
     f.place = this.alive().length + 1;
     f.commander.down = true;
@@ -1338,6 +1348,12 @@ export class Game {
     const left = this.alive();
     if (s.mode === 'solo' && this.human && !this.human.alive) this.finish(left.length === 1 ? left[0].id : -1, reason);
     else if (left.length <= 1) this.finish(left[0]?.id ?? -1, reason);
+  }
+
+  /** Voitto muulla tavalla kuin valloittamalla. order = elossa olevat paremmuusjärjestyksessä. */
+  win(order: number[], reason: string): void {
+    order.forEach((fid, i) => { this.f(fid).place = i + 1; });
+    this.finish(order[0], reason);
   }
 
   private finish(winner: number, reason: string): void {
@@ -1648,20 +1664,21 @@ export class Game {
         const k = this.f(u.by), r = UNITS[u.type].reward;
         k.gold += r;
         k.kills++;
+        award(this, u.by, RULES.goal.kill);
         this.gainXp(u.by, r * RULES.xp.kill);
       }
     }
     s.units = s.units.filter((u) => u.hp > 0);
-    const lostCastles: number[] = [];
+    const lostCastles: Building[] = [];
     for (const b of s.buildings) if (b.hp <= 0) {
       if (b.side >= 0 && this.f(b.side).alive) {
         this.say(b.side, `${BUILDINGS[b.type].icon}💥`);
-        if (b.type === 'castle') lostCastles.push(b.side);
+        if (b.type === 'castle') lostCastles.push(b);
       }
       this.fx.push({ kind: 'die', x: b.x, y: b.y, side: b.side, big: true });
     }
     s.buildings = s.buildings.filter((b) => b.hp > 0);
-    for (const fid of lostCastles) this.eliminate(fid, `🏰💥 ${this.f(fid).icon}`);
+    for (const b of lostCastles) this.eliminate(b.side, `🏰💥 ${this.f(b.side).icon}`, b.by);
     if (s.maxTime && s.time >= s.maxTime && !this.over) {
       const left = this.alive().sort((a, b) => this.score(b.id) - this.score(a.id));
       left.forEach((f, i) => { f.place = i + 1; });
@@ -1680,6 +1697,8 @@ export class Game {
     for (const u of s.units) if (u.side === fid) out.push({ x: u.x, y: u.y, r: UNITS[u.type].fly ? V.fly : V.unit });
     for (const p of s.places ?? []) if (p.owner === fid && p.kind === 'keep') out.push({ x: p.x, y: p.y, r: RULES.places.sight });
     for (const z of s.zones) if (z.side === fid && z.kind !== 'storm') out.push({ x: z.x, y: z.y, r: z.r });
+    // Herännyt obeliski valaisee ympäristönsä kaikille.
+    for (const x of s.sites) if (x.kind === 'obelisk' && x.awake) out.push({ x: x.x, y: x.y, r: RULES.goal.light });
     return out;
   }
 

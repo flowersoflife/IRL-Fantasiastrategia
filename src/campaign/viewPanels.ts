@@ -14,6 +14,8 @@ import {
 import { waiting } from './relay';
 import { held, PLACES, waitFor, type Place } from './places';
 import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
+import { GOAL_IDS, GOALS, goalShare, goalText, LENGTH_IDS, LENGTHS, obeliskSleep, type GoalId, type GoalLength } from './victory';
+import { goalCount } from './viewGoal';
 import type { FormationId } from './visualTypes';
 import type { Vec2 } from '../core/geo';
 import { clock, Live, meter, row, tile, type TileOpts, type Tips } from './viewKit';
@@ -22,8 +24,10 @@ export type StylePick = BotStyle | 'random';
 export interface Rival { race: RaceId; style: StylePick }
 /** Oma linnan paikka: tähän missä seisot, kartalta tai arvottu (arvonta vain tietokonetilassa). */
 export type OwnStart = 'here' | 'map' | 'random';
-export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; relay: boolean; horse: HorseMode }
-export interface BotSetup { scenario: ScenarioId; bots: Rival[] }
+/** Voittotapa ja sen pituus. */
+export interface GoalSetup { goal: GoalId; length: GoalLength }
+export interface SoloSetup extends GoalSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; relay: boolean; horse: HorseMode }
+export interface BotSetup extends GoalSetup { scenario: ScenarioId; bots: Rival[] }
 export type Pick =
   | { kind: 'build'; type: BuildingType }
   | { kind: 'spell'; id: SpellId }
@@ -485,6 +489,12 @@ export class Panels {
         hp.set(b.hp / g.maxHpOf(b));
         setText(info, `${b.left > 0 ? '🚧 ' : ''}❤️ ${Math.ceil(b.hp)}/${g.maxHpOf(b)}`);
       } else {
+        if (site!.kind === 'obelisk') {
+          const own = site!.owner >= 0 ? site!.owner : this.fid, sleep = obeliskSleep(g);
+          hp.set(goalShare(g, own));
+          setText(info, sleep ? `💤 ${clock(sleep)}` : site!.contested ? '⚔️' : `⏱ ${goalCount(g, own)}`);
+          return;
+        }
         const guards = g.s.units.filter((u) => u.guard === site!.id).length;
         hp.set(site!.kind === 'treasure' || site!.kind === 'horse' ? (site!.taken ? 0 : 1) : site!.hold / RULES.captureTime);
         setText(info, site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' || site!.kind === 'horse' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`);
@@ -536,6 +546,24 @@ export class Panels {
       active: () => cfg.scenario === id, on: () => { cfg.scenario = id; this.host.saveSetup(); this.live.run(); },
     }));
     return row('🗺️', 'Skenaario: kohteet, joista kilpaillaan', this.host.tips, ...tiles);
+  }
+
+  /** Voittotapa ja, kun sillä on pituus, kuinka kauan tai kuinka monta pistettä. */
+  private goalPage(cfg: GoalSetup): { id: string; icon: () => string; tip: string; rows: HTMLElement[] } {
+    const goals = GOAL_IDS.map((id) => this.tile({
+      key: `goal:${id}`, icon: GOALS[id].icon, cls: 'small', tip: () => `${GOALS[id].name}\n${GOALS[id].info}`,
+      active: () => cfg.goal === id, on: () => { cfg.goal = id; this.host.saveSetup(); this.live.run(); this.fades(); },
+    }));
+    const lengths = LENGTH_IDS.map((len) => this.tile({
+      key: `len:${len}`, icon: () => goalText(cfg.goal, len), cls: 'small txt', tip: () => `${LENGTHS[len]}: ${goalText(cfg.goal, len)}`,
+      active: () => cfg.length === len, on: () => { cfg.length = len; this.host.saveSetup(); this.live.run(); },
+    }));
+    const long = h('span', { class: 'cv-win-len' }, h('span', { class: 'cv-gap' }), ...lengths), info = h('div', { class: 'cv-win-info' });
+    this.live.add(() => {
+      long.classList.toggle('hidden', cfg.goal === 'conquest');
+      info.replaceChildren(h('b', {}, GOALS[cfg.goal].name), `: ${GOALS[cfg.goal].info}${cfg.goal === 'conquest' ? '' : '. Myös muiden kaataminen voittaa'}. Komentajan tai linnan menetys on häviö.`);
+    });
+    return { id: 'goal', icon: () => (cfg.goal === 'conquest' ? '🏆' : GOALS[cfg.goal].icon), tip: 'Voittotapa: miten peli voitetaan', rows: [row('🏆', 'Voittotapa', this.host.tips, ...goals, long), info] };
   }
 
   private countTiles(n: number, min: number, max: number, set: (n: number) => void): HTMLElement[] {
@@ -606,6 +634,7 @@ export class Panels {
         ],
       },
       { id: 'scenario', icon: () => SCENARIO_ICONS[cfg.scenario], tip: 'Skenaario: kohteet, joista kilpaillaan', rows: [this.scenarioRow(cfg)] },
+      this.goalPage(cfg),
       {
         id: 'rules', icon: () => '⚙️', tip: 'Säännöt: näkyvyys, käskyt ja hevonen', rows: [
           row('🌫️', 'Näkyvyys: viholliset näkyvät vain omien joukkojen, rakennusten ja komentajan lähellä', tips,
@@ -690,6 +719,7 @@ export class Panels {
         ],
       },
       { id: 'scenario', icon: () => SCENARIO_ICONS[cfg.scenario], tip: 'Skenaario: kohteet, joista kilpaillaan', rows: [this.scenarioRow(cfg)] },
+      this.goalPage(cfg),
     ], start));
   }
 
@@ -706,8 +736,9 @@ export class Panels {
     const top = h('div', { class: 'cv-end-title' }, ...rich(title));
     if (winner) top.style.setProperty('--c', winner.color);
     const sub = h('div', { class: 'cv-end-sub' }, ...rich(`${s.reason ?? ''} · ⏱ ${clock(s.time)}`));
+    const goal = (s.goal ?? 'conquest') !== 'conquest';
     const table = h('table', { class: 'cv-table' });
-    const head = h('tr', {}, ...['', '', '⚔️', '💀', '⭐', '🏘️', '🚶'].map((t) => h('th', {}, ...rich(t))));
+    const head = h('tr', {}, ...['', '', ...(goal ? [GOALS[s.goal!].icon] : []), '⚔️', '💀', '⭐', '🏘️', '🚶'].map((t) => h('th', {}, ...rich(t))));
     table.append(head);
     const order = [...s.factions].sort((a, b) => (a.place ?? 99) - (b.place ?? 99));
     for (const f of order) {
@@ -715,6 +746,7 @@ export class Panels {
       icon.style.setProperty('--c', f.color);
       const tr = h('tr', { class: f.id === this.fid && !bots ? 'me' : '' },
         h('td', {}, MEDALS[f.place ?? 0] ?? String(f.place ?? '')), icon,
+        ...(goal ? [h('td', {}, goalCount(g, f.id).split('/')[0])] : []),
         h('td', {}, String(f.kills)), h('td', {}, String(f.lost)), h('td', {}, String(g.level(f.id))),
         h('td', {}, String(this.host.peakVillages(f.id))), h('td', {}, `${Math.round(f.walked)}`));
       this.host.tips.attach(tr, () => `${f.name} (${RACES[f.race].name}${f.style ? `, ${BOT_STYLES[f.style as BotStyle]?.name ?? f.style}` : ''})`);
