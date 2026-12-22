@@ -656,20 +656,13 @@ export class CampaignView implements Host {
     return t && this.area ? this.area.toLocal(t) : null;
   }
 
-  /** Napautettu paikka, josta komentajan näköala näytetään hetken. */
-  private peek: { p: Vec2; until: number } | null = null;
-
-  /**
-   * Komentajan näköraja sumussa: nyt, sekä kohteesta, johon hän on kävelemässä, tai juuri napautetusta paikasta.
-   * Valtakuntapaneelissa näkyy myös, mitä seuraava tähystyksen taso paljastaisi.
-   */
-  private sightRings(g: Game, goal: Vec2 | null): SightRing[] {
+  /** Komentajan näköraja sumussa. Valtakuntapaneelissa näkyy myös, mitä seuraava tähystyksen taso paljastaisi. */
+  private sightRings(g: Game): SightRing[] {
     const f = g.f(this.fid), c = f.commander, lvl = f.scoutLevel ?? 0;
     if (!f.alive || c.down) return [];
-    const at = (p: Vec2, kind: SightRing['kind'], scout = lvl): SightRing => ({ sight: g.sightFrom(this.fid, p, scout), kind });
-    const out = [at(c, 'now')], there = this.peek && this.peek.until > performance.now() ? this.peek.p : goal;
-    if (there) out.push(at(there, 'there'));
-    if (this.panels.id === 'kingdom' && lvl + 1 < RULES.scout.length) out.push(at(c, 'next', lvl + 1));
+    const at = (kind: SightRing['kind'], scout = lvl): SightRing => ({ sight: g.sightFrom(this.fid, c, scout), kind });
+    const out = [at('now')];
+    if (this.panels.id === 'kingdom' && lvl + 1 < RULES.scout.length) out.push(at('next', lvl + 1));
     return out;
   }
 
@@ -709,7 +702,7 @@ export class CampaignView implements Host {
     const p = this.picking;
     const fog = this.fogOf(g);
     if (fog) for (const b of g.s.buildings) if (b.side !== fog.fid && !this.known.has(b.id) && Game.seen(fog.eyes, b)) this.known.add(b.id);
-    const goal = this.commanderGoal(), sight = fog ? this.sightRings(g, goal) : [];
+    const goal = this.commanderGoal(), sight = fog ? this.sightRings(g) : [];
     this.fogLayer.set(fog && !this.w3d ? fog.eyes : null, this.area?.outlineLocal() ?? [], sight);
     const opts = {
       shown: fog ? (b: Building) => b.side === fog.fid || this.known.has(b.id) : undefined,
@@ -1395,12 +1388,7 @@ export class CampaignView implements Host {
     const def = t.def + lvl;
     if (def) parts.push(`🛡️${def > 0 ? '+' : ''}${def}`);
     if (g.grid.dense[g.grid.index(p)]) parts.push('👑🫥');
-    if (this.fogOf(g)) {
-      // Kartalle piirtyy hetkeksi, mitä komentaja näkisi tästä.
-      parts.push(`👑👁️${g.commanderVision(this.fid, p)} m`);
-      this.peek = { p, until: performance.now() + 5000 };
-      this.drawNow();
-    } else if (lvl) parts.push('👑🔭');
+    if (lvl) parts.push('👑🔭');
     if (y.hammers) parts.push(`🔨${y.hammers.toFixed(1)}`);
     if (y.food) parts.push(`🌾${y.food.toFixed(1)}`);
     if (g.s.phase !== 'setup' && this.fid >= 0) parts.push(`📏${Math.round(Math.hypot(p.x - g.f(this.fid).commander.x, p.y - g.f(this.fid).commander.y))} m`);

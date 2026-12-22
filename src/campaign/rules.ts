@@ -107,8 +107,8 @@ interface Lead { p: Vec2 | null; lag: boolean; route: Vec2[]; end: Vec2 | null; 
 /** Näköpiste: paikka ja säde (m). */
 /** sight = maaston mukaan laskettu näköala (komentaja); ilman sitä näkyy koko ympyrä. */
 export interface Eye extends Vec2 { r: number; sight?: Sight }
-/** Komentajan näköraja kartalla: now = nyt, there = kohteesta tai napautetusta paikasta, next = seuraavalla tähystyksen tasolla. */
-export interface SightRing { sight: Sight; kind: 'now' | 'there' | 'next' }
+/** Komentajan näköraja kartalla: now = nyt, next = seuraavalla tähystyksen tasolla. */
+export interface SightRing { sight: Sight; kind: 'now' | 'next' }
 export interface GameEvent { text: string; fid: number }
 /** Bottien aloituspaikat: kaukana toisistaan, satunnaiset, samasta paikasta (ihmisen linnan ympärillä) tai itse valitut. */
 export type BotStartMode = 'far' | 'random' | 'together' | 'manual';
