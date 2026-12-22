@@ -14,8 +14,9 @@ const TILT = 0.8;
 export const LOD_PPM = 1.18;
 /** Yhden joukon hahmojen enimmäismäärä piirrossa (suuremmat joukot skaalataan tähän). */
 export const MAX_DRAW = 16;
-/** Aallon pomo piirretään näin paljon tavallista isompana. */
+/** Aallon pomo piirretään näin paljon tavallista isompana: 3D:ssä ja kartalla, jossa hahmot ovat muuten pikkuruisia. */
 export const BOSS_SIZE = 1.7;
+const BOSS_FLAT = 2.8;
 /** Kuinka kauan kaatuneen joukon häivytys ja ilmestyminen kestävät (ms). */
 const FADE_OUT = 650, FADE_IN = 300;
 /** Tätä pidempi hyppy (m) näytetään siirtona eikä liukumana. */
@@ -1216,7 +1217,7 @@ export class SquadLayer extends L.Layer {
     const look = LOOK_BY_CODE[s.k], cnt = drawnCount(s.kind, s.n, s.max);
     if (!cnt) return -1;
     const maxD = drawnMax(s.kind, Math.max(s.max, s.n)), form = s.fly ? 0 : s.form;
-    const tab = TABLES[form][maxD], size = base * look.size * (s.boss >= 0 ? BOSS_SIZE : 1), unit = base * 1.3 * look.spacing;
+    const tab = TABLES[form][maxD], size = base * look.size * (s.boss >= 0 ? BOSS_FLAT : 1), unit = base * 1.3 * look.spacing;
     const cx = this.sx(s), cy = this.sy(s), R = RADIUS[form][maxD] * unit + size * 1.3, lift = look.lift * size;
     if (cx < -R || cx > this.w + R || cy + R < 0 || cy - R - lift - size > this.h) return -1;
     if (s.selected && this.nRings < 128) {
@@ -1515,7 +1516,7 @@ export class SquadLayer extends L.Layer {
       if (s.boss < 0 || s.dead) continue;
       const x = this.sx(s), y = s.scrY;
       if (x < -80 || x > this.w + 80 || y < -80 || y > this.h + 120) continue;
-      const look = LOOK_BY_CODE[s.k], size = figureHeightPx(this.ppm) * look.size * BOSS_SIZE, r = lod ? 16 : size * 0.85, u = (now / 1100) % 1;
+      const look = LOOK_BY_CODE[s.k], size = figureHeightPx(this.ppm) * look.size * BOSS_FLAT, r = lod ? 16 : size * 0.85, u = (now / 1100) % 1;
       ctx.beginPath();
       ctx.ellipse(x, y, r * (0.8 + u * 0.7), r * (0.8 + u * 0.7) * TILT * 0.6, 0, 0, TAU);
       ctx.lineWidth = 3; ctx.strokeStyle = `rgba(217,70,239,${(0.9 * (1 - u)).toFixed(2)})`; ctx.stroke();

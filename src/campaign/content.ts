@@ -298,7 +298,7 @@ export const RULES = {
    * viimeisen luetellun jälkeen endless). tier = kokeneisuus aallosta tierFrom alkaen, +1 joka tierEvery aalto.
    */
   waves: {
-    first: 150, gap: 85, warn: 25, rush: 6, rushGold: 0.6, far: 360, near: 130, apart: 150, clear: 110, drip: 1.2, bossPause: 5, max: 70, light: 70,
+    first: 150, gap: 85, warn: 25, rush: 6, rushGold: 0.6, far: 360, near: 130, apart: 150, clear: 110, drip: 1.2, bossPause: 5, max: 70, light: 100,
     budget: 5, growth: 1.3, bossHp: 16, tierFrom: 6, tierEvery: 2, tierHp: 0.25,
     from: { goblin: 1, orc: 2, wolf: 3, ogre: 4, rainbow: 6, dragonling: 8 } as Partial<Record<UnitType, number>>,
     price: { goblin: 1, orc: 1.6, wolf: 1.8, rainbow: 3, ogre: 4, dragonling: 5 } as Partial<Record<UnitType, number>>,

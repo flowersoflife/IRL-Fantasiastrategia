@@ -86,12 +86,12 @@ export class BossBanner {
     this.el.addEventListener('click', (e) => { e.stopPropagation(); this.hide(); this.go?.(); });
   }
 
-  show(a: WaveAlert, from: Vec2, go: () => void): void {
+  show(a: WaveAlert, from: Vec2, go: (() => void) | null): void {
     if (!a.type || !a.p) return;
     this.go = go;
     const m = Math.round(Math.hypot(a.p.x - from.x, a.p.y - from.y) / 10) * 10;
     this.el.replaceChildren(h('span', { class: 'cv-boss-ic' }, iconEl(unitIcon(a.type), UNITS[a.type].icon)),
-      h('span', { class: 'cv-boss-t' }, h('b', {}, `${bossName(a.type)} saapuu`), h('small', {}, `${fromWhere(from, a.p)}, ${m} m · napauta ja katso`)));
+      h('span', { class: 'cv-boss-t' }, h('b', {}, `${bossName(a.type)} saapuu`), h('small', {}, `${fromWhere(from, a.p)}, ${m} m${go ? ' · napauta ja katso' : ''}`)));
     // Animaatio alkaa alusta, vaikka edellinen olisi vielä näkyvissä.
     this.el.className = 'cv-boss';
     void this.el.offsetWidth;
@@ -106,9 +106,12 @@ export class BossBanner {
   }
 }
 
-/** Ilmoitus tekstinä, tai null, kun se näytetään isona. */
+/** Ilmoitus tekstinä, tai null, kun sellaista ei ole (pomon saapuminen näytetään isona). */
 export function alertText(g: Game, a: WaveAlert, from: Vec2): string | null {
-  if (a.kind === 'gate') return `Aalto ${a.n} tulee ${a.p ? `${fromWhere(from, a.p)}, ${Math.round(Math.hypot(a.p.x - from.x, a.p.y - from.y) / 10) * 10} m` : ''}${g.s.waves!.gates.filter((q) => q.n === a.n).length > 1 ? ' ja muualtakin' : ''}`;
+  if (a.kind === 'gate') {
+    const gates = g.s.waves!.gates.filter((q) => q.n === a.n), near = Math.min(...gates.map((q) => Math.hypot(q.x - from.x, q.y - from.y)));
+    return gates.length ? `Aalto ${a.n} tulee ${[...new Set(gates.map((q) => fromWhere(from, q)))].join(' ja ')} · ${Math.round(near / 10) * 10} m` : null;
+  }
   if (a.kind === 'fall') return `💀 ${bossName(a.type!)} kaatui!`;
   if (a.kind === 'beaten') return `🛡️ Aalto ${a.n} torjuttu · 💰 +${a.gold}`;
   return null;

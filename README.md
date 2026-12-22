@@ -72,6 +72,12 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 - Taistelu Kingdoms of Magicin säännöillä (`combat.ts`): d8, lähitaistelu osuu 5+ − (hyökkäys − puolustus), kaukohyökkäys 6+,
   panssariheitto torjuu, swarm-bonus täydelle joukolle. Yksiköt ja tilastot Kingdomsista (Heavy Infantry, Archer, Horseman,
   Battlemage, Orc Warrior, Wolf Rider, Ogre). Reaaliajassa jokainen hyökkää 2,5 s välein.
+- Loputtomat aallot 🐉 (`waves.ts`, `viewWaves.ts`, luvut `RULES.waves`): yksinpelin pelimuoto ilman muita valtakuntia, valitaan
+  aloitusasetusten ensimmäiseltä välilehdeltä. Hirviöitä tulee portaaleista 130–360 m päästä linnasta: ensimmäinen aalto 2,5 min kohdalla
+  ja seuraavat 85 s välein, vaikka edellinen olisi kesken. Portaali aukeaa 25 s ennen aaltoa. Peliä ei voi voittaa: tulos on aalto, johon asti
+  linna ja komentaja kestivät (ennätys laitteella). Tulijoita on joka aallossa noin 30 % enemmän, aallosta 6 alkaen ne ovat myös kokeneempia.
+  Pomot: ogrepäällikkö 3, lohikäärme 5, maajättiläinen 7, tulilohikäärme 9, kaksi lohikäärmettä 10, sen jälkeen pomoja joka aallossa.
+  Portaali ja pomo näkyvät sumun läpi. Ylärivin napautus näyttää ne, ⏩ kutsuu seuraavan aallon heti ja antaa kultaa.
 - Voittotavat (`victory.ts`, luvut `RULES.goal`), valitaan aloitusasetusten 🏆-välilehdeltä ja toimivat jokaisen skenaarion kanssa. Komentajan
   tai linnan menetys on aina häviö, ja viimeinen pystyssä oleva voittaa aina.
   - ⚔️ Valloitus: vain muiden kaataminen (oletus).
@@ -237,12 +243,13 @@ GPS ei vaikuta otteluun, eikä ottelua tallenneta.
 ### Tasapainosimulaattori
 
 `npm run sim` pelaa botteja keskenään satunnaisilla kartoilla ilman näyttöä ja tulostaa voittoprosentit tyyleittäin ja
-roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` (oletus 30), `SIM_MODE=styles|races|fixed`,
+roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` (oletus 30), `SIM_MODE=styles|races|fixed|waves`,
 `SIM_STYLES=rush,turtle,mobile` (fixed), `SIM_MAX` (aikaraja sekunteina, oletus 2400), `SIM_FROM` (aloituskohta rinnakkaisia ajoja varten),
 `SIM_RELAY=0` (käskyt perille heti), `SIM_GOAL=conquest|obelisk|crown|points` ja `SIM_LENGTH=short|normal|long` (voittotapa).
 
 - `node tools/sim.mjs 120 styles`: iso mittaus kaikilla ytimillä. `node tools/sim.mjs 96 tiers` kertoo, kannattaako pidemmälle
   rakentaminen: kolme samanlaista bottia, joista yhden linna saa kasvaa tasolle 1, toisen 2 ja kolmannen 3.
+- `node tools/sim.mjs 48 waves`: loputtomat aallot, yksi botti kerrallaan. Kertoo, mihin aaltoon pelit päättyvät (mediaani 9, vaihtelu 6–11).
 - `npm run sim:arena`: jokainen joukko jokaista vastaan samalla hinnalla ja samalla määrällä. `balance.test.ts` vahtii tärkeimmät
   tulokset (vastajoukot toimivat, ylempi taso voittaa alemman) jokaisessa testiajossa.
 

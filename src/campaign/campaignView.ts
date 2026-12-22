@@ -759,7 +759,7 @@ export class CampaignView implements Host {
     for (const a of g.alerts.splice(0)) {
       const text = alertText(g, a, from);
       if (text) this.toast(text, 4200);
-      else this.boss.show(a, from, () => this.lookAt(() => g.s.units.find((u) => u.id === a.id && u.hp > 0) ?? bossesOf(g)[0] ?? null));
+      else if (a.kind === 'boss') this.boss.show(a, from, this.ar?.on ? null : () => this.lookAt(() => g.s.units.find((u) => u.id === a.id && u.hp > 0) ?? bossesOf(g)[0] ?? null));
     }
   }
 

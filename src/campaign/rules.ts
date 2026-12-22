@@ -1792,6 +1792,7 @@ export class Game {
     for (const p of s.places ?? []) if (p.owner === fid && p.kind === 'keep') out.push({ x: p.x, y: p.y, r: RULES.places.sight });
     for (const z of s.zones) if (z.side === fid && z.kind !== 'storm') out.push({ x: z.x, y: z.y, r: z.r });
     for (const q of s.waves?.gates ?? []) out.push({ x: q.x, y: q.y, r: RULES.waves.light });   // portaali hohtaa sumun läpi
+    if (s.waves) for (const u of s.units) if (u.boss) out.push({ x: u.x, y: u.y, r: RULES.waves.light });   // samoin pomo
     // Herännyt obeliski valaisee ympäristönsä kaikille.
     for (const x of s.sites) if (x.kind === 'obelisk' && x.awake) out.push({ x: x.x, y: x.y, r: RULES.goal.light });
     return out;
