@@ -1158,7 +1158,7 @@ export class World3D {
       this.voices = voice.map((v) => this.ring(v, v.r, '#4fd1ff', 0.95));
       if (this.voices.length) this.pieces.add(...this.voices);
     }
-    // 👁️ Näköraja: yhtenäinen = nyt, katkoviiva = toisesta paikasta tai seuraavalla tasolla.
+    // 👁️ Näköraja: yhtenäinen = nyt, katkoviiva = seuraavalla tähystyksen tasolla.
     const sight = o.sight ?? [], sKey = sight.map((e) => `${e.kind}${Math.round(e.sight.x)},${Math.round(e.sight.y)},${e.sight.r}`).join('|');
     if (sKey !== this.sightKey) {
       this.sightKey = sKey;

@@ -99,14 +99,13 @@ export class FogLayer {
       x.fill();
     }
     x.globalCompositeOperation = 'source-over';
-    // 👁️ Näköraja sumun päälle: yhtenäinen = nyt, katkoviiva = toisesta paikasta tai seuraavalla tasolla.
+    // 👁️ Näköraja sumun päälle: yhtenäinen = nyt, katkoviiva = seuraavalla tähystyksen tasolla.
     x.lineJoin = 'round';
     for (const { kind, edge } of this.rings) {
       x.beginPath();
       edge.forEach((p, i) => { const q = pt(p); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
       x.closePath();
-      if (kind === 'there') { x.fillStyle = 'rgba(255, 255, 255, .16)'; x.fill(); }
-      x.setLineDash(kind === 'now' ? [] : kind === 'next' ? [3, 7] : [10, 7]);
+      x.setLineDash(kind === 'now' ? [] : [3, 7]);
       x.lineWidth = kind === 'now' ? 3 : 2.5;
       x.strokeStyle = kind === 'now' ? '#fff' : 'rgba(255, 255, 255, .9)';
       x.stroke();
