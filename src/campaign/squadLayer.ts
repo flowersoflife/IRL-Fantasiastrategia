@@ -164,6 +164,8 @@ export const LOOKS: Record<FigureKind, Look> = {
 };
 
 /** Muodostelman koko piirrossa (täysi joukko) ja montako hahmoa siitä on elossa. */
+/** Ratsailla oleva komentaja piirretään ratsastajana. */
+const figure = (sp: SquadSprite): FigureKind => (sp.mounted ? 'knight' : sp.kind);
 export function drawnMax(kind: FigureKind, max: number): number {
   return Math.max(1, Math.min(LOOKS[kind].cap, Math.round(max) || 1));
 }
@@ -894,7 +896,7 @@ export class SquadLayer extends L.Layer {
   private create(sp: SquadSprite, now: number): SquadState {
     const m = newMotion(sp.x, sp.y, sp.hd, now), form = FORM_CODE[sp.formation] ?? 0;
     return Object.assign(m, {
-      id: sp.id, k: KIND_CODE[sp.kind] ?? 0, kind: sp.kind, n: sp.n, max: sp.max, color: sp.color, c: this.paint(sp.color), icon: sp.icon,
+      id: sp.id, k: KIND_CODE[figure(sp)] ?? 0, kind: figure(sp), n: sp.n, max: sp.max, color: sp.color, c: this.paint(sp.color), icon: sp.icon,
       form, formPrev: form, formT0: 0, fighting: sp.fighting, fly: sp.fly, selected: !!sp.selected,
       face: Math.cos(sp.hd) < 0 ? -1 : 1, moving: false, w0: hash(sp.id) * 4, wseg: 0, alpha: 1, born: now, dead: 0, gen: 0, scrY: 0,
     });
@@ -903,7 +905,8 @@ export class SquadLayer extends L.Layer {
   private update(s: SquadState, sp: SquadSprite, now: number, dur: number, step: number) {
     if (s.dead) { s.dead = 0; s.born = now - FADE_IN / 2; }
     const before = drawnCount(s.kind, s.n, s.max);
-    if (sp.kind !== s.kind) { s.kind = sp.kind; s.k = KIND_CODE[sp.kind] ?? 0; }
+    const kind = figure(sp);
+    if (kind !== s.kind) { s.kind = kind; s.k = KIND_CODE[kind] ?? 0; }
     const a = sampleMotion(s, now), walk = s.w0 + s.wseg * a;
     const form = FORM_CODE[sp.formation] ?? 0;
     if (form !== s.form) { s.formPrev = s.form; s.form = form; s.formT0 = now; }

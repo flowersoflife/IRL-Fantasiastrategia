@@ -447,6 +447,82 @@ test('linnan oma rakennusalue: linnan viereen voi rakentaa komentajan ollessa ka
   assert.equal(g.whyNotBuild(0, 'farm', { x: 85, y: 0 }), null, 'linnoitus: 90 m');
 });
 
+// ---------- Käskyt kulkevat komentajalta 📯 ----------
+
+/** Peli, jossa käskyt kulkevat komentajalta: linna vasemmalla, komentaja linnalla ja vihollinen kaukana. */
+const relayGame = () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g, { x: -400, y: 0 });
+  g.s.units = [];
+  g.s.relay = true;
+  for (const b of g.s.buildings) if (b.side === 1) Object.assign(b, { x: 450, y: 450 });
+  Object.assign(g.f(1).commander, { x: 450, y: 450 });
+  return g;
+};
+
+test('käsky: lähellä olevat kuulevat heti, kaukaisille lähtee viestinviejä', () => {
+  const g = relayGame();
+  const near = g.spawn('sword', 0, { x: -380, y: 0 }), far = g.spawn('sword', 0, { x: 0, y: 0 });
+  g.command(0, { type: 'move', x: 0, y: 0 });
+  g.s.couriers = [];
+  delete far.lag;
+  const sent = g.command(0, { type: 'move', x: 0, y: -200 });
+  assert.deepEqual([sent?.near, sent?.far], [1, 1]);
+  assert.equal(near.lag, undefined);
+  assert.equal(g.s.couriers!.length, 1);
+  run(g, 20);
+  assert.ok(far.lag, 'viesti on vielä matkalla');
+  assert.ok(Math.hypot(far.x, far.y) < 40, 'noudattaa vanhaa käskyä');
+  run(g, 80);
+  assert.equal(far.lag, undefined, 'viesti perillä');
+  assert.equal(g.s.couriers!.length, 0);
+  run(g, 100);
+  assert.ok(Math.hypot(far.x, far.y + 200) < 60, 'noudattaa uutta käskyä');
+});
+
+test('käsky: komentaja kävelee joukon luo ennen viestinviejää', () => {
+  const g = relayGame(), far = g.spawn('sword', 0, { x: 0, y: 0 });
+  g.command(0, { type: 'home' });
+  assert.ok(far.lag);
+  g.f(0).commander.x = -60;
+  run(g, 0.5);
+  assert.equal(far.lag, undefined);
+  assert.equal(g.s.couriers!.length, 0);
+});
+
+test('käsky: vihollisen komentaja kaappaa viestinviejän, ja sama käsky lähettää uuden', () => {
+  const g = relayGame(), far = g.spawn('sword', 0, { x: 0, y: 0 });
+  g.command(0, { type: 'home' });
+  Object.assign(g.f(1).commander, { x: -200, y: 0 });
+  const xp = g.f(1).xp;
+  run(g, 60, () => { g.f(1).commander.hp = 99; });
+  assert.equal(g.s.couriers!.length, 0);
+  assert.ok(far.lag, 'käsky ei tullut perille');
+  assert.ok(g.f(1).xp > xp);
+  assert.ok(g.events.some((e) => e.fid === 0 && e.text.includes('📯❌')));
+  assert.equal(g.command(0, { type: 'home' })?.far, 1);
+  assert.equal(g.s.couriers!.length, 1);
+});
+
+test('käsky: vartiotornien ketju välittää käskyn heti, jos komentaja on ketjun lähellä', () => {
+  const g = relayGame(), far = g.spawn('sword', 0, { x: 200, y: 0 });
+  const tower = (x: number) => g.s.buildings.push({ id: g.s.nextId++, type: 'tower', side: 0, hp: 15, left: 0, train: 0, lvl: 1, x, y: 0 });
+  tower(150);
+  assert.equal(g.command(0, { type: 'home' })?.far, 1, 'yksittäinen torni on liian kaukana linnasta');
+  tower(-120);
+  assert.equal(g.command(0, { type: 'guard' }), null, 'ketju linna - torni - torni');
+  assert.equal(far.lag, undefined);
+  g.f(0).commander.y = 400;
+  assert.equal(g.command(0, { type: 'home' })?.far, 1, 'komentaja kaukana ketjusta');
+});
+
+test('käsky: ilman 📯-asetusta kaikki kuulevat heti', () => {
+  const g = relayGame(), far = g.spawn('sword', 0, { x: 0, y: 0 });
+  g.s.relay = false;
+  assert.equal(g.command(0, { type: 'home' }), null);
+  assert.equal(far.lag, undefined);
+});
+
 test('metsä piilottaa komentajan: vihollinen huomaa vasta läheltä, taika paljastaa', () => {
   const g = start(new Uint8Array(2500).fill(T.FOREST));
   found(g);
@@ -602,4 +678,56 @@ test('enimmäisvauhti: taskussa kuljettu matka lasketaan hyväksi, mutta vain k�
   g.followPlayer(0, { x: 0, y: 200 });
   g.tick(0.25);
   assert.ok(g.lagging(0), 'vanha hyvitys ei jää varastoon');
+});
+
+test('hevonen: heti alusta pyöräilijä pysyy mukana, mutta ei kerää enempää kuin kävelijä', () => {
+  const g = start();
+  g.s.horse = 'start';
+  found(g);
+  assert.ok(g.f(0).horse && !g.f(1).horse, 'vain pelaaja saa hevosen');
+  const mana = g.f(0).mana, idle = start();
+  found(idle);
+  const before = idle.f(0).mana;
+  travel(g, { x: 0, y: 0 }, { x: 0, y: 200 }, 5.5);
+  assert.equal(g.lagging(0), null);
+  assert.ok(g.f(0).commander.y > 198);
+  run(idle, 200 / 5.5);
+  const gain = g.f(0).mana - mana - (idle.f(0).mana - before);
+  assert.ok(gain > 2.5 && gain < 4.5, `manaa kuin 73 m kävelystä: ${gain}`);
+});
+
+test('hevonen: talli avaa, hevonen haetaan omasta linnasta', () => {
+  const g = start();
+  g.s.horse = 'stable';
+  found(g);
+  rich(g);
+  assert.notOk(g.f(0).horse);
+  g.moveCommander(0, { x: 0, y: 55 });
+  assert.equal(g.build(0, 'stable', { x: 0, y: 50 }), null);
+  run(g, 20);
+  assert.notOk(g.f(0).horse, 'ei vielä: komentaja ei ole linnalla');
+  assert.ok(g.events.some((e) => /Hae hevonen/.test(e.text)));
+  g.moveCommander(0, { x: 0, y: 10 });
+  run(g, 1);
+  assert.ok(g.f(0).horse);
+  const none = start();
+  found(none); rich(none);
+  none.build(0, 'stable', { x: 40, y: 0 });
+  run(none, 20);
+  assert.notOk(none.f(0).horse, 'ei hevosta, jos sitä ei ole sovittu');
+});
+
+test('hevonen: laidun kartalla antaa hevosen eikä sitä voi vallata', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  g.s.horse = 'map';
+  found(g);
+  const sites = g.s.sites.filter((s) => s.kind === 'horse');
+  assert.equal(sites.length, 2);
+  g.moveCommander(0, { x: sites[0].x + 20, y: sites[0].y });
+  run(g, 12);
+  assert.notOk(g.f(0).horse);
+  g.moveCommander(0, sites[0]);
+  run(g, 12);
+  assert.ok(g.f(0).horse);
+  assert.equal(sites[0].owner, -1);
 });

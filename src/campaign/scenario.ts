@@ -5,7 +5,7 @@ import type { Vec2 } from '../core/geo';
 import { RELIEF } from './relief';
 import { CELL, T, type Grid } from './terrain';
 
-export type SiteKind = 'mana' | 'gold' | 'treasure';
+export type SiteKind = 'mana' | 'gold' | 'treasure' | 'horse';
 export interface Site extends Vec2 {
   id: number;
   kind: SiteKind;
@@ -24,6 +24,7 @@ export const SITES: Record<SiteKind, { name: string; icon: string; info: string 
   mana: { name: 'Manalähde', icon: '🔮', info: 'Vallattuna tuottaa manaa komentajan taikoihin ja velhoille' },
   gold: { name: 'Kultasuoni', icon: '💰', info: 'Vallattuna tuottaa kultaa, kultakaivos vieressä vielä enemmän' },
   treasure: { name: 'Aarre', icon: '💎', info: 'Komentaja noutaa aarteen kävelemällä sen luo' },
+  horse: { name: 'Hevoslaidun / pyöräparkki', icon: '🐎', info: 'Komentaja saa täältä hevosen: pyörällä pysyy mukana' },
 };
 
 export type ScenarioId = 'mixed' | 'goldrush' | 'manawell' | 'treasure';
@@ -49,21 +50,26 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDef> = {
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** Voiko kohteen vallata (aarre ja laidun haetaan käymällä). */
+export const capturable = (kind: SiteKind) => kind === 'mana' || kind === 'gold';
+
 /** Kuinka hyvin ruutu sopii kohteelle (suurempi on parempi). */
 export function siteFit(g: Grid, i: number, kind: SiteKind): number {
   const p = g.center(i), r = 3;
-  let water = 0, forest = 0;
+  let water = 0, forest = 0, open = 0;
   const cx = i % g.n, cy = Math.floor(i / g.n);
   for (let y = Math.max(0, cy - r); y <= Math.min(g.n - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(g.n - 1, cx + r); x++) {
     const t = g.cells[y * g.n + x];
     if (t === T.WATER || t === T.DITCH) water++;
     if (t === T.FOREST) forest++;
+    if (t === T.FIELD || t === T.OPEN || t === T.ROAD) open++;
   }
   const level = g.level(p);
   switch (kind) {
     case 'gold': return level * 40 + (level === RELIEF.FLAT ? 0 : 20);
     case 'mana': return Math.min(water, 12) * 4 + level * 25;
     case 'treasure': return Math.min(forest, 20) * 2;
+    case 'horse': return Math.min(open, 40) - level * 20;
   }
 }
 

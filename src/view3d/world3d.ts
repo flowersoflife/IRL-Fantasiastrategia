@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../core/geo';
-import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Game, type Order } from '../campaign/rules';
+import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Eye, type Game, type Order } from '../campaign/rules';
 import { SITES } from '../campaign/scenario';
 import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
 import { CELL, T, type Grid } from '../campaign/terrain';
@@ -47,6 +47,8 @@ export interface Sync {
   spellRange: number;
   showRange: boolean;
   goal?: Vec2 | null;
+  /** Alueet, joilla käsky kuuluu heti (📯). */
+  voice?: Eye[];
   /** Reitti kohteeseen kulmapisteinä (puuttuu = suoraan). */
   route?: Vec2[];
   /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
@@ -191,6 +193,8 @@ export class World3D {
   private ringKey = '';
   private range: THREE.Line | null = null;
   private spell: THREE.Line | null = null;
+  private voices: THREE.Line[] = [];
+  private voiceKey = '';
   private player: THREE.Sprite | null = null;
   private goal: THREE.Group | null = null;
   private goalLine: THREE.Line | null = null;
@@ -576,7 +580,7 @@ export class World3D {
       s.y = s.fy + (s.ty - s.fy) * k;
       s.hd = lerpAngle(s.fhd, s.thd, Math.min(1, k * 1.6));
       if (k >= 1) s.speed = 0;
-      const sp = s.sp, kind = sp.kind, look = LOOKS[kind], body = BODY[kind];
+      const sp = s.sp, boss = sp.kind === 'commander', kind = sp.mounted ? 'knight' : sp.kind, look = LOOKS[kind], body = BODY[kind];
       const count = drawnCount(kind, sp.n, sp.max);
       team.set(sp.color);
       if (sp.selected) team.lerp(white, 0.4);
@@ -630,17 +634,17 @@ export class World3D {
         }
       }
       // Joukot erottuvat kuvakkeina aina, paitsi aivan läheltä katsottuna; komentaja aina.
-      const wantIcon = showIcons || kind === 'commander';
+      const wantIcon = showIcons || boss;
       let icon = this.far.get(id);
       if (wantIcon) {
         if (!icon) {
-          icon = new THREE.Sprite(this.spriteMat(`sq|${sp.icon}|${sp.color}|${kind === 'commander' ? 1 : 0}`, () => iconCanvas(sp.icon, sp.color, kind === 'commander')));
+          icon = new THREE.Sprite(this.spriteMat(`sq|${sp.icon}|${sp.color}|${boss ? 1 : 0}`, () => iconCanvas(sp.icon, sp.color, boss)));
           icon.renderOrder = 10;
           icon.center.set(0.5, 0);
           this.far.set(id, icon);
           this.pieces.add(icon);
         }
-        const sz = (kind === 'commander' ? 0.055 : 0.032) * (small ? 0.8 : 1);
+        const sz = (boss ? 0.055 : 0.032) * (small ? 0.8 : 1);
         icon.scale.set(sz, sz, 1);
         // Kuvake puiden latvojen yläpuolelle, ettei se näytä uppoavan metsään.
         icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + Math.max(size * 2.4, 14), -s.y);
@@ -789,6 +793,25 @@ export class World3D {
           r.position.set(Math.cos(k * 1.3) * 2.4, 0.8, Math.sin(k * 1.3) * 2.4);
           group.add(r);
         }
+      } else if (site.kind === 'horse') {
+        const wood = this.lambert('#8a5a2e');
+        for (let k = 0; k < 10; k++) {   // laitumen aita, portti etelään
+          const a = (k / 10) * Math.PI * 2, x = Math.cos(a) * 5.5, z = Math.sin(a) * 5.5;
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.2, 0.4), wood);
+          post.position.set(x, 1.1, z);
+          group.add(post);
+          if (k === 2) continue;
+          const b = ((k + 0.5) / 10) * Math.PI * 2;
+          for (const y of [0.9, 1.7]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.22, 0.18), wood);
+            rail.position.set(Math.cos(b) * 5.23, y, Math.sin(b) * 5.23);
+            rail.rotation.y = -b - Math.PI / 2;
+            group.add(rail);
+          }
+        }
+        const hay = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1.8, 10).rotateZ(Math.PI / 2), this.lambert('#d9b85a'));
+        hay.position.y = 1;
+        group.add(hay);
       } else {
         const chest = new THREE.Group();
         chest.add(new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 2.2).translate(0, 0.9, 0), this.lambert('#7a4b25')));
@@ -842,6 +865,14 @@ export class World3D {
     };
     this.range = show(this.range, f && o.showRange && !f.commander.down && g.s.phase !== 'over' ? g.buildRange(f.id) : 0, '#ffd91a');
     this.spell = show(this.spell, o.spellRange, '#c77dff');
+    // 📯 Alueet, joilla käsky kuuluu heti.
+    const voice = o.voice ?? [], vKey = voice.map((v) => `${Math.round(v.x)},${Math.round(v.y)},${v.r}`).join('|');
+    if (vKey !== this.voiceKey) {
+      this.voiceKey = vKey;
+      for (const r of this.voices) { this.pieces.remove(r); disposeDeep(r); }
+      this.voices = voice.map((v) => this.ring(v, v.r, '#4fd1ff', 0.95));
+      if (this.voices.length) this.pieces.add(...this.voices);
+    }
   }
 
   /** Maaston myötäinen rengas. */
@@ -911,6 +942,9 @@ export class World3D {
     this.buildings.clear(); this.sites.clear(); this.flags.clear(); this.far.clear(); this.squads.clear();
     this.effects = [];
     this.ringKey = '';
+    for (const r of this.voices) { this.pieces.remove(r); disposeDeep(r); }
+    this.voices = [];
+    this.voiceKey = '';
     this.range = this.spell = null;
     this.syncGoal(null, null, '');
     this.setGhost(null, null, false);

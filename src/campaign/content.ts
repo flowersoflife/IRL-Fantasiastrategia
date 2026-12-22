@@ -132,7 +132,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   mine: { name: 'Kultakaivos', icon: '🪙', info: 'kultaa ja kiveä 🔨: enemmän kultaa kukkulalla, vuorella ja kultasuonella', cost: { gold: 50, hammers: 60 }, hp: 10, time: 12, stats: { atk: 0, def: 2, armor: 1 }, income: 1, max: 3 },
   barracks: { name: 'Kasarmi', icon: '🛡️', info: 'keihäsmiehet ja miekkamiehet, tasolla 2 legioonalaiset', cost: { gold: 60, hammers: 50 }, hp: 15, time: 12, stats: { atk: 0, def: 1 }, units: [['spear', 'sword'], ['legion']], up: { gold: 80, hammers: 80 }, upCastle: 2 },
   range: { name: 'Ampumarata', icon: '🏹', info: 'jousimiehet', cost: { gold: 70, hammers: 60 }, hp: 12, time: 14, stats: { atk: 0, def: 1 }, units: [['archer']] },
-  stable: { name: 'Ratsutalli', icon: '🐴', info: 'ratsumiehet, tasolla 2 ritarit', cost: { gold: 90, hammers: 70 }, hp: 15, time: 16, stats: { atk: 0, def: 1 }, units: [['rider'], ['knight']], up: { gold: 120, hammers: 100 }, upCastle: 2 },
+  stable: { name: 'Ratsutalli', icon: '🐴', info: 'ratsumiehet, tasolla 2 ritarit. Komentajan hevonen 🐎 haetaan linnasta tallin valmistuttua, jos aloitusasetuksissa on valittu talli', cost: { gold: 90, hammers: 70 }, hp: 15, time: 16, stats: { atk: 0, def: 1 }, units: [['rider'], ['knight']], up: { gold: 120, hammers: 100 }, upCastle: 2 },
   mages: { name: 'Velhotorni', icon: '🧙', info: 'taistelumaagit (tarvitsevat manaa)', cost: { gold: 110, hammers: 90 }, hp: 12, time: 20, stats: { atk: 0, def: 1, resist: 2 }, units: [['mage']] },
   workshop: { name: 'Piirityspaja', icon: '🪨', info: 'katapultit: kauas, roiske, tuhoavat rakennuksia', cost: { gold: 120, hammers: 140 }, hp: 14, time: 20, stats: { atk: 0, def: 1 }, units: [['catapult']], castle: 2 },
   hive: { name: 'Hyönteispesä', icon: '🐝', info: 'jättiampiaiset: lentävät veden ja metsän yli, myrkky ohittaa panssarin', cost: { gold: 80, hammers: 40, mana: 10 }, hp: 10, time: 16, stats: { atk: 0, def: 1 }, units: [['wasp']] },
@@ -244,13 +244,21 @@ export const RULES = {
   villageZone: { base: 45, hall: 75, capitol: 110 },
   /** Linnan oma rakennusalue linnan tason mukaan (taso 1, 2, 3). */
   castleZone: [70, 90, 110],
+  /**
+   * Käskyjen kulku 📯: komentajan ääni kuuluu voice metriä (käskyn kantaman tason mukaan). Merkkitulet (linna, pääkaupunki,
+   * vartiotorni) välittävät toisilleen link metriin asti, ja post metrin säteellä tulesta käsky kuuluu heti.
+   * Viestinviejä: nopeus m/s, perillä arrive metrin päässä, vie viestin pack metrin säteellä oleville joukoille.
+   * Kiinni jää, kun vihollisen joukko on catch tai komentaja bossCatch metrin päässä.
+   */
+  relay: { voice: [120, 150, 190, 240], link: 350, post: 110, speed: 6, arrive: 12, pack: 70, same: 60, catch: 14, bossCatch: 20, xp: 10, retry: 8 },
   /** Kävely: matka lasketaan vasta, kun komentaja on siirtynyt näin paljon (GPS-värinä), ja hyppyjä ei lasketa. */
   trailStep: 8, trailJump: 60,
   /**
    * Komentajan enimmäisvauhti (m/s): reipas kävely 7 km/h. Nopeammin liikkuva pelaaja irtoaa komentajasta, kun väliä on
    * lag metriä, ja komentaja kulkee lyhintä kuljettavaa reittiä pelaajan luo, kunnes väliä on enää caught metriä.
+   * horse = enimmäisvauhti hevosen selässä: 22 km/h, jotta pyöräilijä pysyy mukana.
    */
-  pace: { max: 2, lag: 20, caught: 4 },
+  pace: { max: 2, horse: 6, lag: 20, caught: 4 },
   /** Kävely kerryttää manaa: 1 mana / näin monta metriä. */
   manaPerMeters: 20,
   /** Kokemus: tappo (palkkion osuus), kylä, valtaus, aarre. */
@@ -262,6 +270,15 @@ export const RULES = {
    */
   into: { start: 0.5, walk: 400, decay: 600, low: 0.7, span: 0.6, high: 0.75, bad: 0.25 },
 };
+/** Mistä komentaja saa hevosen (pyöräilijälle), sovitaan aloitusasetuksissa. */
+export type HorseMode = 'none' | 'start' | 'map' | 'stable';
+export const HORSES: Record<HorseMode, { icon: string; info: string }> = {
+  stable: { icon: '🐴', info: 'Talli: rakenna Ratsutalli ja hae hevonen omasta linnasta' },
+  map: { icon: '🗺️', info: 'Kartalta: hae hevonen hevoslaitumelta (pyöräparkista)' },
+  start: { icon: '🐎', info: 'Heti alusta: aloitat hevosella tai pyörällä' },
+  none: { icon: '🚶', info: 'Ei hevosta: kaikki kävelevät' },
+};
+export const HORSE_MODES = Object.keys(HORSES) as HorseMode[];
 /** Valtakunnan värit järjestyksessä, kun rotuja on sama useampi. */
 export const EXTRA_COLORS = ['#9333ea', '#ea580c', '#0891b2', '#ca8a04', '#db2777'];
 export const MONSTER_COLOR = '#6b7280';

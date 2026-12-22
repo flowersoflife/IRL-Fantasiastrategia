@@ -6,6 +6,7 @@ import {
   BUILDINGS, CASTLE_LEVELS, RULES, SPELLS, UNITS, UPGRADES,
   type Building, type BuildingType, type Cost, type Game, type Group, type SpellId, type Unit, type UnitType, type UpgradeId,
 } from './rules';
+import { capturable } from './scenario';
 
 export type BotStyle = 'balanced' | 'rush' | 'turtle' | 'mobile' | 'magic';
 export const BOT_STYLES: Record<BotStyle, { name: string; icon: string; info: string }> = {
@@ -396,7 +397,7 @@ export class Bot {
         case 'lumber': v += yieldNear('hammers', 45) * 2; break;
         case 'village': {
           v += yieldNear('food', 50) + yieldNear('hammers', 50);
-          for (const x of s.sites) if (x.kind !== 'treasure' && x.owner !== this.fid && dist(x, p) < RULES.captureRange) v += 40;
+          for (const x of s.sites) if (capturable(x.kind) && x.owner !== this.fid && dist(x, p) < RULES.captureRange) v += 40;
           if (nearestEnemy) v -= Math.max(0, 260 - dist(p, nearestEnemy)) * 0.3;
           v -= dist(p, castle) * 0.08;
           break;
@@ -449,7 +450,7 @@ export class Bot {
   /** Kohteet: lähetetään ratsuväki (tai jalkaväki) valtaamaan, komentaja noutaa aarteet. */
   private sites(m: Memory): boolean {
     const g = this.game, f = this.f, s = g.s, castle = g.castleOf(this.fid)!;
-    const free = s.sites.filter((x) => x.kind !== 'treasure' && x.owner !== this.fid && g.reachable(castle, x));
+    const free = s.sites.filter((x) => capturable(x.kind) && x.owner !== this.fid && g.reachable(castle, x));
     const group: Group = g.army(this.fid, 'cav').length >= 2 ? 'cav' : 'inf';
     if (free.length && g.army(this.fid, group).length >= 2) {
       const target = free.sort((a, b) => dist(a, castle) - dist(b, castle))[0];

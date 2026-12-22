@@ -2,7 +2,7 @@
 // alueet (territorio), käskyn kantama ja taian kantama. Joukot piirtää SquadLayer, efektit FxLayer.
 import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
-import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type Game, type Order } from './rules';
+import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type Eye, type Game, type Order } from './rules';
 import { SITES } from './scenario';
 import { CELL, TERRAIN } from './terrain';
 import type { GameArea } from '../core/gameArea';
@@ -20,6 +20,8 @@ export interface DrawOpts {
   showRange: boolean;
   /** Komentajan oma kävelykohde (eri merkki kuin joukkojen 📍), tai null. */
   goal?: Vec2 | null;
+  /** Alueet, joilla käsky kuuluu heti (📯, joukkopaneelin ollessa auki). */
+  voice?: Eye[];
   /** Reitti kohteeseen kulmapisteinä (puuttuu = suoraan). */
   route?: Vec2[];
   /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
@@ -37,16 +39,24 @@ export class MapPieces {
   private readonly goalLine = L.polyline([], { color: '#ffd91a', weight: 3, dashArray: '2 8', lineCap: 'round', opacity: 0.95, interactive: false });
   private overlay: L.ImageOverlay | null = null;
   private readonly range = L.circle([0, 0], { radius: 60, color: '#ffd91a', weight: 2, dashArray: '6 6', fill: false, interactive: false });
+  private readonly voices = L.layerGroup();
+  private voiceKey = '';
+  private readonly routes = L.layerGroup();
   private readonly spell = L.circle([0, 0], { radius: 60, color: '#c77dff', weight: 2, dashArray: '2 6', fillColor: '#c77dff', fillOpacity: 0.08, interactive: false });
 
   constructor(private readonly map: L.Map, private readonly ll: (p: Vec2) => L.LatLngTuple) {
     this.areas.addTo(map);
+    this.voices.addTo(map);
+    this.routes.addTo(map);
     this.layer.addTo(map);
   }
 
   clear(): void {
     this.layer.clearLayers();
     this.areas.clearLayers();
+    this.voices.clearLayers();
+    this.routes.clearLayers();
+    this.voiceKey = '';
     this.buildings.clear();
     this.sites.clear();
     this.flags.clear();
@@ -75,8 +85,24 @@ export class MapPieces {
       this.spell.setLatLng(this.ll(f.commander)).setRadius(o.spellRange);
       if (!this.layer.hasLayer(this.spell)) this.spell.addTo(this.layer);
     } else this.spell.remove();
+    this.drawVoice(g, o);
     this.drawFlags(g, f ? f.orders : null, f ? f.id : null);
     this.drawGoal(f && !f.commander.down ? o.goal ?? null : null, f, o.route);
+  }
+
+  /** 📯 Kuuluvuusalueet ja omien viestinviejien reitit joukkojen luo. */
+  private drawVoice(g: Game, o: DrawOpts): void {
+    const list = o.voice ?? [], key = list.map((v) => `${Math.round(v.x)},${Math.round(v.y)},${v.r}`).join('|');
+    if (key !== this.voiceKey) {
+      this.voiceKey = key;
+      this.voices.clearLayers();
+      for (const v of list) L.circle(this.ll(v), { radius: v.r, color: '#4fd1ff', weight: 2, dashArray: '8 6', fillColor: '#4fd1ff', fillOpacity: 0.08, interactive: false }).addTo(this.voices);
+    }
+    this.routes.clearLayers();
+    for (const c of g.s.couriers ?? []) {
+      const to = c.side === o.fid ? g.s.units.find((u) => u.id === c.units[0]) : undefined;
+      if (to) L.polyline([this.ll(c), this.ll(to)], { color: '#4fd1ff', weight: 2, dashArray: '2 7', opacity: 0.9, interactive: false }).addTo(this.routes);
+    }
   }
 
   /** Komentajan kävelykohde: kruunumerkki ja katkoviiva komentajasta kohteeseen. */
