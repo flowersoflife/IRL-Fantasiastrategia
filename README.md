@@ -124,7 +124,8 @@ Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selit
 ### Kartan ulkoasu
 
 - Pergamenttikartta (`src/map/fantasyLayer.ts`) piirretään tiili kerrallaan kerran: puut ovat valmiita leimoja (`treeSprites.ts`),
-  mäkien varjostus tulee Terrarium-korkeuksista (`elevation.ts`, zoom 12, yksi tiili kattaa yleensä koko alueen) ja paikannimet
+  läheltä (zoom 15 alkaen) jokainen puu on latvusmallista oikealla paikallaan (`canopy.ts`, `loadGrove`; kaukaa ruudusta piirretään vain korkein),
+  mäkien varjostus tulee tarkasta maanpintamallista (`elevation.ts`, kaukaa ja varalla AWS Terrarium) ja paikannimet
   Cinzel-kirjasimella (`public/fonts`, SIL OFL).
 - Rakennukset ja kohteet ovat piirroskuvia (`src/campaign/buildingArt.ts`), jotka piirretään kerran per rakennus, väri ja taso.
   Pieni merkki kertoo yhä, mitä rakennus tuottaa. Kaukaa (zoom alle 16) näkyvät vain merkit, linnat, kylät ja pääkaupunki.
@@ -141,8 +142,9 @@ Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selit
 Maasto piirretään oikeasta maanpinnasta (2 m malli) korkeuserot 1,7-kertaisina, ja pinnan väri
 tulee pelin omasta maastoruudukosta. Pinta on puhelimella noin 5 m ja tietokoneella 2,5 m ruutuina, ja pienemmät muodot (ojat, kivet)
 näkyvät valaistuksessa (`normalTexture`). Puut ovat oikeita: jokainen latvusmallin huippu on puu oikealla paikallaan ja oikean korkuisena
-(`src/map/trees.ts`), mutta laji on arvottu. Rakennukset ovat kartan pohjan muotoisia fantasiataloja (`src/view3d/houses.ts`); korkeus on arvio,
-jos OpenStreetMap ei tiedä sitä. Jos jokin lähde ei vastaa, käytetään arvottuja puita, kalliopylväitä tai karkeampaa pintaa.
+(`src/map/trees.ts`), mutta laji on arvottu. Rakennukset ovat rosoisia kallioita, joiden pohja on oikean
+talon muotoinen (`src/map/crag.ts`, sama muoto 2D:ssä); `special`-merkitty talo piirretään 3D:ssä talona (skenaarioiden erikoispaikkoja varten). Korkeus on arvio,
+jos OpenStreetMap ei tiedä sitä. Jos jokin lähde ei vastaa, käytetään arvottuja puita, yksinkertaisia kalliopylväitä tai karkeampaa pintaa.
 Puhelimella piirtotarkkuus laskee itsestään, jos kuvataajuus jää alle noin 22:n. Näin 3D näyttää juuri sen,
 minkä mukaan joukot liikkuvat. Joukkojen hahmot piirretään instansseina (kilvet muodostelman mukaan, legioonalla
 katto), ja kaukaa joukot näkyvät kuvakkeina. Hiiren vasen veto siirtää, oikea veto kääntää ja rulla zoomaa;
