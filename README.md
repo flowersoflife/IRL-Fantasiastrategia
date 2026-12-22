@@ -1,7 +1,7 @@
 # IRL-Fantasiastrategia (selainpeli)
 
 Karttapohjainen IRL-strategiapeli selaimessa. Pelaajat liikkuvat oikeasti ~1 km × 1 km alueella ja
-rakentavat torneja GPS-sijaintiinsa. AR jätettiin pois (päätös 2026-12-20).
+rakentavat torneja GPS-sijaintiinsa. Komentajan näkymä 📷 (AR) on kokeiluversio.
 
 Pino: TypeScript + Vite, Leaflet (OSM / MML-tiilet), selaimen Geolocation + DeviceOrientation,
 moninpeli julkisen MQTT-palvelimen kautta (HiveMQ, varalla EMQX). Ei omaa palvelinta eikä kirjautumista.
@@ -138,6 +138,18 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   pajan päivitykset, rakennusten tasot). Oman rakennuksen napautus: kunto, tuotanto ja taso. Oman joukon napautus avaa sen ryhmän käskyt.
 - Ennen linnaa valitaan skenaario, oma rotu, vastustajien määrä (1–3) sekä kunkin rotu ja tyyli.
 
+### Komentajan näkymä 📷 (AR, kokeilu)
+
+- Alarivin 📷 avaa kameran. Puhelin vaakatasossa näyttää kartan, ja pystyyn nostettuna kameran kuvan, jonka päällä joukot, rakennukset ja kohteet
+  ovat oikeissa suunnissaan (`src/ar/`). Näkymä piirtää samat asiat kuin kartta, joten komentajan näkölinja ja sumu pätevät siinäkin.
+- Oikea maasto, talot ja puut (samat aineistot kuin 3D-näkymässä) piirretään vain syvyyspuskuriin (`view3d/occluders.ts`), joten ne peittävät
+  takanaan olevat. Metsään näkee silmän korkeudella noin 25 m. GPS:n virhettä (6–15 m) lähempänä olevat puut ja seinät eivät peitä.
+- Suunta: gyroskooppi antaa liikkeen ja kompassi pohjoisen (`YawFuser`), eranto lisätään (`attitude.ts`). Kompassi voi silti olla kymmeniä asteita väärässä,
+  joten 🧭 Kohdista näyttää talot, puut ja auringon kuvan päällä, ja kuvaa vedetään sivulle, kunnes ne osuvat. Korjaus muistetaan ja siirtyy myös kartan nuoleen.
+- Rajat: GPS:n 5 m virhe siirtää 30 m päässä olevaa hahmoa noin 10° ja 200 m päässä noin 1,5°. Selain ei kerro kameran kuvakulmaa, joten se säädetään
+  kohdistuksessa (Koko, oletus 65°). Puiden lajia aineisto ei kerro, joten yksittäisen puun muoto on arvio. Autoja, ihmisiä ja uusia taloja peli ei tunne.
+- Turvallisuus: kävellessä (yli 0,8 m/s) näkymä peittyy ja pyytää pysähtymään.
+
 ### Tietokoneella
 
 Jos tarkkaa sijaintia ei tule (tietokone), peli tarjoaa tietokonetilan: 🖥️▶️ aloittaa selaimen karkeasta sijainnista,
@@ -150,10 +162,16 @@ kulmista: kulmia raahataan, napautus lisää kulman lähimmälle sivulle ja ↩�
 Sama valinta avautuu GPS:llä ☰ → 📍 Alue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: ☰ → 🖥️ Simulaatio.
 
 **Aloitusasetukset** (ennen linnaa): 🌫️ näkyvyys (sumu: viholliset näkyvät vain omien joukkojen, rakennusten ja
-komentajan lähellä; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
+komentajan näkölinjalla; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
 tietokonetilassa) ja bottien linnat ⚖️ kauas / 🎲 arvotut / 🤝 samasta paikasta lähelle / 👆 itse valitut (napautetaan
 jokaiselle botille paikka). Sumussa näkee kauas 🔭 vartiotornista (500 m), 👁️ paljastus -taika näyttää kaukaisen alueen
 30 sekunniksi ja 🧿 näkyorbi jättää pysyvän silmän (enintään 2). Nähdyt vihollisen rakennukset jäävät muistiin.
+
+**Komentajan näkö** (`src/campaign/sight.ts`): komentaja näkee aukealla 160 m, kukkulalta 1,5- ja vuorelta 2-kertaisen matkan.
+Metsä, talot, kalliot ja mäet katkaisevat näön: metsään näkee 20–40 m, mutta kukkulalta latvojen yli. 🏰-paneelin tähystys 👁️
+pidentää matkaa (160 → 200 → 250 → 300 m). Valkoinen viiva kartalla ja 3D:ssä on näköraja, ja näkemätön alue on tumma.
+Napautus maastoon näyttää hetken katkoviivalla, mitä komentaja näkisi siitä, ja kävelykohteesta näkyy sama.
+Joukot, rakennukset ja taiat näkevät yhä koko ympyränsä. Botit eivät käytä sumua: ne tietävät vihollisten paikat.
 
 **Linnan ja kylän rakennusalue**: linnan ympärille (70 / 90 / 110 m linnan tason mukaan) ja valmiin kylän ympärille (katkoviivaympyrä) voi rakentaa, vaikka komentaja on kaukana.
 Perusalue 45 m (komentajan oma kantama on 60 m), 🏛️ kaupungintalo kasvattaa sen 75 metriin (yksi per kylä) ja

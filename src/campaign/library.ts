@@ -161,6 +161,7 @@ function buildings(ctx: LibraryCtx): HTMLElement[] {
     ...(ctx.game && ctx.fid >= 0 && ctx.game.f(ctx.fid).castleLevel === i + 1 ? [badge('📍 nyt', 'ok')] : []),
   ], { level: String(i + 1), cls: i ? 'up' : '' }));
   const range = RULES.buildRange.map((r, i) => step('📏', `Kantama ${r} m`, [i ? cost(RULES.rangeCost[i - 1]) : 'alussa'], { level: String(i + 1), cls: i ? 'up' : '' }));
+  const scout = RULES.scout.map((r, i) => step('👁️', `Näkee ${r} m`, [i ? cost(RULES.scoutCost[i - 1]) : 'alussa'], { level: String(i + 1), cls: i ? 'up' : '' }));
   const Z = RULES.villageZone;
   const town = [
     step(BUILDINGS.village.icon, BUILDINGS.village.name, [cost(BUILDINGS.village.cost), `komentaja paikan päällä · rakennusalue ${Z.base} m`, ...[status(ctx, 'village')].filter((x): x is HTMLElement => !!x)]),
@@ -173,6 +174,7 @@ function buildings(ctx: LibraryCtx): HTMLElement[] {
   return [
     section('🏰 Kehityspolku: linnan taso avaa parempia joukkoja', path(...castle)),
     section('📏 Käskyn kantama (linnasta)', path(...range)),
+    section('👁️ Tähystys: kuinka kauas komentaja näkee sumussa (linnasta)', path(...scout)),
     section('🏘️ Kylästä pääkaupungiksi', path(...town)),
     section('⬆️ Kehitettävät rakennukset', ...upgradable.map((t) => path(buildingCard(ctx, t), ...Array.from({ length: maxLevel(t) - 1 }, (_, i) => levelCard(ctx, t, i + 2))))),
     section('⚔️ Muut joukkojen rakennukset', h('div', { class: 'lib-grid' }, ...producers.map((t) => buildingCard(ctx, t)))),
@@ -247,12 +249,13 @@ function spells(ctx: LibraryCtx): HTMLElement[] {
 // ---------- Maasto ----------
 
 function terrain(): HTMLElement[] {
-  const x = (v: number) => `×${String(v).replace('.', ',')}`, V = RULES.vantage, H = RULES.hide.spot, see = (l: number) => Math.round(RULES.vision.commander * V.vision[l]);
+  const x = (v: number) => `×${String(v).replace('.', ',')}`, V = RULES.vantage, H = RULES.hide.spot, see = (l: number) => Math.round(RULES.scout[0] * V.vision[l]);
   const speed = (icon: string, name: string, v: string) => step(icon, name, [`nopeus ${v}`]);
   return [
     section('👑 Komentajan paikka', h('div', { class: 'lib-grid' },
       step('🌲', 'Metsä: piilossa', [`vihollinen huomaa vasta läheltä: harva ${H[1]} m, tavallinen ${H[2]} m, tiheä ${H[3]} m`, h('div', { class: 'lib-l dim' }, ...rich(`taika tai isku paljastaa ${RULES.hide.reveal} s, samoin vihollisen 👁️`))]),
-      step('⛰️', 'Kukkula', [`näet ${see(1)} m (tasaisella ${see(0)} m)`, `taiat kantavat ${x(V.spell[1])}`]),
+      step('🌾', 'Pelto ja aukio: hyvä näköala', [`näet ${see(0)} m, tähystyksellä enemmän`, h('div', { class: 'lib-l dim' }, 'metsä, talot, kalliot ja mäet peittävät, mitä niiden takana on')]),
+      step('⛰️', 'Kukkula', [`näet ${see(1)} m metsän yli (tasaisella ${see(0)} m)`, `taiat kantavat ${x(V.spell[1])}`]),
       step('🏔️', 'Vuori', [`näet ${see(2)} m`, `taiat kantavat ${x(V.spell[2])}`]))),
     section('⚔️ Joukkojen nopeus', h('div', { class: 'lib-grid' },
       speed('🛣️', 'Tie', x(TERRAIN[T.ROAD].speed)), speed('🥾', 'Polku', x(TERRAIN[T.PATH].speed)), speed('🟩', 'Aukio', x(TERRAIN[T.OPEN].speed)),
