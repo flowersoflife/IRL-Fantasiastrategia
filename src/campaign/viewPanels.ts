@@ -10,6 +10,7 @@ import {
   type BotStartMode, type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType, type HorseMode,
 } from './rules';
 import { waiting } from './relay';
+import { held, PLACES, waitFor, type Place } from './places';
 import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
 import type { FormationId } from './visualTypes';
 import type { Vec2 } from '../core/geo';
@@ -46,6 +47,8 @@ export interface Host {
   readonly tips: Tips;
   /** Tietokonetila: aloituspaikan valinta kartalta. */
   readonly desktop: { chooseStart(): void } | null;
+  /** Tietokonetilassa komentaja kävelee paikkaan. GPS:llä pelaaja kävelee itse (null). */
+  readonly walkTo: ((p: Vec2) => void) | null;
   selected: Group | 'all';
   toast(text: string, ms?: number): void;
   gpsProblem(): string | null;
@@ -483,6 +486,25 @@ export class Panels {
         hp.set(site!.kind === 'treasure' || site!.kind === 'horse' ? (site!.taken ? 0 : 1) : site!.hold / RULES.captureTime);
         info.textContent = site!.taken ? '✅' : guards ? `⚔️ ${guards}` : site!.kind === 'treasure' || site!.kind === 'horse' ? `🚶 ${RULES.treasureRange} m` : `🚩 ${RULES.captureTime} s`;
       }
+    });
+  }
+
+  /** Fantasiarakennus: mitä se antaa, tauko tai omistaja, ja kävely sinne (tietokoneella). */
+  place(p: Place): void {
+    this.start();
+    const g = this.g, d = PLACES[p.kind], R = RULES.places;
+    const bar = meter('hp'), info = h('span', { class: 'cv-head-info' }), who = h('span', { class: 'cv-head-who' });
+    const head = h('div', { class: 'cv-head' }, h('span', { class: 'cv-head-ic' }, d.icon), who, h('div', { class: 'cv-head-mid' }, h('b', {}, d.name), bar.el, info));
+    this.host.tips.attach(head, () => `${d.name}\n${d.info}`);
+    if (this.host.walkTo) head.append(this.tile({ key: 'walkThere', icon: '👑🚶', tip: () => 'Komentaja tänne', on: () => { this.host.walkTo!(p.door); this.close(); } }));
+    this.open('info', head, h('div', { class: 'cv-place-info' }, d.info));
+    this.live.add(() => {
+      const o = p.owner >= 0 ? g.f(p.owner) : null, v = g.f(this.fid)?.visit, wait = waitFor(g, this.fid, p);
+      who.textContent = o ? o.icon : d.take ? '⚪' : '';
+      who.style.setProperty('--c', o?.color ?? '#999');
+      bar.set(v?.id === p.id ? v.t / R.time : 0);
+      info.textContent = (d.take ? `🚩 ${held(g, this.fid, p.kind)}/${R.max} · ` : '')
+        + (p.owner === this.fid ? '✅' : wait === null ? '🈵' : wait > 0 ? `⏳ ${clock(wait)}` : `🚶 ${R.reach} m · ${R.time} s`);
     });
   }
 

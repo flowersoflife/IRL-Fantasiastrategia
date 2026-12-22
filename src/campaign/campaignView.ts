@@ -16,6 +16,7 @@ import {
   type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId, HORSE_MODES,
 } from './rules';
 import { voiceAreas } from './relay';
+import { makePlaces, placeAt, shownPlaces, type Place } from './places';
 import { SCENARIOS, type Site } from './scenario';
 import { Sfx } from './sfx';
 import { SquadLayer } from './squadLayer';
@@ -297,6 +298,22 @@ export class CampaignView implements Host {
     if (game.s.phase === 'setup') this.panels.setup(this.soloCfg);
     this.drawNow();
     this.save();
+    void this.findPlaces(game);
+  }
+
+  get walkTo(): ((p: Vec2) => void) | null {
+    const d = this.desktop, a = this.area;
+    return d && a ? (p) => d.walkTo(a.toGeo(p)) : null;
+  }
+
+  /** Fantasiarakennukset peliin, kun talot on luettu. Ilman verkkoa peli toimii ilman niitä. */
+  private async findPlaces(g: Game): Promise<void> {
+    const a = this.area;
+    if (!a || g.s.places) return;
+    try {
+      const list = makePlaces(await fetchHouses(a.center, a.sizeMeters), g.grid);
+      g.s.places ??= list;
+    } catch (e) { console.warn('Rakennuksia ei saatu peliin', e); }
   }
 
   private clearGame(): void {
@@ -994,6 +1011,8 @@ export class CampaignView implements Host {
     if (b) return b.side === this.fid ? this.panels.ownBuilding(b) : this.panels.foreign(b, null);
     const site = this.hitSite(g, latlng);
     if (site) return this.panels.foreign(null, site);
+    const place = this.hitPlace(g, latlng, p);
+    if (place) return this.panels.place(place);
     const sq = this.hitSquad(latlng);
     if (sq !== null) {
       const u = g.s.units.find((x) => x.id === sq);
@@ -1065,6 +1084,13 @@ export class CampaignView implements Host {
       const q = this.screen(s);
       return !!q && Math.hypot(q.x - cp.x, q.y - cp.y) < 24;
     }) ?? null;
+  }
+
+  /** Fantasiarakennus: merkin tai rakennuksen pohjan kohdalta. */
+  private hitPlace(g: Game, latlng: L.LatLng, p: Vec2): Place | null {
+    const cp = this.clickPoint(latlng);
+    const badge = shownPlaces(g, this.fid).find((x) => { const q = this.screen(x); return !!q && Math.hypot(q.x - cp.x, q.y - cp.y) < 20; });
+    return badge ?? placeAt(g, p);
   }
 
   // ---------- 3D-näkymä ----------

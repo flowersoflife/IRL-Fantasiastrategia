@@ -254,6 +254,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cvs-in em { position: absolute; bottom: -9px; left: 50%; transform: translateX(-50%); font: 700 10px system-ui, sans-serif; font-style: normal; color: #ffe9b8;
   background: #6d1712; border: 1px solid #2e1c12; padding: 1px 5px; border-radius: 7px; white-space: nowrap; }
 .cvs-in em:empty { display: none; }
+/* Fantasiarakennuksen merkki: rengas omistajan värillä ja täyttyvä kaari käynnin ajan. */
+.cvp-in { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; transform: scale(var(--bz, 1));
+  background: radial-gradient(circle, #f8e9c2 60%, transparent 61%), conic-gradient(#43d15c var(--hold, 0deg), var(--c) 0); box-shadow: 0 0 0 1px #2e1c12, 0 2px 4px rgba(0,0,0,.4); }
+.cvp-in span { font-size: 15px; line-height: 1; }
+.cvp-in.taken { opacity: .45; }
+.cv-far .cvp-in { transform: scale(.55); }
+.cv-place-info { padding: 2px 6px 6px; font-size: 13px; }
 .cv-flag { background: none; border: 0; font-size: 22px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
 .cv-far .cvb:not(.cvb-castle):not(.cvb-village):not(.cvb-capitol) .cvb-art, .cv-far .cvb:not(.cvb-castle):not(.cvb-village):not(.cvb-capitol) .cvb-in::before, .cv-far .cvb-in.wip::after { display: none; }
 .cv-far .cvb-in span { left: 50%; bottom: 26%; margin-left: -15px; width: 30px; height: 30px; font-size: 18px; border-width: 3px; }

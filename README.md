@@ -66,6 +66,11 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   Battlemage, Orc Warrior, Wolf Rider, Ogre). Reaaliajassa jokainen hyökkää 2,5 s välein.
 - Skenaariot (`scenario.ts`): pelaajien väliin sijoitetaan maaston mukaan manalähteitä, kultasuonia ja aarteita, joita
   vartioivat hirviöleirit. Kohde vallataan rakentamalla viereen tai pitämällä joukkoja paikalla 8 s. Komentaja noutaa aarteen.
+- Fantasiarakennukset (`places.ts`) oikeiden talojen päällä toimivat, kun komentaja seisoo 6 s alle 15 m päässä seinästä.
+  Vallattavat, enintään 3 per laji: ⛩️ temppeli +0,15 🔮/s, 🛒 kauppahalli +0,5 💰/s, 🏴 linnake (näkee 180 m, joukkokatto +4).
+  Palvelut, sama rakennus uudestaan 5 min ja sama laji 1,5 min päästä: 🎓 akatemia +25 ⭐ ja +8 🔮, 🍺 majatalo parantaa komentajan
+  ja palkkaa joukon (20 💰), 👁️ noidan torni paljastaa viholliset 250 m säteellä. Vihollinen paikalla estää valtauksen.
+  Rajat ovat samat maalla ja kaupungissa. Tasapaino: `SIM_PLACES=250 npm run sim`.
 - Komentajan taika: tulipallo (20 🔮), yksi taikaisku jokaiseen viholliseen alueella.
 - Kasarmi, ampumarata, ratsutalli ja velhotorni tuottavat joukkoja itsestään. Kaivos tuo lisää kultaa, vartiotorni ampuu.
   Rakennuksen kuvake näyttää mitä se tuottaa tai tekee: 🪙 kultakaivos, 🪵 puunhakkuu, 🛡️ kasarmi, 🏹 ampumarata,
@@ -153,7 +158,7 @@ näkyvät valaistuksessa (`normalTexture`). Puut ovat oikeita: jokainen latvusma
 (`src/map/trees.ts`), mutta laji on arvottu. Rakennukset ovat rosoisia kallioita, joiden pohja on oikean
 talon muotoinen (`src/map/crag.ts`), ja osa on fantasiarakennuksia: temppeli, velhoakatemia, linnake, kauppahalli, majatalo tai noidan torni.
 Lajin ratkaisee oikean talon käyttö (kirkko, koulu, kauppa…) ja muilla arpa (`src/map/landmarks.ts`). Rakennus kootaan talon pohjan, suunnan ja koon mukaan
-(`src/map/fantasyBuildings.ts`), ja se on este kuten kalliokin. 2D-kartta käyttää samoja muotoja. Korkeus on arvio,
+(`src/map/fantasyBuildings.ts`), ja se on este kuten kalliokin. Toiminnot: `src/campaign/places.ts`. 2D-kartta käyttää samoja muotoja. Korkeus on arvio,
 jos OpenStreetMap ei tiedä sitä. Jos jokin lähde ei vastaa, käytetään arvottuja puita, yksinkertaisia kalliopylväitä tai karkeampaa pintaa.
 Puhelimella piirtotarkkuus laskee itsestään, jos kuvataajuus jää alle noin 22:n. Näin 3D näyttää juuri sen,
 minkä mukaan joukot liikkuvat. Joukkojen hahmot piirretään instansseina (kilvet muodostelman mukaan, legioonalla
