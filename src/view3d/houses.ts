@@ -89,7 +89,7 @@ export function landmarks(houses: readonly House[], ground: (x: number, y: numbe
 const SHADE = new THREE.MeshBasicMaterial({ color: '#000000', vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 
 /** Pehmeä varjo maassa seinän juuressa: ilman sitä rakennus näyttää kameran kuvassa leijuvan. */
-function contactShade(ring: readonly Vec2[], ground: (x: number, y: number) => number): THREE.Mesh {
+export function contactShade(ring: readonly Vec2[], ground: (x: number, y: number) => number): THREE.Mesh {
   const cx = mean(ring.map((p) => p.x)), cy = mean(ring.map((p) => p.y)), pos: number[] = [], col: number[] = [];
   const out = ring.map((p) => { const d = Math.hypot(p.x - cx, p.y - cy) || 1; return { x: p.x + ((p.x - cx) / d) * 1.6, y: p.y + ((p.y - cy) / d) * 1.6 }; });
   const put = (p: Vec2, a: number) => { pos.push(p.x, ground(p.x, p.y) + 0.05, -p.y); col.push(0, 0, 0, a); };

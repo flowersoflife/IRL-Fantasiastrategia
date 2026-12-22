@@ -10,6 +10,7 @@ import { Orientation } from '../location/orientation';
 import { Storage } from '../location/storage';
 import { h } from '../ui/dom';
 import { rich, setText } from '../ui/icons';
+import { WONDERS } from '../view3d/wonder';
 import type { World3D } from '../view3d/world3d';
 import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard } from './optics';
 import type { YawFuser } from '../location/yawFuser';
@@ -63,6 +64,8 @@ export class ArView {
   private readonly chip = h('div', { class: 'ar-chip' });
   private readonly note = h('div', { class: 'ar-note hidden' });
   private readonly alignBtn = h('button', { class: 'btn ar-btn' }, ...rich('🧭 Kohdista'));
+  private readonly wonderBtn = h('button', { class: 'btn ar-btn' });
+  private sunAt = -Infinity;
   private readonly buttons = h('div', { class: 'ar-buttons' });
   private readonly panel = h('div', { class: 'ar-align hidden' });
   private readonly ticks = new Map<string, HTMLElement>();
@@ -176,6 +179,7 @@ export class ArView {
     const view = this.sensors.view(now);
     if (view) this.world.look(this.at!, view, screenAngle(), this.yaw.yaw, pos?.accuracy ?? 10);
     this.doubt(now);
+    if (pos && now - this.sunAt > 60) { this.sunAt = now; this.world.wonder?.setSun(sunPosition(new Date(), pos.geo)); }
     if (!this.walk.walking) this.world.render();
     if (now - this.stripAt > 0.05) { this.stripAt = now; this.drawStrip(pos?.accuracy ?? null); }
     return true;
@@ -263,7 +267,9 @@ export class ArView {
       return el;
     };
     this.alignBtn.addEventListener('click', (e) => { e.stopPropagation(); this.align(true); });
-    this.buttons.append(b('🗺️ Kartta', () => { this.dismissed = true; }), this.alignBtn);
+    this.buttons.append(b('🗺️ Kartta', () => { this.dismissed = true; }), this.alignBtn, this.wonderBtn);
+    this.wonderBtn.addEventListener('click', (e) => { e.stopPropagation(); this.nextWonder(); });
+    this.setWonder(Storage.loadWonder());
     const fov = h('input', { type: 'range', min: '45', max: '90', step: '1', value: String(this.fov) });
     fov.setAttribute('aria-label', 'Kuvakulma');
     fov.addEventListener('input', () => { this.fov = Number(fov.value); this.relens(); });
@@ -275,6 +281,20 @@ export class ArView {
     );
     this.ui.append(this.strip, this.chip, this.note, this.panel, this.buttons);
     this.root.append(this.ui);
+  }
+
+  /** ✨ Taika: linnat, taikatuli ja takaisin peliin. Vain katseltavaa. */
+  private nextWonder(): void {
+    const i = WONDERS.findIndex((w) => w.mode === this.world.wonder?.mode), next = WONDERS[(i + 1) % WONDERS.length];
+    this.setWonder(next.mode);
+    Storage.saveWonder(next.mode);
+    this.host.toast(next.toast, 3000);
+  }
+  private setWonder(mode: string | null): void {
+    const w = WONDERS.find((q) => q.mode === mode) ?? WONDERS[0];
+    this.world.wonder?.setMode(w.mode);
+    setText(this.wonderBtn, w.label);
+    this.wonderBtn.classList.toggle('on', w.mode !== 'off');
   }
 
   private align(on: boolean): void {

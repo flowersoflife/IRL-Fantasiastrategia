@@ -405,6 +405,7 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .ar-buttons { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); display: flex; justify-content: center; gap: 10px; }
 .ar-ui .ar-btn { position: relative; height: 46px; padding: 0 14px; font-size: 15px; background: rgba(43, 27, 15, .85); color: #ffe9b8; border: 1px solid rgba(193, 144, 63, .7); }
 .ar-ui .ar-btn.dot::after { content: ''; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #ff4b3e; }
+.ar-ui .ar-btn.on { background: linear-gradient(#7a4fd0, #3c1f86); color: #fff; border-color: #c9a6ff; }
 .ar-ui .ar-btn.ok { background: #2f8f4e; color: #fff; }
 .ar-align { position: absolute; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); max-width: 440px; margin: 0 auto; box-sizing: border-box; padding: 10px 12px; border-radius: 14px; background: rgba(43, 27, 15, .88); font-size: 14px; line-height: 1.35; }
 .ar-align p { margin: 0 0 8px; }
