@@ -8,6 +8,7 @@ import {
   RULES, SPELLS, UNITS, UPGRADES, XP_LEVELS, costText,
   type BuildingType, type Cost, type Group, type HorseMode, type RaceId, type SpellId, type UnitType, type UpgradeId,
 } from './content';
+import { orderOf, relayTick, sendOrder, type Dispatch } from './relay';
 import { RELIEF_INFO } from './relief';
 import { SCENARIOS, siteFit, type ScenarioId, type Site } from './scenario';
 import { CELL, Grid, TERRAIN, T } from './terrain';
@@ -56,7 +57,11 @@ export interface Unit extends Vec2 {
   id: number; type: UnitType; side: number; hp: number; home: number; hd: number;
   cd?: number; guard?: number; expires?: number; ft?: number; run?: number; by?: number;
   stone?: number; haste?: number; fire?: number;
+  /** Uusi käsky ei ole vielä perillä: joukko noudattaa tätä vanhaa käskyä (📯 viestinviejät). */
+  lag?: Order;
 }
+/** Viestinviejä 🐎: vie käskyn joukoille, jotka eivät kuule komentajaa. fly = maitse ei pääse perille. */
+export interface Courier extends Vec2 { id: number; side: number; hd: number; order: Order; units: number[]; fly?: boolean }
 /** storm = myrskymuuri, eye = paljastus (hetken), orb = näkyorbi (pysyvä). */
 export interface Zone extends Vec2 { side: number; r: number; until: number; kind: 'storm' | 'eye' | 'orb' }
 export interface FactionSetup { race: RaceId; bot: boolean; style?: string; name?: string }
@@ -76,6 +81,9 @@ export interface CampaignState {
   fog?: boolean;
   /** Mistä komentaja saa hevosen (puuttuu = ei hevosta). */
   horse?: HorseMode;
+  /** Käskyt kulkevat komentajalta 📯: kaukaisille joukoille lähtee viestinviejä. */
+  relay?: boolean;
+  couriers?: Courier[];
   /** Milloin peli tallennettiin (ms): komentaja on ehtinyt sen jälkeen kävellä pelaajan perässä. */
   savedAt?: number;
 }
@@ -818,11 +826,13 @@ export class Game {
     return null;
   }
 
-  /** Käsky yhdelle joukkoryhmälle tai kaikille. */
-  command(fid: number, order: Order, who: Group | 'all' = 'all'): void {
-    const f = this.f(fid);
-    for (const g of who === 'all' ? GROUP_IDS : [who]) f.orders[g] = { ...order };
+  /** Käsky yhdelle joukkoryhmälle tai kaikille. Palauttaa, monelleko viesti vasta lähti (📯), tai null, jos kaikki kuulivat heti. */
+  command(fid: number, order: Order, who: Group | 'all' = 'all'): Dispatch | null {
+    const f = this.f(fid), groups = who === 'all' ? GROUP_IDS : [who];
+    const sent = this.s.relay ? sendOrder(this, fid, groups, order) : null;
+    for (const g of groups) f.orders[g] = { ...order };
     if (order.type === 'attack' || order.type === 'move') this.fx.push({ kind: 'horn', x: f.commander.x, y: f.commander.y, side: fid, color: f.color });
+    return sent && sent.far ? sent : null;
   }
 
   // ---------- Komentajan asemapaikka ----------
@@ -994,6 +1004,7 @@ export class Game {
       this.commanderTick(f, dt);
     }
     this.sitesTick(dt);
+    relayTick(this, dt);
     for (const b of s.buildings) this.buildingTick(b, dt);
     for (const u of s.units) if (u.hp > 0) this.unitTick(u, dt);
     if (s.zones.length) s.zones = s.zones.filter((z) => z.until > s.time);
@@ -1345,13 +1356,13 @@ export class Game {
         if (u.side !== f.id || u.hp <= 0) continue;
         const d = UNITS[u.type];
         if (d.fly) continue;
-        const o = f.orders[d.group];
+        const o = orderOf(this, u);
         // Katapultit kulkevat omana joukkonaan, jotta ne eivät hidasta koko armeijaa.
         const key = (o.type === 'move' ? `m${Math.round(o.x)},${Math.round(o.y)}` : o.type === 'attack' ? `a${o.fid ?? ''}` : o.type) + (d.group === 'siege' ? 's' : '');
         (blocks.get(key) ?? blocks.set(key, []).get(key)!).push(u);
       }
       for (const [key, units] of blocks) {
-        const order = f.orders[UNITS[units[0].type].group];
+        const order = orderOf(this, units[0]);
         const anchor = this.anchorOf(f.id, order);
         if (!anchor) continue;
         const rank = (u: Unit) => { const d = UNITS[u.type]; return d.shield ? 0 : d.group === 'inf' ? 1 : d.group === 'ranged' ? 2 : d.group === 'magic' ? 3 : d.group === 'cav' ? 4 : 5; };
@@ -1455,11 +1466,11 @@ export class Game {
       return near && dist(near, post) < RULES.sight && this.reachable(u, near) ? { p: near, stop: 5 } : { p: post, stop: 6 + (u.id % 4) * 4 };
     }
     if (u.side < 0) return null;
-    const d = UNITS[u.type], f = this.f(u.side), slot = this.slots.get(u.id);
+    const d = UNITS[u.type], slot = this.slots.get(u.id);
     let post: Vec2 | null = slot ?? null;
     if (!post) {
       // Lentäjät: suoraan käskyn kohteeseen.
-      post = this.anchorOf(u.side, f.orders[d.group]);
+      post = this.anchorOf(u.side, orderOf(this, u));
       if (!post) return null;
     }
     // Tiivis muodostelma pitää rivinsä: lähtee perään vain, jos vihollinen on aivan vieressä.
@@ -1641,6 +1652,11 @@ export class Game {
       const c = f.commander;
       if (hidden(f.id, c) || fog && !this.notices(fog.fid, c)) continue;
       out.push({ id: 1_000_000 + f.id, x: c.x, y: c.y, hd: c.hd ?? 0, kind: 'commander', n: 1, max: 1, color: f.color, icon: f.icon, formation: 'loose', fighting: (c.cd ?? 0) > ROUND - 1, fly: false, mounted: !!f.horse });
+    }
+    // Viestinviejät: yksittäinen ratsastaja, veden yli lentävä sateenkaariratsastaja.
+    for (const c of s.couriers ?? []) {
+      if (hidden(c.side, c)) continue;
+      out.push({ id: c.id, x: c.x, y: c.y, hd: c.hd, kind: c.fly ? 'rainbow' : 'rider', n: 1, max: 1, color: this.f(c.side).color, icon: '📯', formation: 'loose', fighting: false, fly: !!c.fly });
     }
     return out;
   }

@@ -9,6 +9,7 @@ import {
   UNITS, UPGRADE_IDS, UPGRADES,
   type BotStartMode, type Building, type BuildingType, type Game, type Group, type Order, type RaceId, type Resource, type SpellId, type UnitType, type HorseMode,
 } from './rules';
+import { waiting } from './relay';
 import { SCENARIOS, SITES, type ScenarioId, type Site } from './scenario';
 import type { FormationId } from './visualTypes';
 import type { Vec2 } from '../core/geo';
@@ -18,7 +19,7 @@ export type StylePick = BotStyle | 'random';
 export interface Rival { race: RaceId; style: StylePick }
 /** Oma linnan paikka: tähän missä seisot, kartalta tai arvottu (arvonta vain tietokonetilassa). */
 export type OwnStart = 'here' | 'map' | 'random';
-export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; horse: HorseMode }
+export interface SoloSetup { scenario: ScenarioId; race: RaceId; rivals: Rival[]; own: OwnStart; bots: BotStartMode; fog: boolean; relay: boolean; horse: HorseMode }
 export interface BotSetup { scenario: ScenarioId; bots: Rival[] }
 export type Pick =
   | { kind: 'build'; type: BuildingType }
@@ -226,6 +227,11 @@ export class Panels {
     return this.g.army(this.fid, group === 'all' ? undefined : group).length;
   }
 
+  /** Joukot, joille uusi käsky ei ole vielä perillä. */
+  private late(group: Group | 'all'): number {
+    return this.g.army(this.fid, group === 'all' ? undefined : group).filter((u) => waiting(this.g, u)).length;
+  }
+
   /** Valitun ryhmän nykyinen käsky (kaikilla: yhteinen käsky, jos kaikilla joukoilla sama). */
   private currentOrder(): Order | null {
     const f = this.g.f(this.fid), sel = this.host.selected;
@@ -245,8 +251,8 @@ export class Panels {
     const shown = present();
     const groups = (['all', ...GROUP_IDS.filter((x) => shown.split(',').includes(x))] as const).map((gid) => this.tile({
       key: `g:${gid}`, icon: gid === 'all' ? '👥' : GROUPS[gid].icon, cls: 'small',
-      tip: () => `${gid === 'all' ? 'Kaikki joukot' : GROUPS[gid].name}: ${this.groupCount(gid)}`,
-      badge: () => String(this.groupCount(gid)),
+      tip: () => `${gid === 'all' ? 'Kaikki joukot' : GROUPS[gid].name}: ${this.groupCount(gid)}${this.late(gid) ? `\n📯 ${this.late(gid)} ei ole vielä saanut uutta käskyä` : ''}`,
+      badge: () => `${this.groupCount(gid)}${this.late(gid) ? ` 📯${this.late(gid)}` : ''}`,
       active: () => this.host.selected === gid,
       dim: () => this.groupCount(gid) === 0,
       on: () => this.army(gid),
@@ -535,6 +541,9 @@ export class Panels {
         this.tile({ key: 'fog:off', icon: '👁️', tip: () => 'Kaikki näkyy', active: () => !cfg.fog, on: set(() => { cfg.fog = false; }) })),
       row('🐎', 'Komentajan hevonen: sillä pyöräilijä pysyy pelissä mukana', this.host.tips,
         ...HORSE_MODES.map((m) => this.tile({ key: `horse:${m}`, icon: HORSES[m].icon, tip: () => HORSES[m].info, active: () => cfg.horse === m, on: set(() => { cfg.horse = m; }) }))),
+      row('📯', 'Käskyt: kulkevatko ne komentajalta vai kuuluvatko heti kaikkialle', this.host.tips,
+        this.tile({ key: 'relay:on', icon: '🐎', tip: () => 'Lähellä olevat joukot kuulevat käskyn heti, kaukaisille lähtee viestinviejä. Linna ja vartiotornit välittävät käskyjä, kun olet niiden lähellä', active: () => cfg.relay, on: set(() => { cfg.relay = true; }) }),
+        this.tile({ key: 'relay:off', icon: '⚡', tip: () => 'Kaikki joukot kuulevat käskyn heti', active: () => !cfg.relay, on: set(() => { cfg.relay = false; }) })),
       h('div', { class: 'cv-sect' }, '📍🏰'),
       row('🧍', 'Sinun linnasi paikka', this.host.tips,
         own('here', '📍', 'Tähän, missä komentaja seisoo'),

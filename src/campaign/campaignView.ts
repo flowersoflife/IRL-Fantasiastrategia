@@ -12,6 +12,7 @@ import {
   BUILDINGS, decodeGround, encodeGround, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
   type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId, HORSE_MODES,
 } from './rules';
+import { voiceAreas } from './relay';
 import { SCENARIOS, type Site } from './scenario';
 import { Sfx } from './sfx';
 import { SquadLayer } from './squadLayer';
@@ -346,6 +347,7 @@ export class CampaignView implements Host {
     const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo', old.grid.ground);
     state.fog = cfg.fog;
     state.horse = cfg.horse;
+    state.relay = cfg.relay;
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
     let spot = here ? this.findSpot(g, 0, 'castle') : at ?? this.randomSpot(g);
@@ -620,6 +622,7 @@ export class CampaignView implements Host {
       spellRange: p && p.kind === 'spell' && this.fid >= 0 ? g.spellRange(this.fid, p.id) : 0,
       showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
       goal: this.commanderGoal(),
+      voice: this.mode === 'solo' && g.s.relay && g.s.phase === 'play' && (this.panels.id === 'army' || p?.kind === 'move') ? voiceAreas(g, this.fid) : [],
       route: this.mode === 'solo' && this.fid >= 0 ? g.lagging(this.fid)?.route : undefined,
     };
     if (this.w3d) this.w3d.sync(g, opts);
@@ -928,10 +931,10 @@ export class CampaignView implements Host {
   order(order: Order, who: Group | 'all'): void {
     const g = this.game;
     if (!g) return;
-    g.command(this.fid, order, who);
+    const sent = g.command(this.fid, order, who);
     const icon = who === 'all' ? '👥' : GROUPS[who].icon;
     const what = order.type === 'guard' ? '🚩' : order.type === 'home' ? '🏰' : order.type === 'move' ? '📍' : `⚔️${order.type === 'attack' && order.fid !== undefined ? g.f(order.fid).icon : ''}`;
-    this.toast(`${icon} ${what}`, 1800);
+    this.toast(`${icon} ${what}${sent ? ` · 📯 ${sent.near}✅ ${sent.far}🐎 ~${Math.max(5, Math.round(sent.eta / 5) * 5)} s` : ''}`, sent ? 3200 : 1800);
     if (this.picking) this.endPick();
     else this.panels.refresh();
     this.drawNow();
@@ -1429,6 +1432,7 @@ function loadSolo(): SoloSetup {
     rivals: rivals(v.rivals, 1, 3, [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }]),
     fog: v.fog !== false,
     horse: HORSE_MODES.includes(v.horse as SoloSetup['horse']) ? (v.horse as SoloSetup['horse']) : 'stable',
+    relay: v.relay !== false,
     own: v.own === 'map' || v.own === 'random' ? v.own : 'here',
     bots: ['random', 'together', 'manual'].includes(v.bots as string) ? (v.bots as SoloSetup['bots']) : 'far',
   };

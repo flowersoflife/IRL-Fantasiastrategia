@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../core/geo';
-import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Game, type Order } from '../campaign/rules';
+import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Eye, type Game, type Order } from '../campaign/rules';
 import { SITES } from '../campaign/scenario';
 import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH_RIGHT, SH_ROOF, SH_SIDE } from '../campaign/squadLayer';
 import { CELL, T, type Grid } from '../campaign/terrain';
@@ -47,6 +47,8 @@ export interface Sync {
   spellRange: number;
   showRange: boolean;
   goal?: Vec2 | null;
+  /** Alueet, joilla käsky kuuluu heti (📯). */
+  voice?: Eye[];
   /** Reitti kohteeseen kulmapisteinä (puuttuu = suoraan). */
   route?: Vec2[];
   /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
@@ -191,6 +193,8 @@ export class World3D {
   private ringKey = '';
   private range: THREE.Line | null = null;
   private spell: THREE.Line | null = null;
+  private voices: THREE.Line[] = [];
+  private voiceKey = '';
   private player: THREE.Sprite | null = null;
   private goal: THREE.Group | null = null;
   private goalLine: THREE.Line | null = null;
@@ -861,6 +865,14 @@ export class World3D {
     };
     this.range = show(this.range, f && o.showRange && !f.commander.down && g.s.phase !== 'over' ? g.buildRange(f.id) : 0, '#ffd91a');
     this.spell = show(this.spell, o.spellRange, '#c77dff');
+    // 📯 Alueet, joilla käsky kuuluu heti.
+    const voice = o.voice ?? [], vKey = voice.map((v) => `${Math.round(v.x)},${Math.round(v.y)},${v.r}`).join('|');
+    if (vKey !== this.voiceKey) {
+      this.voiceKey = vKey;
+      for (const r of this.voices) { this.pieces.remove(r); disposeDeep(r); }
+      this.voices = voice.map((v) => this.ring(v, v.r, '#4fd1ff', 0.95));
+      if (this.voices.length) this.pieces.add(...this.voices);
+    }
   }
 
   /** Maaston myötäinen rengas. */
@@ -930,6 +942,9 @@ export class World3D {
     this.buildings.clear(); this.sites.clear(); this.flags.clear(); this.far.clear(); this.squads.clear();
     this.effects = [];
     this.ringKey = '';
+    for (const r of this.voices) { this.pieces.remove(r); disposeDeep(r); }
+    this.voices = [];
+    this.voiceKey = '';
     this.range = this.spell = null;
     this.syncGoal(null, null, '');
     this.setGhost(null, null, false);

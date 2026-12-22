@@ -244,6 +244,13 @@ export const RULES = {
   villageZone: { base: 45, hall: 75, capitol: 110 },
   /** Linnan oma rakennusalue linnan tason mukaan (taso 1, 2, 3). */
   castleZone: [70, 90, 110],
+  /**
+   * Käskyjen kulku 📯: komentajan ääni kuuluu voice metriä (käskyn kantaman tason mukaan). Merkkitulet (linna, pääkaupunki,
+   * vartiotorni) välittävät toisilleen link metriin asti, ja post metrin säteellä tulesta käsky kuuluu heti.
+   * Viestinviejä: nopeus m/s, perillä arrive metrin päässä, vie viestin pack metrin säteellä oleville joukoille.
+   * Kiinni jää, kun vihollisen joukko on catch tai komentaja bossCatch metrin päässä.
+   */
+  relay: { voice: [120, 150, 190, 240], link: 350, post: 110, speed: 6, arrive: 12, pack: 70, same: 60, catch: 14, bossCatch: 20, xp: 10, retry: 8 },
   /** Kävely: matka lasketaan vasta, kun komentaja on siirtynyt näin paljon (GPS-värinä), ja hyppyjä ei lasketa. */
   trailStep: 8, trailJump: 60,
   /**

@@ -65,6 +65,10 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   Botit käyttävät samoja sääntöjä kuin pelaaja; tyylit tasapainoinen, ryntäys, kilpikonna, liikkuva ja taikuri.
 - Into 🔥: komentajan kävely nostaa intoa, ja into kasvattaa tuloja ja taistelua. Paikallaan istuminen laskee sitä.
   Kylän 🏘️ voi perustaa vain komentaja paikan päällä, ja jokainen kylä nostaa joukkokattoa (40 + 8 / kylä, enintään 88).
+- Käskyjen kulku 📯 (`relay.ts`, valinta aloitusasetuksissa): komentajan lähellä (120–240 m kantaman tason mukaan) olevat joukot
+  kuulevat käskyn heti. Muille lähtee viestinviejä 🐎, ja ne jatkavat vanhaa käskyä, kunnes hän on perillä. Vihollinen voi kaapata
+  viestinviejän, myös komentaja kävelemällä kohdalle. Linna, pääkaupunki ja vartiotornit välittävät käskyn merkkitulilla toisilleen
+  350 metriin asti, kun komentaja on jonkin niistä lähellä. Joukkopaneeli näyttää kuuluvuusalueet sinisellä.
 - Komentajan enimmäisvauhti 👑🐢: 7 km/h (tietokonetilassa 13 km/h, napsautuskävely pysyy mukana). Jos liikut nopeammin ja väliä
   tulee 20 m, komentaja irtoaa sinusta ja kulkee omaa vauhtiaan lyhintä kuljettavaa reittiä luoksesi (katkoviiva kartalla).
   Käskyn kantama, taiat, into ja kokemus lasketaan komentajasta. Kun puhelin on taskussa, komentaja kävelee perässä samaa vauhtia.
@@ -144,7 +148,8 @@ GPS ei vaikuta otteluun, eikä ottelua tallenneta.
 
 `npm run sim` pelaa botteja keskenään satunnaisilla kartoilla ilman näyttöä ja tulostaa voittoprosentit tyyleittäin ja
 roduittain, otteluiden keston ja rakennetut rakennukset. Muuttujat: `SIM_GAMES` (oletus 30), `SIM_MODE=styles|races|fixed`,
-`SIM_STYLES=rush,turtle,mobile` (fixed), `SIM_MAX` (aikaraja sekunteina, oletus 2400).
+`SIM_STYLES=rush,turtle,mobile` (fixed), `SIM_MAX` (aikaraja sekunteina, oletus 2400), `SIM_FROM` (aloituskohta rinnakkaisia ajoja varten),
+`SIM_RELAY=0` (käskyt perille heti).
 
 `src/campaign/`: `campaignView.ts` (pelinäkymä: silmukka, kartan napautukset, ylä- ja alarivi), `viewPanels.ts` (paneelit),
 `viewKit.ts` (kuvakenapit, vihjeet, ilmoitukset), `viewMap.ts` (rakennukset, kohteet, alueet kartalla),
