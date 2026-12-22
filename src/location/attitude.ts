@@ -11,6 +11,8 @@ export interface Attitude {
   heading: number;
   /** Takakameran kallistus: −90 = kohti maata (puhelin vaakatasossa), 0 = vaakasuoraan, 90 = taivaalle. */
   pitch: number;
+  /** Ruudun yläreunan nousu: 1 = suoraan ylös, 0 = vaakatasossa tai kyljellään, −1 = ylösalaisin. */
+  up: number;
 }
 
 /** screenAngle = näytön kierto (screen.orientation.angle). */
@@ -22,7 +24,7 @@ export function attitude(alpha: number, beta: number, gamma: number, screenAngle
   const z = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
   // Ruudun yläreuna kiertyy näytön mukana. Yläreunan ja kameran vaakasuorat osat osoittavat samaan suuntaan, joten summa toimii kaikilla kallistuksilla.
   const east = x[0] * Math.sin(s) + y[0] * Math.cos(s) - z[0], north = x[1] * Math.sin(s) + y[1] * Math.cos(s) - z[1];
-  return { heading: normalizeDegrees(Math.atan2(east, north) / D2R), pitch: Math.asin(Math.max(-1, Math.min(1, -z[2]))) / D2R };
+  return { heading: normalizeDegrees(Math.atan2(east, north) / D2R), pitch: Math.asin(Math.max(-1, Math.min(1, -z[2]))) / D2R, up: -cb * sg * Math.sin(s) + sb * Math.cos(s) };
 }
 
 /**
