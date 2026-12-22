@@ -158,8 +158,13 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   takanaan olevat. Metsään näkee silmän korkeudella noin 25 m. GPS:n virhettä (6–15 m) lähempänä olevat puut ja seinät eivät peitä.
 - Kartan fantasiarakennukset piirretään täysikokoisina oikeiden talojen päälle (alle 450 m päässä). Muut talot jäävät kameran kuvaan omina itsenään.
   Rakennus katoaa, kun pelaaja on sisällä tai alle 3 m seinästä. Pelin omat rakennukset kutistuvat, jos pelaaja seisoisi muuten niiden sisällä.
-- Suunta: gyroskooppi antaa liikkeen ja kompassi pohjoisen (`YawFuser`), eranto lisätään (`attitude.ts`). Kompassi voi silti olla kymmeniä asteita väärässä,
-  joten 🧭 Kohdista näyttää talot, puut ja auringon kuvan päällä, ja kuvaa vedetään sivulle, kunnes ne osuvat. Korjaus muistetaan ja siirtyy myös kartan nuoleen.
+- Suunta (`location/orientation.ts`, `YawFuser`): kaikki liike tulee gyroskoopista. Kompassista lasketaan vain gyroskoopin ja pohjoisen ero, ja eranto lisätään.
+  Ero on arvio kaikista lähiminuuttien lukemista eri ilmansuunnissa ja asennoissa, joten yksittäinen heilahdus ei näy. Puhelimen oma magneettisuus
+  (tavallisin virhe, vaakatasossa ja pystyssä erilainen) ratkaistaan samalla pois sitä paremmin, mitä useampaan suuntaan puhelin on katsonut.
+  Äkillinen muutos ohitetaan 6 s. Kameranäkymässä korjaus liukuu hitaasti ja mieluiten pelaajan kääntyessä. Käden tärinän tasoittaa `Steady`.
+- Kompassi voi silti olla kymmeniä asteita väärässä (yläreunan 🧭 ± on arvio), joten 🧭 Kohdista näyttää talot, puut ja auringon kuvan päällä, ja kuvaa
+  vedetään sivulle, kunnes ne osuvat. Sen jälkeen suunta pysyy gyroskoopin varassa, kunnes sivu menee piiloon. Korjaus siirtyy myös kartan nuoleen ja
+  kelpaa puoli tuntia, koska kompassin virhe vaihtelee paikan mukaan. Suoraan kävely puhelin edessä tarkentaa suuntaa itsestään.
 - Rajat: GPS:n 5 m virhe siirtää 30 m päässä olevaa hahmoa noin 10° ja 200 m päässä noin 1,5°. Selain ei kerro kameran kuvakulmaa, joten se säädetään
   kohdistuksessa (Koko, oletus 65°). Puiden lajia aineisto ei kerro, joten yksittäisen puun muoto on arvio. Autoja, ihmisiä ja uusia taloja peli ei tunne.
 - Turvallisuus: kävellessä (yli 0,8 m/s) näkymä peittyy ja pyytää pysähtymään.

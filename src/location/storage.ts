@@ -29,8 +29,17 @@ function write(key: string, value: unknown): void {
 }
 
 export const Storage = {
-  loadHeadingOffset: () => read<number>(KEYS.headingOffset) ?? 0,
-  saveHeadingOffset: (v: number) => write(KEYS.headingOffset, v),
+  /**
+   * Kompassin korjaus (°). Kompassin virhe muuttuu paikan ja päivän mukaan, joten vanha korjaus vain kääntäisi suunnan vikaan:
+   * se kelpaa puoli tuntia, jotta kohdistus säilyy sivun päivityksessä. Vanhan version pelkkä luku ohitetaan.
+   */
+  loadHeadingOffset(now = Date.now()): number {
+    const v = read<{ deg: number; at: number }>(KEYS.headingOffset);
+    return v && Number.isFinite(v.deg) && now - v.at < 30 * 60_000 ? v.deg : 0;
+  },
+  saveHeadingOffset: (deg: number) => write(KEYS.headingOffset, { deg, at: Date.now() }),
+  /** Suunta on joskus kohdistettu, eli pelaaja tuntee kohdistuksen. */
+  hasAligned: () => read<unknown>(KEYS.headingOffset) !== null,
 
   /** Takakameran kuvakulma pitkällä sivulla (°). Selain ei kerro sitä, joten pelaaja säätää sen kohdistuksessa. */
   loadArFov: () => Math.min(90, Math.max(45, read<number>(KEYS.arFov) ?? 65)),
