@@ -151,7 +151,9 @@ Maasto piirretään oikeasta maanpinnasta (2 m malli) korkeuserot 1,7-kertaisina
 tulee pelin omasta maastoruudukosta. Pinta on puhelimella noin 5 m ja tietokoneella 2,5 m ruutuina, ja pienemmät muodot (ojat, kivet)
 näkyvät valaistuksessa (`normalTexture`). Puut ovat oikeita: jokainen latvusmallin huippu on puu oikealla paikallaan ja oikean korkuisena
 (`src/map/trees.ts`), mutta laji on arvottu. Rakennukset ovat rosoisia kallioita, joiden pohja on oikean
-talon muotoinen (`src/map/crag.ts`, sama muoto 2D:ssä); `special`-merkitty talo piirretään 3D:ssä talona (skenaarioiden erikoispaikkoja varten). Korkeus on arvio,
+talon muotoinen (`src/map/crag.ts`), ja osa on fantasiarakennuksia: temppeli, velhoakatemia, linnake, kauppahalli, majatalo tai noidan torni.
+Lajin ratkaisee oikean talon käyttö (kirkko, koulu, kauppa…) ja muilla arpa (`src/map/landmarks.ts`). Rakennus kootaan talon pohjan, suunnan ja koon mukaan
+(`src/map/fantasyBuildings.ts`), ja se on este kuten kalliokin. 2D-kartta käyttää samoja muotoja. Korkeus on arvio,
 jos OpenStreetMap ei tiedä sitä. Jos jokin lähde ei vastaa, käytetään arvottuja puita, yksinkertaisia kalliopylväitä tai karkeampaa pintaa.
 Puhelimella piirtotarkkuus laskee itsestään, jos kuvataajuus jää alle noin 22:n. Näin 3D näyttää juuri sen,
 minkä mukaan joukot liikkuvat. Joukkojen hahmot piirretään instansseina (kilvet muodostelman mukaan, legioonalla

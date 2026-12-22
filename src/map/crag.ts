@@ -40,7 +40,8 @@ function shatter(a: Vec2, b: Vec2, c: Vec2, max: number, out: [Vec2, Vec2, Vec2]
   shatter(a, p, r, max, out); shatter(r, q, c, max, out); shatter(p, q, r, max, out);
 }
 
-function toEdge(p: Vec2, ring: readonly Vec2[]): number {
+/** Etäisyys lähimpään reunaan. */
+export function toEdge(p: Vec2, ring: readonly Vec2[]): number {
   let best = Infinity;
   ring.forEach((a, i) => {
     const b = ring[(i + 1) % ring.length], dx = b.x - a.x, dy = b.y - a.y;
