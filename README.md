@@ -61,6 +61,9 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   Botit käyttävät samoja sääntöjä kuin pelaaja; tyylit tasapainoinen, ryntäys, kilpikonna, liikkuva ja taikuri.
 - Into 🔥: komentajan kävely nostaa intoa, ja into kasvattaa tuloja ja taistelua. Paikallaan istuminen laskee sitä.
   Kylän 🏘️ voi perustaa vain komentaja paikan päällä, ja jokainen kylä nostaa joukkokattoa (40 + 8 / kylä, enintään 88).
+- Komentajan enimmäisvauhti 👑🐢: 7 km/h (tietokonetilassa 13 km/h, napsautuskävely pysyy mukana). Jos liikut nopeammin ja väliä
+  tulee 20 m, komentaja irtoaa sinusta ja kulkee omaa vauhtiaan lyhintä kuljettavaa reittiä luoksesi (katkoviiva kartalla).
+  Käskyn kantama, taiat, into ja kokemus lasketaan komentajasta. Kun puhelin on taskussa, komentaja kävelee perässä samaa vauhtia.
 - Muodostelmat (⚔️ sotakoulu): kilpimuuri 🛡️ suojaa takana olevia nuolilta, legioona 🦅 antaa tiiviille joukolle
   +1 hyökkäys, puolustus ja panssari, kiila (sotakoulu taso 2) iskee ensin. Yksi yksikkö piirretään jopa kuutena hahmona.
 - Lisää Kingdoms of Magicista: katapultti 🪨 (piirityspaja), jättiampiainen 🐝 (pesä), ritari 🏇, legioonalainen 🦅,
