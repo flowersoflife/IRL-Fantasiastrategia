@@ -1,6 +1,6 @@
 // Pakkaa Kingdoms of Magic -pelin 3D-mallit (public/models/<nimi>.json + .jpg) tämän pelin kevyeen muotoon.
 //
-// Käyttö: node tools/pack-models.mjs <kingdoms-of-magic/public/models> [public/models]
+// Käyttö: node tools/pack-models.mjs <kingdoms-of-magic/public/models> [public/models] [vain,nämä]
 //
 // Jokaisesta mallista syntyy <nimi>.bin (geometria kolmella tarkkuudella) ja <nimi>.jpg (tekstuuri, enintään 256 px).
 // Malli käännetään niin, että se katsoo +x-suuntaan (pelin hahmojen "eteenpäin"), seisoo origossa ja on 1 korkea.
@@ -23,17 +23,19 @@ const MODELS = {
   // Useimmat Meshy-hahmot katsovat +z-suuntaan (90°); ratsumies katsoo −x (180°), ritari ja katapultti jo +x.
   spearman: 90, heavyInf: 90, legioneer: 90, archer: 90, morkoJousi: 90, cavalry: 180, knight: 0, mageBattle: 90, catapult: 0,
   earthElemental: 90, morko: 90, morkoRaskas: 90, wolf: 90, ogre: 90, rainbowRider: 90, dragon: 90, commander: 90,
+  infantry: 90, longbow: 90, paladin: 90, warcaster: 90, mageFire: 90, trebuchet: 90, fireSpirit: 90, earthGiant: 90, fireDrake: 90, dragonling: 90,
   // Kaupungintalojen ovi on +z-puolella, kuten pelin omissa rakennuksissa.
   hall1: 0, hall2: 0, hall3: 0, tree_birch: 0, tree_oak: 0, tree_pine: 0, tree_spruce: 0,
 };
 
-const [src, dst = 'public/models'] = process.argv.slice(2);
+const [src, dst = 'public/models', only] = process.argv.slice(2);
 if (!src) { console.error('käyttö: node tools/pack-models.mjs <kingdoms-of-magic/public/models> [public/models]'); process.exit(1); }
 mkdirSync(dst, { recursive: true });
 await MeshoptSimplifier.ready;
 
 let total = 0;
 for (const [name, yaw] of Object.entries(MODELS)) {
+  if (only && !only.split(',').includes(name)) continue;
   const d = JSON.parse(readFileSync(join(src, `${name}.json`), 'utf8'));
   const nv = d.pos.length / 3, a = (yaw * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3);

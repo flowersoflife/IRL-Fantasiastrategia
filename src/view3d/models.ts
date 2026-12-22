@@ -9,6 +9,7 @@ import type { FigureKind } from '../campaign/visualTypes';
 export type ModelName =
   | 'spearman' | 'heavyInf' | 'legioneer' | 'archer' | 'morkoJousi' | 'cavalry' | 'knight' | 'mageBattle' | 'catapult'
   | 'earthElemental' | 'morko' | 'morkoRaskas' | 'wolf' | 'ogre' | 'rainbowRider' | 'dragon' | 'commander'
+  | 'infantry' | 'longbow' | 'paladin' | 'warcaster' | 'mageFire' | 'trebuchet' | 'fireSpirit' | 'earthGiant' | 'fireDrake' | 'dragonling'
   | 'hall1' | 'hall2' | 'hall3' | 'tree_birch' | 'tree_oak' | 'tree_pine' | 'tree_spruce';
 
 export interface Model {
@@ -28,6 +29,16 @@ export const UNIT_MODEL: Partial<Record<FigureKind, { name: ModelName; h: number
   mage: { name: 'mageBattle', h: 1.9 },
   catapult: { name: 'catapult', h: 2.4 },
   elemental: { name: 'earthElemental', h: 1.6 },
+  infantry: { name: 'infantry', h: 1.8 },
+  longbow: { name: 'longbow', h: 1.85 },
+  paladin: { name: 'paladin', h: 2.4 },
+  warcaster: { name: 'warcaster', h: 1.9 },
+  pyro: { name: 'mageFire', h: 1.9 },
+  trebuchet: { name: 'trebuchet', h: 2.8 },
+  spirit: { name: 'fireSpirit', h: 1.6 },
+  giant: { name: 'earthGiant', h: 1.8 },
+  drake: { name: 'fireDrake', h: 0.85 },
+  dragonling: { name: 'dragonling', h: 0.9 },
   goblin: { name: 'morko', h: 1.7 },
   orc: { name: 'morkoRaskas', h: 1.9 },
   wolf: { name: 'wolf', h: 1.5 },

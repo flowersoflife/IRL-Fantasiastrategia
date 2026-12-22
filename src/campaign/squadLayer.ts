@@ -155,6 +155,16 @@ export const LOOKS: Record<FigureKind, Look> = {
   catapult: { cap: 3, spacing: 2.3, size: 1, lift: 0, shield: 0, stride: 2 },
   wasp: { cap: 10, spacing: 1.05, size: 1, lift: 1.25, shield: 0, stride: 1 },
   elemental: { cap: 3, spacing: 1.9, size: 1.6, lift: 0, shield: 0, stride: 2.2 },
+  infantry: { cap: 12, spacing: 0.95, size: 0.94, lift: 0, shield: 1, stride: 1.4 },
+  longbow: { cap: 12, spacing: 1, size: 1.04, lift: 0, shield: 0, stride: 1.4 },
+  paladin: { cap: 8, spacing: 1.6, size: 1.12, lift: 0, shield: 0, stride: 3 },
+  warcaster: { cap: 6, spacing: 1.2, size: 1.1, lift: 0, shield: 0, stride: 1.3 },
+  pyro: { cap: 6, spacing: 1.3, size: 1.2, lift: 0, shield: 0, stride: 1.3 },
+  trebuchet: { cap: 3, spacing: 2.6, size: 1.3, lift: 0, shield: 0, stride: 2 },
+  spirit: { cap: 10, spacing: 1, size: 0.95, lift: 0, shield: 0, stride: 1.3 },
+  giant: { cap: 1, spacing: 2.4, size: 2.7, lift: 0, shield: 0, stride: 3 },
+  drake: { cap: 1, spacing: 2.6, size: 1.35, lift: 2, shield: 0, stride: 3 },
+  dragonling: { cap: 4, spacing: 1.9, size: 0.62, lift: 2.2, shield: 0, stride: 2 },
   goblin: { cap: 14, spacing: 0.85, size: 0.74, lift: 0, shield: 0, stride: 1 },
   orc: { cap: 12, spacing: 1.05, size: 0.98, lift: 0, shield: 0, stride: 1.5 },
   wolf: { cap: 8, spacing: 1.35, size: 1, lift: 0, shield: 0, stride: 2.5 },
@@ -253,10 +263,12 @@ const TEAM_PASS = new Uint8Array(NP);
 TEAM_PASS[TEAMD] = 1; TEAM_PASS[TEAM] = 2; TEAM_PASS[TEAM2] = 3;
 
 const KIND_LIST: FigureKind[] = ['spear', 'sword', 'legion', 'archer', 'rider', 'knight', 'mage', 'catapult', 'wasp',
-  'elemental', 'goblin', 'orc', 'wolf', 'ogre', 'rainbow', 'dragon', 'commander'];
+  'elemental', 'goblin', 'orc', 'wolf', 'ogre', 'rainbow', 'dragon', 'commander',
+  'infantry', 'longbow', 'paladin', 'warcaster', 'pyro', 'trebuchet', 'spirit', 'giant', 'drake', 'dragonling'];
 const KIND_CODE = Object.fromEntries(KIND_LIST.map((k, i) => [k, i])) as Record<FigureKind, number>;
 const K_SPEAR = 0, K_SWORD = 1, K_LEGION = 2, K_ARCHER = 3, K_RIDER = 4, K_KNIGHT = 5, K_MAGE = 6, K_CATAPULT = 7, K_WASP = 8,
-  K_ELEMENTAL = 9, K_GOBLIN = 10, K_ORC = 11, K_WOLF = 12, K_OGRE = 13, K_RAINBOW = 14, K_DRAGON = 15, K_COMMANDER = 16;
+  K_ELEMENTAL = 9, K_GOBLIN = 10, K_ORC = 11, K_WOLF = 12, K_OGRE = 13, K_RAINBOW = 14, K_DRAGON = 15, K_COMMANDER = 16,
+  K_INFANTRY = 17, K_LONGBOW = 18, K_PALADIN = 19, K_WARCASTER = 20, K_PYRO = 21, K_TREBUCHET = 22, K_SPIRIT = 23, K_GIANT = 24, K_DRAKE = 25, K_DRAGONLING = 26;
 const LOOK_BY_CODE = KIND_LIST.map((k) => LOOKS[k]);
 
 // Piirrettävän hahmon tila (ladataan puskureista ennen jokaista hahmoa).
@@ -630,6 +642,31 @@ function elemental(p: number) {
   } else if (p === TEAM2) quad(x, y - 0.76 * s, x + 0.07 * s, y - 0.66 * s, x, y - 0.56 * s, x - 0.07 * s, y - 0.66 * s);
 }
 
+/** Paladiini: ritari kultaisin kypärin ja olkapäin. */
+function paladin(p: number) {
+  rider(p, true);
+  if (p === GOLD) { circ(X - D * 0.03 * S, Y - 1.12 * S, 0.1 * S); ell(X, Y - 0.84 * S, 0.15 * S, 0.05 * S); }
+}
+/** Tulivelho: velho, jonka ympärillä liekehtii. */
+function pyro(p: number) {
+  mage(p);
+  if (p === EMBER) for (let i = 0; i < 3; i++) {
+    const a = AN * TAU + i * 2.1, x = X + Math.cos(a) * 0.32 * S, y = Y - (0.55 + 0.1 * i) * S;
+    tri(x - 0.06 * S, y, x + 0.06 * S, y, x, y - 0.2 * S);
+  }
+}
+/** Tulihenki: liekki, jolla on kasvot. */
+function spirit(p: number) {
+  const x = X, y = Y - 0.08 * S, s = S, w = Math.sin(AN * TAU) * 0.06 * s;
+  if (p === SHADOW) return ell(x, GY, 0.22 * s, 0.07 * s);
+  if (p === EMBER) {
+    ell(x, y - 0.3 * s, 0.25 * s, 0.28 * s);
+    tri(x - 0.24 * s, y - 0.36 * s, x + 0.1 * s, y - 0.42 * s, x - 0.08 * s + w, y - 0.95 * s);
+    tri(x - 0.06 * s, y - 0.4 * s, x + 0.24 * s, y - 0.34 * s, x + 0.12 * s - w, y - 0.78 * s);
+  } else if (p === GOLD) { ell(x, y - 0.26 * s, 0.14 * s, 0.17 * s); tri(x - 0.1 * s, y - 0.34 * s, x + 0.1 * s, y - 0.34 * s, x + w, y - 0.64 * s); }
+  else if (p === BLACK) { circ(x + D * 0.05 * s - 0.05 * s, y - 0.32 * s, 0.028 * s); circ(x + D * 0.05 * s + 0.05 * s, y - 0.32 * s, 0.028 * s); }
+}
+
 function emit(k: number, p: number) {
   switch (k) {
     case K_SPEAR: return soldier(p, 0, false);
@@ -649,6 +686,15 @@ function emit(k: number, p: number) {
     case K_RAINBOW: return rainbow(p);
     case K_DRAGON: return dragon(p);
     case K_COMMANDER: return commander(p);
+    case K_INFANTRY: return soldier(p, 1, false);
+    case K_LONGBOW: return archer(p);
+    case K_PALADIN: return paladin(p);
+    case K_WARCASTER: return mage(p);
+    case K_PYRO: return pyro(p);
+    case K_TREBUCHET: return catapult(p);
+    case K_SPIRIT: return spirit(p);
+    case K_GIANT: return elemental(p);
+    case K_DRAKE: case K_DRAGONLING: return dragon(p);
   }
 }
 
@@ -706,11 +752,18 @@ AN_RATE[K_COMMANDER] = 0.5; AN_STEPS[K_COMMANDER] = 6;
 AN_RATE[K_MAGE] = 0.5; AN_STEPS[K_MAGE] = 4;
 AN_RATE[K_CATAPULT] = 1 / 2.6; AN_STEPS[K_CATAPULT] = 16;
 AN_STEPS[K_WASP] = 2;
+AN_RATE[K_WARCASTER] = 0.5; AN_STEPS[K_WARCASTER] = 4;
+AN_RATE[K_PYRO] = 0.5; AN_STEPS[K_PYRO] = 6;
+AN_RATE[K_TREBUCHET] = 1 / 2.6; AN_STEPS[K_TREBUCHET] = 16;
+AN_RATE[K_SPIRIT] = 0.9; AN_STEPS[K_SPIRIT] = 6;
+AN_RATE[K_DRAKE] = 0.6; AN_STEPS[K_DRAKE] = 8;
+AN_RATE[K_DRAGONLING] = 1; AN_STEPS[K_DRAGONLING] = 8;
 /** Valmiin kuvan rajat hahmon korkeuksina jalkapisteestä (lentäjillä rungosta): puolileveys, ylös, alas. */
 const BOUNDS: number[][] = [
   [1.05, 1.5, 0.15], [0.75, 1.3, 0.15], [0.7, 1.3, 0.15], [0.75, 1.25, 0.15], [1.35, 1.95, 0.15], [1.45, 1.95, 0.15],
   [0.6, 1.45, 0.15], [1.15, 1.7, 0.25], [0.65, 0.45, 0.3], [0.6, 1.15, 0.15], [0.9, 1.2, 0.15], [0.85, 1.2, 0.15],
   [0.85, 1.05, 0.15], [0.95, 1.3, 0.15], [1.05, 0.95, 0.35], [1.65, 1.25, 0.4], [1.0, 2.1, 0.15],
+  [0.75, 1.3, 0.15], [0.75, 1.25, 0.15], [1.45, 1.95, 0.15], [0.6, 1.45, 0.15], [0.6, 1.45, 0.15], [1.15, 1.7, 0.25], [0.45, 1.15, 0.15], [0.6, 1.15, 0.15], [1.65, 1.25, 0.4], [1.65, 1.25, 0.4],
 ];
 const SHIELD_BOUNDS = [0.4, 1.3, 0.05];
 /** Tätä suuremmat hahmot (px) piirretään suoraan poluilla; pienemmät valmiista kuvista. */

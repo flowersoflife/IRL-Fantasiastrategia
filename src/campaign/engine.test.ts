@@ -105,17 +105,24 @@ test('talous: metsä ja vuoret antavat hakkuja, pellot ja vesi ruokaa', () => {
   assert.ok(g.gathering(0).hammers > before);
 });
 
-test('rakennukset tuottavat valittua joukkoa, kasarmin taso 2 avaa legioonalaiset, koulutus odottaa ruokaa', () => {
+test('rakennukset tuottavat valittua joukkoa, kasarmin taso 2 avaa miekkamiehet ja taso 3 legioonalaiset, koulutus odottaa ruokaa', () => {
   const g = start();
   found(g);
   rich(g);
   assert.equal(g.build(0, 'barracks', { x: 40, y: 0 }), null);
   run(g, 13);
   const b = g.s.buildings.find((x) => x.type === 'barracks')!;
-  assert.deepEqual(g.makes(b), ['spear', 'sword']);
+  assert.deepEqual(g.makes(b), ['infantry', 'spear']);
   assert.match(g.whyNotUpgradeBuilding(0, b) ?? '', /🔒🏰2/);
   assert.equal(g.castleUp(0), null);
   assert.equal(g.upgradeBuilding(0, b), null);
+  assert.ok(g.makes(b).includes('sword'));
+  assert.equal(g.setMake(0, b, 'legion'), '🔒');
+  assert.match(g.whyNotUpgradeBuilding(0, b) ?? '', /🔒🏰3/);
+  assert.equal(g.castleUp(0), null);
+  assert.equal(g.upgradeBuilding(0, b), null);
+  assert.equal(b.lvl, 3);
+  assert.equal(g.whyNotUpgradeBuilding(0, b), '✅');
   assert.equal(g.setMake(0, b, 'legion'), null);
   g.f(0).food = 0;
   run(g, 30, () => { g.f(0).food = 0; });
@@ -196,7 +203,7 @@ test('muodostelmat: sotakoulu avaa, kilpimuuri suojaa nuolilta, legioona vahvist
     let lost = 0;
     for (let k = 0; k < 40; k++) {
       const t = Object.assign(h.spawn('spear', 0, { x: 0, y: -60 }), { x: 0, y: -60 });
-      const a = Object.assign(h.spawn('archer', 1, { x: 0, y: -100 }), { x: 0, y: -100 });
+      const a = Object.assign(h.spawn('archer', 1, { x: 0, y: -95 }), { x: 0, y: -95 });
       run(h, 3);
       lost += maxHp('spear') - Math.max(0, t.hp);
       t.hp = 0; a.hp = 0; run(h, 0.25);
@@ -232,6 +239,35 @@ test('taiat: mana, lataus, kantama, taso ja kutsupiiri', () => {
   assert.match(g.whyNotCast(0, 'summon') ?? '', /🔒🗿/);
   assert.equal(g.cast(0, 'heal'), null);
   assert.equal(g.cast(0, 'chainLightning', { x: 40, y: 0 }), null);
+});
+
+test('kutsupiirin tasot avaavat vahvemmat kutsut, eivätkä kutsut vie joukkokattoa', () => {
+  const g = start();
+  found(g);
+  rich(g);
+  g.f(0).xp = 1000;
+  assert.equal(g.build(0, 'circle', { x: 40, y: 0 }), null);
+  run(g, 19);
+  const b = g.s.buildings.find((x) => x.type === 'circle')!;
+  rich(g);
+  assert.equal(g.cast(0, 'spirit'), null);
+  assert.deepEqual(g.army(0).map((u) => u.type), ['spirit', 'spirit']);
+  assert.equal(g.troops(0), 0);
+  assert.equal(g.whyNotCast(0, 'summon'), '🔒🗿2');
+  assert.equal(g.whyNotCast(0, 'giant'), '🔒🗿3');
+  for (const id of ['summon', 'giant'] as const) {
+    rich(g);
+    assert.equal(g.castleUp(0), null);
+    assert.equal(g.upgradeBuilding(0, b), null);
+    rich(g);
+    assert.equal(g.cast(0, id), null);
+  }
+  rich(g);
+  assert.equal(g.cast(0, 'drake'), null);
+  assert.ok(g.army(0).some((u) => u.type === 'giant') && g.army(0).some((u) => u.type === 'drake'));
+  g.s.time += 200;
+  run(g, 0.5);
+  assert.equal(g.army(0).length, 0, 'kutsutut katoavat ajan loputtua');
 });
 
 test('kohteen valtaus tuottaa, aarteen noutaa komentaja, vartijat puolustavat', () => {
@@ -730,4 +766,35 @@ test('hevonen: laidun kartalla antaa hevosen eikä sitä voi vallata', () => {
   run(g, 12);
   assert.ok(g.f(0).horse);
   assert.equal(sites[0].owner, -1);
+});
+
+test('pikamarssi: pitkä matka taittuu nopeammin, taistelun jälkeen ja muodostelmassa ei', () => {
+  const walked = (prepare: (g: Game) => void) => {
+    const g = start(new Uint8Array(10000), undefined, 1000);
+    found(g);
+    const u = g.spawn('sword', 0, { x: 0, y: 20 }), x = u.x, y = u.y;
+    prepare(g);
+    g.command(0, { type: 'move', x: 0, y: 350 }, 'inf');
+    run(g, 10, () => { if (u.ft !== undefined) u.ft = g.s.time; });
+    return Math.hypot(u.x - x, u.y - y);
+  };
+  const free = walked(() => {}), fought = walked((g) => { g.s.units[g.s.units.length - 1].ft = g.s.time; });
+  assert.ok(Math.abs(free / fought - RULES.march.mult) < 0.15, `${free} / ${fought}`);
+  const wall = walked((g) => { g.f(0).formation.inf = 'shieldwall'; });
+  assert.ok(wall < fought, `kilpimuuri ${wall} hitaampi kuin ${fought}`);
+});
+
+test('hyökkäys: valittua vastustajaa vastaan mennään linnalle, muuten lähimmälle rakennukselle', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  const c = g.castleOf(1)!, side = { x: -c.y / 3, y: c.x / 3 };
+  rich(g, 1);
+  g.s.buildings.push({ ...c, id: g.s.nextId++, type: 'farm', x: side.x, y: side.y, hp: 1e6 });
+  const u = g.spawn('sword', 0, { x: 0, y: 0 });
+  const closer = (to: { x: number; y: number }) => { const d = Math.hypot(u.x - to.x, u.y - to.y); run(g, 12); return d - Math.hypot(u.x - to.x, u.y - to.y); };
+  g.command(0, { type: 'attack', fid: 1 }, 'inf');
+  assert.ok(closer(c) > 20, 'kohti linnaa');
+  Object.assign(u, { x: 0, y: 0 });
+  g.command(0, { type: 'attack' }, 'inf');
+  assert.ok(closer(side) > 20, 'kohti lähintä rakennusta');
 });

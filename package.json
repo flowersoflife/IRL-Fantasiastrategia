@@ -9,7 +9,8 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "sim": "SIM=1 vitest run src/campaign/sim.run.test.ts --silent=false"
+    "sim": "SIM=1 vitest run src/campaign/sim.run.test.ts --silent=false",
+    "sim:arena": "SIM_ARENA=${SIM_ARENA:-1} vitest run src/campaign/arena.run.test.ts --silent=false"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.23",

@@ -76,15 +76,17 @@ type Body = 'foot' | 'horse' | 'siege' | 'fly';
 const BODY: Record<FigureKind, Body> = {
   spear: 'foot', sword: 'foot', legion: 'foot', archer: 'foot', mage: 'foot', elemental: 'foot', goblin: 'foot', orc: 'foot',
   ogre: 'foot', commander: 'foot', rider: 'horse', knight: 'horse', wolf: 'horse', rainbow: 'horse', catapult: 'siege', wasp: 'fly', dragon: 'fly',
+  infantry: 'foot', longbow: 'foot', paladin: 'horse', warcaster: 'foot', pyro: 'foot', trebuchet: 'siege', spirit: 'foot', giant: 'foot', drake: 'fly', dragonling: 'fly',
 };
 /** Hahmon neutraalien osien (iho, hevonen, ase) sävy. */
 const TINT: Partial<Record<FigureKind, string>> = {
   elemental: '#a39885', ogre: '#86a35e', orc: '#9dbb72', goblin: '#a9c873', wolf: '#8a837c', rainbow: '#f0c8ff', dragon: '#c0392b', knight: '#d3d6db',
+  paladin: '#f3e2a8', pyro: '#ff9a5a', spirit: '#ff8a3c', giant: '#a39885', drake: '#e0552b', dragonling: '#d8743a',
 };
 /** Lentäjien korkeus maasta (m). */
-const FLY_HEIGHT: Partial<Record<FigureKind, number>> = { wasp: 10, rainbow: 14, dragon: 26 };
+const FLY_HEIGHT: Partial<Record<FigureKind, number>> = { wasp: 10, rainbow: 14, dragon: 26, drake: 22, dragonling: 12 };
 /** Lisäkoko hahmon perusmuodon päälle. */
-const EXTRA: Partial<Record<FigureKind, number>> = { dragon: 6, wasp: 1.2, wolf: 0.85 };
+const EXTRA: Partial<Record<FigureKind, number>> = { dragon: 6, drake: 4.5, dragonling: 2.6, wasp: 1.2, wolf: 0.85 };
 
 interface SquadState {
   sp: SquadSprite;
@@ -725,7 +727,7 @@ export class World3D {
           part.add(m.compose(pos, q, scl.setScalar(size * um.h)), team);
           if (lift) {
             pos.set(x, ground + 0.15, -y);
-            this.parts.shade.add(m.compose(pos, q, scl.setScalar(size * (kind === 'dragon' ? 1.2 : 0.9))), white);
+            this.parts.shade.add(m.compose(pos, q, scl.setScalar(size * (kind === 'dragon' || kind === 'drake' ? 1.2 : 0.9))), white);
           } else {
             pos.y = ground + 0.12;
             this.parts.disc.add(m.compose(pos, q, scl.setScalar(size * (body === 'foot' ? 1 : 1.6))), team);
@@ -746,7 +748,7 @@ export class World3D {
           this.parts.flyB.add(m, tint);
           this.parts.flyA.add(m, team);
           pos.set(x, ground + 0.15, -y);
-          scl.setScalar(size * (kind === 'dragon' ? 1.2 : 0.9));
+          scl.setScalar(size * (kind === 'dragon' || kind === 'drake' ? 1.2 : 0.9));
           this.parts.shade.add(m.compose(pos, q, scl), white);
         }
       }

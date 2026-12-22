@@ -17,6 +17,7 @@ const EMOJI: Record<string, IconName> = {
   '🏰': 'castle', '🏘️': 'village', '🪵': 'lumber', '🏛️': 'hall', '🏯': 'capitol', '🔭': 'tower', '⚒️': 'smithy', '🎖️': 'warschool', '🐴': 'horse', '🏪': 'market',
   '⛩️': 'temple', '🛒': 'market', '🏴': 'keep', '🎓': 'university', '🍺': 'inn',
   '🔱': 'spear', '🗡️': 'sword', '🦅': 'eagle', '🏹': 'archer', '🐎': 'horse', '🏇': 'knight', '🧙': 'mage', '🪨': 'catapult', '🐝': 'wasp', '🗿': 'elemental',
+  '🪓': 'infantry', '🪶': 'longbow', '⚜️': 'paladin', '🔯': 'warcaster', '🧨': 'pyro', '🛞': 'trebuchet', '🕯️': 'spirit', '🗻': 'giant', '🐲': 'drake', '🦎': 'dragonling',
   '👹': 'orc', '🐺': 'wolf', '🐗': 'wolf', '🧝': 'scout', '🦌': 'elfRider', '🧌': 'ogre', '🌈': 'rainbow', '🐉': 'dragon',
   '🤴': 'king', '👺': 'orcLord', '🧝‍♀️': 'elfQueen', '🚶': 'walker', '🧱': 'shieldwall', '🔺': 'wedge',
 };

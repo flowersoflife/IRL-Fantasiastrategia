@@ -25,6 +25,7 @@ KOM = {
     'spear': 'spearman', 'sword': 'heavyInf', 'legion': 'legioneer', 'archer': 'archer', 'rider': 'cavalry', 'knight': 'knight',
     'mage': 'mageBattle', 'catapult': 'catapult', 'trebuchet': 'trebuchet', 'elemental': 'earthElemental', 'goblin': 'morko',
     'orc': 'morkoRaskas', 'orcArcher': 'morkoJousi', 'wolf': 'wolf', 'ogre': 'ogre', 'rainbow': 'rainbowRider', 'dragon': 'dragon',
+    'longbow': 'longbow', 'paladin': 'paladin', 'warcaster': 'warcaster', 'pyro': 'mageFire', 'spirit': 'fireSpirit', 'giant': 'earthGiant', 'drake': 'fireDrake', 'dragonling': 'dragonling',
     'infantry': 'infantry', 'scout': 'scout', 'elfRider': 'horseLongbow', 'horse': 'horse', 'walker': 'settler',
 }
 # Johtajien kasvokuvat: lähdekuva ja rajaus (x, y, sivu) 256 pikselin kuvassa.
