@@ -6,6 +6,8 @@ export interface LocationSample {
   accuracy: number;
   /** Aikaleima sekunteina. */
   time: number;
+  /** Laitteen mittaama vauhti (m/s), tai null, jos laite ei kerro sitä. */
+  speed?: number | null;
 }
 
 /** Sijainnin lähde: oikea GPS tai simulaatio. Muu peli käyttää vain tätä rajapintaa. */

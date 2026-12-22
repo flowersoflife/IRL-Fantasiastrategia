@@ -5,6 +5,7 @@ import { bearingDegrees, distanceMeters } from './core/geo';
 import { Player } from './game/player';
 import { TowerRules } from './game/rules';
 import { TEAM_NAMES, type Tower } from './game/tower';
+import { declination } from './location/attitude';
 import { DeviceHeadingProvider } from './location/deviceHeading';
 import { DeviceLocationProvider } from './location/deviceLocation';
 import { SimulatedProvider } from './location/simulated';
@@ -260,7 +261,15 @@ towersRepo.subscribe(keys.roomId, (list) => {
   mapView.setTowers(list, player.id);
 });
 
-loc.onChange(() => maybeAutoArea());
+loc.onChange((s) => {
+  maybeAutoArea();
+  if (heading instanceof DeviceHeadingProvider) heading.declination = declination(s.coord);
+});
+// Komentajan näkymän 📷 kohdistus korjaa myös kartan suuntanuolen.
+if (campaign) {
+  campaign.onHeadingOffset = (d) => { heading.calibrationOffset = d; };
+  campaign.onSensors = () => { if (!simulated) heading.start(); refreshMenu(); };
+}
 
 let gotSharedArea = false;
 sync.onArea(
@@ -321,7 +330,7 @@ if (sim && !bots) {
     // Sulava liike: komentaja ja nuoli päivittyvät joka kuvassa.
     const smooth = () => {
       const cur = loc.current;
-      if (cur) { mapView.setPlayer(cur.coord, heading.heading, cur.accuracy); campaign.update(cur.coord, cur.accuracy); }
+      if (cur) { mapView.setPlayer(cur.coord, heading.heading, cur.accuracy); campaign.update(cur.coord, cur.accuracy, null, cur.time); }
       requestAnimationFrame(smooth);
     };
     requestAnimationFrame(smooth);
@@ -357,7 +366,7 @@ setInterval(() => {
   const cur = loc.current;
   // Bottiottelussa oma sijainti ei näy eikä kamera seuraa pelaajaa.
   if (cur && !bots) mapView.setPlayer(cur.coord, heading.available ? heading.heading : null, cur.accuracy);
-  campaign?.update(loc.hasFix && cur ? cur.coord : null, cur?.accuracy ?? Infinity);
+  campaign?.update(loc.hasFix && cur ? cur.coord : null, cur?.accuracy ?? Infinity, cur?.speed ?? null, cur?.time ?? 0);
   const others = sync.otherPlayers();
   mapView.setOtherPlayers(others);
 

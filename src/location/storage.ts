@@ -3,6 +3,7 @@ import { AREA_SHAPES, GameArea, type AreaShape } from '../core/gameArea';
 /** Laitteelle tallennettavat asetukset (localStorage). */
 const KEYS = {
   headingOffset: 'tornipeli.headingOffset',
+  arFov: 'tornipeli.arFov',
   area: 'tornipeli.area',
   player: 'tornipeli.player',
   sim: 'tornipeli.sim',
@@ -30,6 +31,10 @@ function write(key: string, value: unknown): void {
 export const Storage = {
   loadHeadingOffset: () => read<number>(KEYS.headingOffset) ?? 0,
   saveHeadingOffset: (v: number) => write(KEYS.headingOffset, v),
+
+  /** Takakameran kuvakulma pitkällä sivulla (°). Selain ei kerro sitä, joten pelaaja säätää sen kohdistuksessa. */
+  loadArFov: () => Math.min(90, Math.max(45, read<number>(KEYS.arFov) ?? 65)),
+  saveArFov: (v: number) => write(KEYS.arFov, v),
 
   /** Pelialue tallennetaan pelikohtaisesti (palvelimen kopio, jotta kartta näkyy heti avattaessa). */
   loadArea(game: string): GameArea | null {
