@@ -61,8 +61,11 @@ export class MapView {
     this.areaLayer.clearLayers();
     const world: L.LatLngTuple[] = [[-85, -180], [-85, 180], [85, 180], [85, -180]];
     const hole = area.outline().map(ll);
-    L.polygon([world, hole], { stroke: false, fillColor: '#000', fillOpacity: 0.4, interactive: false }).addTo(this.areaLayer);
-    L.polygon(hole, { color: '#19f2ff', weight: 3, fill: false, interactive: false }).addTo(this.areaLayer);
+    // Tuntemattomat maat himmeinä ja alueen reunalla kultainen kehys kuin vanhassa kartassa.
+    L.polygon([world, hole], { stroke: false, fillColor: '#2a1809', fillOpacity: 0.58, interactive: false }).addTo(this.areaLayer);
+    for (const [color, weight, dashArray] of [['#2e1c12', 11], ['#d9a94e', 7], ['#7a4a1c', 5, '2 14'], ['#fff0bd', 1.5]] as [string, number, string?][]) {
+      L.polygon(hole, { color, weight, dashArray, lineCap: 'butt', lineJoin: 'miter', fill: false, interactive: false }).addTo(this.areaLayer);
+    }
   }
 
   fitArea(area: GameArea): void {
@@ -74,9 +77,11 @@ export class MapView {
     if (!this.playerMarker) {
       const icon = L.divIcon({
         className: 'player-icon',
-        html: '<div class="player-arrow"><svg viewBox="-12 -12 24 24" width="36" height="36"><path d="M0,-10 L7,8 L0,4 L-7,8 Z" fill="#ffd91a" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/></svg></div>',
-        iconSize: [36, 36],
-        iconAnchor: [18, 18],
+        html: `<div class="player-arrow"><svg viewBox="-30 -30 60 60" width="60" height="60" fill="none" stroke-linejoin="round">
+          <circle r="17.5" stroke="#2e1c12" stroke-width="5.5"/><circle r="17.5" stroke="#f0bf4c" stroke-width="3"/><circle r="17.5" stroke="#fff3c4" stroke-width="1" stroke-dasharray="3 6.2"/>
+          <path class="tip" d="M0,-29 L8,-15.5 L0,-19 L-8,-15.5 Z" fill="#ffd34d" stroke="#2e1c12" stroke-width="2"/></svg></div>`,
+        iconSize: [60, 60],
+        iconAnchor: [30, 30],
       });
       this.accuracyCircle = L.circle(ll(pos), { radius: accuracy, color: '#4d99ff', weight: 1, fillOpacity: 0.15, interactive: false }).addTo(this.map);
       this.playerMarker = L.marker(ll(pos), { icon, interactive: false, zIndexOffset: 1000 }).addTo(this.map);

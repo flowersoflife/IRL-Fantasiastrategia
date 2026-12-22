@@ -39,8 +39,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .dpad .tl { left: 0; top: 0; } .dpad .tr { left: 106px; top: 0; }
 
 .player-icon { background: none; border: 0; }
-.player-arrow { width: 36px; height: 36px; transition: transform .15s linear; }
-.player-arrow.no-heading svg path { fill: #bbb; }
+.player-arrow { width: 60px; height: 60px; transition: transform .15s linear; }
+.player-arrow.no-heading svg .tip { display: none; }
 .leaflet-control-attribution { font-size: 10px; }
 
 .net { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 10px; z-index: 1000;
@@ -53,16 +53,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 #map.style-parchment .leaflet-tile-pane { filter: sepia(0.55) saturate(0.85) hue-rotate(-12deg) contrast(1.05) brightness(1.02); }
 #map.style-relief .leaflet-tile-pane { filter: sepia(0.35) saturate(1.1) hue-rotate(-8deg) contrast(1.08); }
 #map.style-oldmap .leaflet-tile-pane { filter: sepia(0.9) saturate(0.6) contrast(1.1) brightness(0.97); }
-#map.style-drawn, #map.style-parchment, #map.style-relief, #map.style-oldmap { background: #e8d9b0; }
+#map.style-drawn, #map.style-parchment, #map.style-relief, #map.style-oldmap { background: #d9cb95; }
 #map.style-drawn::after, #map.style-parchment::after, #map.style-relief::after, #map.style-oldmap::after {
   content: ''; position: absolute; inset: 0; z-index: 450; pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(70,40,10,.38) 100%);
-  mix-blend-mode: multiply;
+  background: radial-gradient(ellipse at center, rgba(40,20,6,0) 58%, rgba(40,20,6,.42) 100%);
 }
 
 /* ===================== Strategiapeli (campaignView): symbolit ensin ===================== */
 .terrain { image-rendering: pixelated; pointer-events: none; }
-.cv-root, .lib { --ink: #ffe9b8; --panel: rgba(35, 24, 14, .94); --edge: #b98a3c; --mute: #d9c69c; --miss: #ff7b6b; }
+.cv-root, .lib { --ink: #ffe9b8; --panel: rgba(43, 27, 15, .95); --edge: #b98a3c; --mute: #d9c69c; --miss: #ff7b6b; }
 .solo .toast { z-index: 3; top: calc(env(safe-area-inset-top, 0px) + 96px); width: max-content; max-width: 86%; box-sizing: border-box; font-size: 15px; pointer-events: none; }
 .solo .status { top: calc(env(safe-area-inset-top, 0px) + 78px); font-size: 13px; padding: 6px 12px; }
 .cv-root button { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; font-family: inherit; }
@@ -72,7 +71,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
   display: flex; flex-direction: column; gap: 3px; pointer-events: none; }
 .cv-top-row { display: flex; gap: 3px; justify-content: center; align-items: stretch; }
 .cv-chip { pointer-events: auto; display: flex; align-items: baseline; gap: 2px; padding: 3px 7px; border-radius: 10px; background: var(--panel);
-  border: 1px solid rgba(185, 138, 60, .7); color: var(--ink); font-size: 14px; line-height: 20px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  border: 1px solid #c1903f; color: var(--ink); font-size: 14px; line-height: 20px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .cv-top-row:first-child .cv-chip { flex: 1; min-width: 0; justify-content: center; }
 .cv-chip .i { font-size: 14px; }
 .cv-chip b { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -112,8 +111,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 /* Alarivi */
 .solo .bar { gap: 6px; padding: 0 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); }
 .bar .slot, .cv-bar-slot { display: flex; gap: 6px; justify-content: center; align-items: center; }
-.btn.cv-act { width: 52px; font-size: 24px; padding: 0; position: relative; background: rgba(35, 24, 14, .9); border: 1px solid rgba(185, 138, 60, .6); }
-.btn.cv-act.on { background: #b98a3c; box-shadow: 0 0 0 2px #ffe9b8 inset; }
+.solo .btn { color: #ffe9b8; background: linear-gradient(#54371f, #2b1a0e); border: 2px solid #c1903f; box-shadow: 0 0 0 1px #1d1008, inset 0 1px 0 rgba(255, 226, 150, .35), 0 3px 8px rgba(0,0,0,.45); }
+.solo .btn:active { transform: translateY(1px); filter: brightness(1.15); }
+.solo .dpad-btn { color: #ffe9b8; background: rgba(48, 30, 16, .85); border: 1px solid #a87a35; }
+.btn.cv-act { width: 52px; font-size: 24px; padding: 0; position: relative; }
+.solo .btn.cv-act.on { background: linear-gradient(#e2b45a, #a8742a); box-shadow: 0 0 0 2px #ffe9b8 inset; }
 .btn.cv-act.dot::after { content: ''; position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: #c77dff; box-shadow: 0 0 6px #c77dff; }
 .btn.cv-act[data-k="a:army"]::before { content: attr(data-n); position: absolute; bottom: 3px; right: 4px; font-size: 11px; font-weight: 700; color: var(--ink); }
 .btn.cv-act[data-k="a:army"][data-n="0"]::before { content: none; }
@@ -195,33 +197,38 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-table td.who { font-size: 18px; box-shadow: inset 3px 0 0 var(--c); }
 .cv-table tr.me td { background: rgba(185, 138, 60, .2); }
 
-/* Kartan rakennukset ja kohteet */
+/* Kartan rakennukset ja kohteet: kuvitus (buildingArt.ts) taustakuvana, pieni merkki kertoo tuotannon.
+   --bz = koko zoomin mukaan. Kaukaa (cv-far) näkyy pelkkä merkki, linnat ja kylät jäävät kuviksi. */
 .cvb, .cvs { background: none; border: 0; }
-.cvb-in { position: relative; width: 100%; height: 100%; box-sizing: border-box; display: grid; place-items: center; border-radius: 10px;
-  border: 3px solid var(--c); background: color-mix(in srgb, var(--c) 30%, #f6e7c1); box-shadow: 0 2px 6px rgba(0,0,0,.5); }
-.cvb.castle .cvb-in { border-radius: 14px; border-width: 4px; box-shadow: 0 0 0 2px rgba(255,255,255,.7), 0 3px 10px rgba(0,0,0,.55); }
-.cvb-in span { font-size: 21px; line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,.4)); }
-.cvb.castle .cvb-in span { font-size: 28px; }
-.cvb-in.wip { border-style: dashed; background: rgba(246, 231, 193, .55); }
-.cvb-in.wip span { opacity: .55; }
-.cvb-in.wip::after { content: '🚧'; position: absolute; left: -7px; top: -9px; font-size: 13px; }
-.cvb-in i { position: absolute; bottom: -8px; left: 6%; width: 88%; height: 5px; background: rgba(0,0,0,.75); border-radius: 3px; overflow: hidden; visibility: hidden; }
+.cvb-in { position: relative; width: 100%; height: 100%; display: grid; place-items: center; transform: scale(var(--bz, 1)); transform-origin: 50% 74%; }
+.cvb-art { position: absolute; inset: 0; background: var(--art) center / 100% 100% no-repeat; }
+.cvb-in.wip::before { content: ''; position: absolute; inset: 0; background: var(--art) center / 100% 100% no-repeat; opacity: .38; filter: grayscale(.8); }
+.cvb-in.wip .cvb-art { clip-path: inset(var(--built) 0 0 0); }
+.cvb-in span { position: absolute; left: 0; bottom: 4px; display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; font-size: 11px; line-height: 1;
+  background: #f8e9c2; border: 2px solid var(--c); box-shadow: 0 0 0 1px #2e1c12; }
+.cvb-in:not(.has-art) span { position: static; width: 34px; height: 34px; font-size: 20px; }
+.cvb-castle .has-art span { display: none; }
+.cvb-in.wip::after { content: '🚧'; position: absolute; right: 2px; bottom: 6px; font-size: 14px; }
+.cvb-in i { position: absolute; bottom: -4px; left: 16%; width: 68%; height: 5px; background: #2e1c12; border: 1px solid #2e1c12; border-radius: 4px; overflow: hidden; visibility: hidden; box-shadow: 0 0 0 1px rgba(248, 233, 194, .7); }
 .cvb-in i b { display: block; height: 100%; width: 100%; background: #43d15c; }
-.cvb-in sup { position: absolute; top: -8px; right: -8px; min-width: 15px; height: 15px; border-radius: 8px; background: #ffd34d; color: #3a2a00; font: bold 10px/15px system-ui, sans-serif; text-align: center; }
+.cvb-in sup { position: absolute; top: 14%; right: 0; min-width: 16px; height: 16px; border-radius: 8px; background: linear-gradient(#ffe48a, #d99a2b); color: #3a2208; border: 1px solid #2e1c12; font: 700 10px/15px Cinzel, Georgia, serif; text-align: center; }
 .cvb-in sup:empty { display: none; }
-.cvs-in { position: relative; width: 100%; height: 100%; box-sizing: border-box; display: grid; place-items: center; border-radius: 50%;
-  border: 3px dashed var(--c); background: radial-gradient(circle, rgba(60, 40, 90, .85) 55%, transparent 56%), conic-gradient(var(--cap) var(--hold), transparent 0);
-  box-shadow: 0 0 12px rgba(200, 140, 255, .65); }
-.cvs-in.owned { border-style: solid; box-shadow: 0 0 12px var(--c); }
-.cvs-in.taken { opacity: .3; box-shadow: none; }
-.cvs-in span { font-size: 19px; line-height: 1; }
-.cvs-in em { position: absolute; bottom: -12px; left: 50%; transform: translateX(-50%); font: bold 10px system-ui, sans-serif; font-style: normal; color: #fff;
-  background: rgba(120, 20, 20, .85); padding: 0 4px; border-radius: 6px; white-space: nowrap; }
+.cvs-in { position: relative; width: 100%; height: 100%; display: grid; place-items: center; transform: scale(var(--bz, 1)); }
+.cvs-in::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; border: 2px dashed var(--c); background: conic-gradient(var(--cap) var(--hold), transparent 0); opacity: .85; }
+.cvs-in.owned::before { border-style: solid; border-width: 3px; box-shadow: 0 0 10px var(--c); }
+.cvs-art { position: absolute; inset: 0; background: var(--art) center / 100% 100% no-repeat; animation: cv-glint 3.2s ease-in-out infinite; }
+@keyframes cv-glint { 50% { transform: translateY(-2px) scale(1.05); } }
+.cvs-in.taken { opacity: .3; }
+.cvs-in.taken .cvs-art { animation: none; }
+.cvs-in span { font-size: 22px; line-height: 1; }
+.cvs-in.has-art span { display: none; }
+.cvs-in em { position: absolute; bottom: -9px; left: 50%; transform: translateX(-50%); font: 700 10px system-ui, sans-serif; font-style: normal; color: #ffe9b8;
+  background: #6d1712; border: 1px solid #2e1c12; padding: 1px 5px; border-radius: 7px; white-space: nowrap; }
 .cvs-in em:empty { display: none; }
 .cv-flag { background: none; border: 0; font-size: 22px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
-.cv-far .cvb-in { transform: scale(.62); }
-.cv-far .cvs-in { transform: scale(.7); }
-.cvb-in, .cvs-in { transition: transform .2s; }
+.cv-far .cvb:not(.cvb-castle):not(.cvb-village):not(.cvb-capitol) .cvb-art, .cv-far .cvb:not(.cvb-castle):not(.cvb-village):not(.cvb-capitol) .cvb-in::before, .cv-far .cvb-in.wip::after { display: none; }
+.cv-far .cvb-in span { left: 50%; bottom: 26%; margin-left: -15px; width: 30px; height: 30px; font-size: 18px; border-width: 3px; }
+.cv-far .cvb-village .has-art span, .cv-far .cvb-capitol .has-art span { display: none; }
 .cv-kings .cv-sound { height: 32px; border-radius: 16px; }
 
 /* Rakennushaamu hiiren kohdalla (tietokone) */

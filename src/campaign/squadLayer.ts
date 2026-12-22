@@ -138,7 +138,7 @@ export function retargetMotion(m: Motion, x: number, y: number, hd: number, now:
 
 /** Hahmon korkeus pikseleinä mittakaavasta (px/m). Liioiteltu: oikea 1.8 m mies olisi zoomilla 17 vain 3 px. */
 export function figureHeightPx(ppm: number): number {
-  return Math.min(46, Math.max(8, 9 * Math.pow(ppm / 1.674, 0.6)));
+  return Math.min(46, Math.max(8, 11 * Math.pow(ppm / 1.674, 0.6)));
 }
 
 /** Miltä kukin laji näyttää: piirrettävien hahmojen katto, väli, koko, lentokorkeus (hahmon korkeuksina), kilpi, askelpituus (m). */
@@ -713,7 +713,7 @@ const BOUNDS: number[][] = [
 ];
 const SHIELD_BOUNDS = [0.4, 1.3, 0.05];
 /** Tätä suuremmat hahmot (px) piirretään suoraan poluilla; pienemmät valmiista kuvista. */
-const SPRITE_MAX = 15;
+const SPRITE_MAX = 18;
 /** Atlassivuja enintään (2048² ≈ 16 Mt kukin); tavallisesti riittää yksi. */
 const ATLAS_PAGES = 3;
 /** Montako uutta valmista kuvaa enintään piirretään yhden ruudunpäivityksen aikana. */

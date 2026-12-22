@@ -120,6 +120,18 @@ yksiköt rakennuksittain (oman rodun nimet ja arvot), taiat komentajan tasoittai
 
 Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selityksen tekemättä toimintoa.
 
+### Kartan ulkoasu
+
+- Pergamenttikartta (`src/map/fantasyLayer.ts`) piirretään tiili kerrallaan kerran: puut ovat valmiita leimoja (`treeSprites.ts`),
+  mäkien varjostus tulee Terrarium-korkeuksista (`elevation.ts`, zoom 12, yksi tiili kattaa yleensä koko alueen) ja paikannimet
+  Cinzel-kirjasimella (`public/fonts`, SIL OFL).
+- Rakennukset ja kohteet ovat piirroskuvia (`src/campaign/buildingArt.ts`), jotka piirretään kerran per rakennus, väri ja taso.
+  Pieni merkki kertoo yhä, mitä rakennus tuottaa. Kaukaa (zoom alle 16) näkyvät vain merkit, linnat, kylät ja pääkaupunki.
+  Uusi rakennus: lisää piirros `ART`-taulukkoon; ilman piirrosta näkyy pelkkä kuvake.
+- Kevyenä pysyminen: sumu piirretään puolikkaalla tarkkuudella, ei koko ruudun sekoitustiloja (`mix-blend-mode`), ja jatkuvat
+  animaatiot käyttävät vain `transform`-ominaisuutta. 3D:ssä rakennuksen osat yhdistetään materiaaleittain, ja puhelimella
+  tarkkuus on enintään 1,5-kertainen. 3D-maaston pinta, taivas ja meri: `src/view3d/scenery.ts`.
+
 ### 3D-näkymä
 
 🏔️-nappi (oikealla ylhäällä) vaihtaa kartan 3D-näkymään ja 🗺️ takaisin; valinta muistetaan laitteella.

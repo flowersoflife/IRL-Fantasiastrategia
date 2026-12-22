@@ -46,7 +46,7 @@ function line(c: C, x1: number, y1: number, x2: number, y2: number, color = INK,
 }
 /** Maa rakennuksen alla: varjo oikealle ja ruohoinen tontti. */
 function ground(c: C, rx: number, y = GROUND): void {
-  oval(c, 54, y + 3, rx + 3, rx * 0.3, 'rgba(35,20,8,.35)', false);
+  oval(c, 52.5, y + 3, rx + 1, rx * 0.28, 'rgba(35,20,8,.35)', false);
   oval(c, 50, y, rx, rx * 0.27, GRASS, false);
   oval(c, 47, y - 1, rx * 0.8, rx * 0.18, '#a3b562', false);
 }
@@ -104,11 +104,6 @@ function house(c: C, x: number, base: number, w: number, h: number, color: strin
   rect(c, x + g / 2 - 2.2, base - h * 0.5, 4.4, h * 0.5, WOOD_DARK);
   const win = x + g + (w - g) * 0.45;
   rect(c, win, top + h * 0.38, 4.4, 4.4, GLOW);
-}
-function tent(c: C, x: number, base: number, r: number, h: number, color: string): void {
-  poly(c, [[x, base - h], [x + r, base], [x - r, base]], color);
-  poly(c, [[x, base - h], [x - r * 0.2, base], [x - r, base]], shade(color, 0.4));
-  poly(c, [[x, base - h * 0.7], [x + r * 0.42, base], [x + 1, base]], INK);
 }
 function crystal(c: C, x: number, base: number, w: number, h: number, lean: number, color: string): void {
   const top: P = [x + lean, base - h], pts: P[] = [[x - w / 2, base - h * 0.12], [x - w / 2 + lean * 0.8, base - h * 0.74], top, [x + w / 2 + lean * 0.8, base - h * 0.7], [x + w / 2, base - h * 0.1], [x, base]];
@@ -221,9 +216,9 @@ const ART: Record<BuildingType, (c: C, color: string, lvl: number) => void> = {
     ground(c, 45);
     house(c, 14, 72, 70, 26, color);
     rect(c, 46, 54, 18, 18, INK);
-    poly(c, [[50, 72], [50, 62], [47, 58], [55, 50], [62, 58], [60, 64], [62, 72]], '#b57a42');
-    poly(c, [[53, 52], [55, 45], [58, 52]], '#b57a42');
-    oval(c, 54.5, 58, 1.2, 1.2, INK, false);
+    poly(c, [[62, 73], [63, 60], [59, 51], [57.5, 46], [55, 50], [51, 54], [45, 63], [47, 67], [51, 66], [54, 64], [53, 73]], '#b57a42');
+    poly(c, [[57.5, 46], [63, 52], [64, 73], [61, 73], [60, 60]], '#5c3a1e');
+    oval(c, 53, 57, 1.3, 1.3, INK, false);
     for (let x = 6; x <= 94; x += 11) line(c, x, 88, x, 74, WOOD, 3);
     line(c, 4, 78, 96, 78, WOOD_LIT, 2.4); line(c, 4, 84, 96, 84, WOOD_LIT, 2.4);
   },
@@ -328,6 +323,20 @@ const SITE_ART: Record<string, (c: C) => void> = {
     glow(c, 50, 58, 44, 'rgba(255,200,70,.7)');
     rock(c, 30, 84, 22); rock(c, 70, 84, 22); rock(c, 50, 82, 32, '#8a7f73');
     for (const [x, y, r] of [[42, 58, 7], [58, 66, 8], [34, 74, 5.5], [70, 74, 6], [52, 78, 5]]) { poly(c, [[x - r, y], [x - r * 0.3, y - r * 0.8], [x + r * 0.8, y - r * 0.5], [x + r, y + r * 0.4], [x - r * 0.2, y + r * 0.8]], GOLD); poly(c, [[x - r * 0.6, y - r * 0.1], [x - r * 0.2, y - r * 0.6], [x + r * 0.3, y - r * 0.4]], '#fff0b0', false); }
+  },
+  horse(c) {
+    ground(c, 46);
+    for (let x = 12; x <= 88; x += 19) line(c, x, 60, x, 44, WOOD, 3);
+    line(c, 8, 49, 92, 49, WOOD_LIT, 2.4);
+    const body = '#b57a42';
+    for (const x of [36, 42, 60, 66]) line(c, x, 64, x - 1, 82, '#7a4e28', 4);
+    line(c, 70, 56, 78, 72, '#4a2c18', 5);
+    oval(c, 52, 59, 20, 11, body); oval(c, 48, 55, 11, 4, shade(body, 0.3), false);
+    poly(c, [[30, 60], [28, 38], [24, 32], [27, 28], [20, 32], [11, 42], [13, 47], [22, 44], [38, 62]], body);
+    poly(c, [[27, 28], [34, 36], [42, 52], [36, 52], [28, 38]], '#4a2c18');
+    oval(c, 20, 38, 1.4, 1.4, INK, false);
+    for (let x = 6; x <= 94; x += 22) line(c, x, 92, x, 76, WOOD, 3.4);
+    line(c, 2, 83, 98, 83, WOOD_LIT, 2.8);
   },
   treasure(c) {
     glow(c, 50, 50, 44, 'rgba(255,214,90,.85)');

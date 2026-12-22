@@ -2,10 +2,17 @@
 // alueet (territorio), käskyn kantama ja taian kantama. Joukot piirtää SquadLayer, efektit FxLayer.
 import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
+import { buildingArt, siteArt } from './buildingArt';
 import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type Eye, type Game, type Order } from './rules';
 import { SITES } from './scenario';
 import { CELL, TERRAIN } from './terrain';
 import type { GameArea } from '../core/gameArea';
+
+/** Rakennuskuvan leveys pikseleinä zoomilla 17 (kuvat skaalautuvat zoomin mukana, ks. --bz tyyleissä). */
+const ART_SIZE: Partial<Record<Building['type'], number>> = { castle: 92, capitol: 72, village: 64, hall: 60, mages: 60, tower: 58 };
+/** Rakennuksen jalkapiste kuvan korkeudesta. */
+const FOOT = 0.74;
+const PANE = 'buildingPane';
 
 interface Piece { m: L.Marker; key: string }
 
@@ -46,6 +53,15 @@ export class MapPieces {
 
   constructor(private readonly map: L.Map, private readonly ll: (p: Vec2) => L.LatLngTuple) {
     this.areas.addTo(map);
+    // Rakennukset omaan tasoonsa joukkojen (450) alle, jotta isot kuvat eivät peitä taistelua.
+    if (!map.getPane(PANE)) {
+      const pane = map.createPane(PANE);
+      pane.style.zIndex = '445';
+      pane.style.pointerEvents = 'none';
+    }
+    const zoom = () => map.getContainer().style.setProperty('--bz', Math.min(2, Math.max(0.55, 2 ** ((map.getZoom() - 17) * 0.75))).toFixed(3));
+    map.on('zoomend', zoom);
+    zoom();
     this.voices.addTo(map);
     this.routes.addTo(map);
     this.layer.addTo(map);
@@ -126,13 +142,14 @@ export class MapPieces {
     const key = `${Math.round(prog * 40)}|${wip ? 1 : 0}|${lvl}|${hp < 0.995 ? 1 : 0}`;
     let p = this.buildings.get(b.id);
     if (!p) {
-      const size = b.type === 'castle' ? 46 : b.type === 'village' ? 38 : 34;
+      const size = ART_SIZE[b.type] ?? 56;
       const m = L.marker(this.ll(b), {
         icon: L.divIcon({
-          className: `cvb${b.type === 'castle' ? ' castle' : ''}`,
-          html: `<div class="cvb-in" style="--c:${color}"><span>${d.icon}</span><i><b></b></i><sup></sup></div>`,
-          iconSize: [size, size],
+          className: `cvb cvb-${b.type}`,
+          html: `<div class="cvb-in" style="--c:${color}"><div class="cvb-art"></div><span>${d.icon}</span><i><b></b></i><sup></sup></div>`,
+          iconSize: [size, size], iconAnchor: [size / 2, size * FOOT],
         }),
+        pane: PANE,
         interactive: false,
         keyboard: false,
       }).addTo(this.layer);
@@ -144,6 +161,13 @@ export class MapPieces {
     const el = p.m.getElement()?.firstElementChild as HTMLElement | null;
     if (!el) return;
     el.classList.toggle('wip', wip);
+    el.style.setProperty('--built', `${Math.round((wip ? 1 - Math.max(0, Math.min(1, prog)) : 0) * 100)}%`);
+    const art = buildingArt(b.type, color, lvl);
+    if (art && el.dataset.art !== `${lvl}`) {
+      el.dataset.art = `${lvl}`;
+      el.classList.add('has-art');
+      el.style.setProperty('--art', `url(${art})`);
+    }
     const bar = el.querySelector('i')!, fill = bar.firstElementChild as HTMLElement;
     bar.style.visibility = wip || hp < 0.995 ? 'visible' : 'hidden';
     fill.style.width = `${Math.round(Math.max(0, Math.min(1, prog)) * 100)}%`;
@@ -159,8 +183,10 @@ export class MapPieces {
     const key = `${owner}|${guards}|${site.taken ? 1 : 0}|${cap}|${Math.round(hold / 30)}`;
     let p = this.sites.get(site.id);
     if (!p) {
+      const art = siteArt(site.kind);
       const m = L.marker(this.ll(site), {
-        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in"><span>${SITES[site.kind].icon}</span><em></em></div>`, iconSize: [36, 36] }),
+        icon: L.divIcon({ className: 'cvs', html: `<div class="cvs-in${art ? ' has-art' : ''}"${art ? ` style="--art:url(${art})"` : ''}><div class="cvs-art"></div><span>${SITES[site.kind].icon}</span><em></em></div>`, iconSize: [48, 48] }),
+        pane: PANE,
         interactive: false,
         keyboard: false,
       }).addTo(this.layer);
