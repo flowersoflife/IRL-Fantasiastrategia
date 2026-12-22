@@ -160,6 +160,10 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   Rakennus seisoo maanpintamallin korkeudella, joten mäellä oleva näkyy ylempänä. Näkymätön maa on 0,4 m + 1,5 % matkasta liian alhaalla, koska mallin
   virhe leikkaisi muuten rakennuksen tyven pois ja se näyttäisi leijuvan. 🧭 Kohdista korjaa myös pystysuunnan (`arTilt`): vedä talon alareuna oikean talon juureen.
   Rakennus katoaa, kun pelaaja on sisällä tai alle 3 m seinästä. Pelin omat rakennukset kutistuvat, jos pelaaja seisoisi muuten niiden sisällä.
+- ✨ Taika (alarivin nappi kameranäkymässä) vaihtaa: 🏰 Linnat, 🔥 Taikatuli, pois. Jokainen kartan talo saa päälleen linnan tai taikatulen, joka kulkee
+  talon oman pohjan ulkopuolella ja nousee räystään yli. Vain katseltavaa: peli jatkuu ennallaan. Muodot ovat tiedostossa `view3d/wonderShapes.ts` ja
+  varjostimet, valo ja lataus `view3d/wonder.ts`. Valo tulee oikean auringon suunnasta, ja pimeällä ikkunat hehkuvat. Puut eivät tässä tilassa peitä,
+  koska GPS:n virhe siirtäisi reiän väärään kohtaan ja paljastaisi talon. Tarkat muodot alle 100 m päässä, piirto 450 m asti.
 - Suunta (`location/orientation.ts`, `YawFuser`): kaikki liike tulee gyroskoopista. Kompassista lasketaan vain gyroskoopin ja pohjoisen ero, ja eranto lisätään.
   Ero on arvio kaikista lähiminuuttien lukemista eri ilmansuunnissa ja asennoissa, joten yksittäinen heilahdus ei näy. Puhelimen oma magneettisuus
   (tavallisin virhe, vaakatasossa ja pystyssä erilainen) ratkaistaan samalla pois sitä paremmin, mitä useampaan suuntaan puhelin on katsonut.

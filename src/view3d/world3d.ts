@@ -33,6 +33,7 @@ import { sightEdge } from '../campaign/sight';
 import { Shroud } from './shroud';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
 import { HAZE, mountains, normalTexture, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
+import { Wonder } from './wonder';
 import { gridHouses, gridTrees, houseOccluders, occluderMaterial, showOccluder, treeOccluders } from './occluders';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
 
@@ -303,6 +304,8 @@ export class World3D {
       this.scene.fog = null;
       this.renderer.setClearColor(0x000000, 0);
       this.skyDome.visible = this.rings.visible = this.sun.castShadow = false;
+      this.wonder = new Wonder((x, y) => this.heightAt(x, y));
+      this.scene.add(this.wonder.group);
     }
 
     this.controls = new MapControls(this.camera, this.canvas);
@@ -438,6 +441,9 @@ export class World3D {
   /** AR: fantasiarakennukset oikeiden talojen päällä, ja samojen talojen omat muodot kohdistusta varten. */
   private landmarks: Landmark[] = [];
   private hidden: THREE.Object3D | null = null;
+  private arTrees: THREE.Object3D[] = [];
+  /** AR: ihmettelytila ✨, linna tai taikatuli jokaisen talon päällä. */
+  readonly wonder: Wonder | null = null;
 
   /** AR: maanpinta, talot ja puut peittävät takanaan olevat, mutta niiltä näkyy kameran kuva. */
   private addOccluders(grid: Grid, detail: Detail): void {
@@ -457,13 +463,15 @@ export class World3D {
     this.landmarks = landmarks(houses, ground);
     this.hidden = first(new THREE.Mesh(houseOccluders(houses, ground, (h) => !!h.kind).solid, wall));
     this.hidden.visible = false;
+    this.wonder?.setHouses(houses);
     const all = detail.trees ?? gridTrees(grid), cap = this.mobile ? 16000 : 40000;
     const trees = all.length > cap ? [...all].sort((a, b) => b.h - a.h).slice(0, cap) : all;
     this.occluders = [wall, leaf];
     this.outline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: '#ffb347' }));
     this.outline.visible = false;
+    this.arTrees = treeOccluders(trees, this.size, ground, leaf).map(first);
     this.terrain = new THREE.Group();
-    this.terrain.add(first(new THREE.Mesh(geo, land)), first(new THREE.Mesh(solid, wall)), ...treeOccluders(trees, this.size, ground, leaf).map(first), this.outline, this.hidden, ...this.landmarks.map((l) => l.mesh));
+    this.terrain.add(first(new THREE.Mesh(geo, land)), first(new THREE.Mesh(solid, wall)), ...this.arTrees, this.outline, this.hidden, ...this.landmarks.map((l) => l.mesh));
     this.world.add(this.terrain);
   }
 
@@ -1583,6 +1591,7 @@ export class World3D {
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
     if (this.ar) this.clearView();
+    this.wonder?.update(this.camera, now, !!this.outline?.visible);
     this.updateTrees();
     // Osuma voi päivityksen aikana lisätä uusia efektejä (välähdys, pöly): ne kerätään uuteen listaan, jotta ne eivät huku.
     const current = this.effects;
@@ -1646,12 +1655,16 @@ export class World3D {
       v.group.position.y = this.lowest(v.group) - h * (1 - v.up);
       v.label.position.y = v.group.position.y + h + 5 * k;
     }
-    const aligning = !!this.outline?.visible;
+    // Ihmettelytilassa linnat ja tuli ovat talojen paikalla, ja kattomerkit jäisivät niiden sisään
+    const aligning = !!this.outline?.visible, wonder = this.wonder?.mode !== 'off';
+    for (const v of this.places.values()) v.label.visible = !wonder;
+    // Puu leikkaisi linnaan reiän, joka osuisi GPS:n virheen takia väärään kohtaan ja paljastaisi oikean talon
+    for (const t of this.arTrees) t.visible = aligning || !wonder;
     for (const { mesh, shade, ring, x, y } of this.landmarks) {
       const far = Math.hypot(x - me.x, y - me.y);
       shade.visible = far < 150;
       // Raja on väljempi näkyvälle, jotta rakennus ei vilku GPS:n heiluessa.
-      mesh.visible = !aligning && far < AR_FAR && (far > 80 || toWall(ring, me) > (mesh.visible ? AR_WALL - 1 : AR_WALL));
+      mesh.visible = !aligning && !wonder && far < AR_FAR && (far > 80 || toWall(ring, me) > (mesh.visible ? AR_WALL - 1 : AR_WALL));
     }
   }
 
@@ -1721,6 +1734,7 @@ export class World3D {
     disposeDeep(this.scene);
     for (const t of this.textures.values()) t.dispose();
     this.shroud.dispose();
+    this.wonder?.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }
