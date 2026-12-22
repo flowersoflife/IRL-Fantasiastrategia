@@ -293,7 +293,7 @@ if (sim && !bots) {
   hud.bindDpad(sim.uiInput);
   mapView.onLongPress((c, shift) => {
     if (shift) {
-      sim!.teleport(c);
+      if (campaign) campaign.jump(c); else sim!.teleport(c);
       mapView.recenter();
       hud.showToast('📍', 1200);
     } else sim!.walkTo(c);
@@ -314,6 +314,7 @@ if (sim && !bots) {
         mapView.recenter();
       }),
     };
+    campaign.syncDesktop();
     // Sulava liike: komentaja ja nuoli päivittyvät joka kuvassa.
     const smooth = () => {
       const cur = loc.current;

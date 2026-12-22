@@ -239,6 +239,11 @@ export const RULES = {
   castleZone: [70, 90, 110],
   /** Kävely: matka lasketaan vasta, kun komentaja on siirtynyt näin paljon (GPS-värinä), ja hyppyjä ei lasketa. */
   trailStep: 8, trailJump: 60,
+  /**
+   * Komentajan enimmäisvauhti (m/s): reipas kävely 7 km/h. Nopeammin liikkuva pelaaja irtoaa komentajasta, kun väliä on
+   * lag metriä, ja komentaja kulkee lyhintä kuljettavaa reittiä pelaajan luo, kunnes väliä on enää caught metriä.
+   */
+  pace: { max: 2, lag: 20, caught: 4 },
   /** Kävely kerryttää manaa: 1 mana / näin monta metriä. */
   manaPerMeters: 20,
   /** Kokemus: tappo (palkkion osuus), kylä, valtaus, aarre. */
