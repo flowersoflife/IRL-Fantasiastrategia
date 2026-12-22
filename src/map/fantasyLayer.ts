@@ -1,5 +1,6 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import L from 'leaflet';
+import { loadGrove, TINT_MARGIN, TINT_N, type Grove } from './canopy';
 import { Cover, CoverTile, loadCover } from './landCover';
 import { loadRelief, ReliefTile } from './elevation';
 import { TREE_FOOT, treeSprites } from './treeSprites';
@@ -30,11 +31,13 @@ interface Sheet {
   relief: ReliefTile | null;
   cover: CoverTile | null;
   coverTint: HTMLCanvasElement | null;
+  /** Maanpeite ilman metsiä: käytössä, kun metsä piirretään oikeista latvuksista. */
+  landTint: HTMLCanvasElement | null;
   labels: { text: string; x: number; y: number; big: boolean; water: boolean }[];
 }
 
 function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile | null, tx: number, ty: number): Sheet {
-  const s: Sheet = { extent: 4096, fill: {}, line: {}, shore: null, roofs: [], relief, cover, coverTint: cover && tint(cover), labels: [] };
+  const s: Sheet = { extent: 4096, fill: {}, line: {}, shore: null, roofs: [], relief, cover, coverTint: cover && tint(cover), landTint: cover && tint(cover, false), labels: [] };
   for (const [name, layer] of Object.entries(tile.layers)) {
     s.extent = layer.extent;
     for (let i = 0; i < layer.length; i++) {
@@ -115,11 +118,11 @@ const COVER_TINTS: Record<number, number[]> = {
   [Cover.WETLAND]: [86, 128, 116, 130], [Cover.ROCK]: [128, 118, 108, 120],
 };
 /** Maanpeite pienenä värikuvana. Suurennettuna sen reunat pehmenevät vesivärimäisiksi. */
-function tint(cover: CoverTile): HTMLCanvasElement {
+function tint(cover: CoverTile, woods = true): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = CoverTile.full;
   const c = canvas.getContext('2d')!, img = c.createImageData(CoverTile.full, CoverTile.full);
-  cover.cells.forEach((type, i) => { if (COVER_TINTS[type]) img.data.set(COVER_TINTS[type], i * 4); });
+  cover.cells.forEach((type, i) => { if (COVER_TINTS[type] && (woods || (type !== Cover.FOREST && type !== Cover.SPARSE))) img.data.set(COVER_TINTS[type], i * 4); });
   c.putImageData(img, 0, 0);
   return canvas;
 }
@@ -164,7 +167,7 @@ const TINTS: [string, string][] = [
 
 const ROOFS: [string, string][] = [['#8f3f2c', '#c9694a'], ['#7a4a28', '#b98246'], ['#4f5661', '#8390a0'], ['#93692c', '#d6a950']];
 
-function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coords, dpr: number): void {
+function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: number, coords: L.Coords, dpr: number): void {
   const step = 2 ** Math.max(0, z - SOURCE_ZOOM), k = (SIZE * step) / s.extent;   // lähdetiilen yksikkö pikseleinä
   const ox = (coords.x % step) * SIZE, oy = (coords.y % step) * SIZE;
   const px = () => c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -216,9 +219,11 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
   // Avomaa vihertää, pergamentti kuultaa läpi
   c.fillStyle = 'rgba(146,168,72,.3)';
   c.fillRect(0, 0, SIZE, SIZE);
-  if (s.coverTint) spread(s.coverTint, CoverTile.n, CoverTile.margin);
+  const land = grove ? s.landTint : s.coverTint;
+  if (land) spread(land, CoverTile.n, CoverTile.margin);
   units();
-  for (const [kind, color] of TINTS) fill(s.fill[kind], color);
+  for (const [kind, color] of TINTS) if (!grove || kind !== 'wood') fill(s.fill[kind], color);
+  if (grove) { px(); spread(grove.tint, TINT_N, TINT_MARGIN); units(); }
   stroke(s.fill.farmland, 1.4, 'rgba(104,68,24,.55)', [6, 4]);
 
   // Peltojen vaot: samansuuntaisia pätkiä, suunta vaihtuu lohkoittain
@@ -352,22 +357,44 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, z: number, coords: L.Coord
 
   // Puut viimeisenä, jotta metsä peittää hieman reunojaan
   const size = 8.5 * Math.max(0.65, zoom), trees = treeSprites(size * 2.5, dpr);
-  if (z >= 13) scatter(s.fill.wood, [Cover.FOREST, Cover.SPARSE], size * 1.75, 51, (x, y, r) => {
-    // Tiet, vesi ja talot jätetään näkyviin
+  /** Puulaji: lehtipuut ryppäinä, laji vaihtuu isommissa laikuissa eikä puu kerrallaan. gx, gy = maailman pikselit, r = arpa. */
+  const spriteOf = (list: typeof trees, gx: number, gy: number, r: number) => {
+    const grown = rnd(Math.floor(gx / 90), Math.floor(gy / 90), 53), leafy = r * 31 % 1 < (grown > 0.7 ? 0.75 : 0.1);
+    return list[leafy ? 6 + Math.floor(r * 97 % 1 * 3) : Math.floor(r * 57 % 1 * 6)];
+  };
+  /** Tiet, vesi ja talot jätetään näkyviin. */
+  const blocked = (ux: number, uy: number, reach: number) => {
     c.setTransform(1, 0, 0, 1, 0, 0);
+    c.lineWidth = reach / k;
+    c.setLineDash([]);
+    return [s.line.road, s.line.highway, s.line.river].some((p) => p && c.isPointInStroke(p, ux, uy)) || [w, s.fill.building].some((p) => p && c.isPointInPath(p, ux, uy));
+  };
+  if (grove) {
+    // Oikeat puut paikoillaan. Kaukaa ne eivät mahdu vierekkäin, joten jokaisesta ruudusta piirretään vain korkein.
+    const tile = SIZE * step, crown = (h: number) => 2.2 + 0.17 * h, meters = (40075016.686 * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - (2 * coords.y) / 2 ** z))))) / 2 ** z / SIZE;
+    const tall = Math.max(size * 2.5, crown(18) / meters / 0.72), list = treeSprites(tall, dpr), cell = Math.max(8.5, tall * 0.42), reach = tall * 2;
+    const wx = coords.x * SIZE, wy = coords.y * SIZE, taken = new Set<string>(), spots: [number, number, number, number][] = [];
+    for (const t of grove.trees) {
+      const x = t.x * tile - ox, y = t.y * tile - oy;
+      if (x < -reach || y < -reach || x > SIZE + reach || y > SIZE + reach) continue;
+      const cx = Math.floor((x + wx) / cell), cy = Math.floor((y + wy) / cell), key = `${cx}|${cy}`;
+      if (taken.has(key)) continue;
+      taken.add(key);
+      if (!blocked((x + ox) / k, (y + oy) / k, Math.min(size * 1.4, 6 / meters))) spots.push([x, y, crown(t.h) / crown(18), rnd(Math.round(x + wx), Math.round(y + wy), 57)]);
+    }
+    px();
+    for (const [x, y, q, r] of spots.sort((a, b) => a[1] - b[1])) {
+      const t = spriteOf(list, x + wx, y + wy, r);
+      c.drawImage(t.img, x - (t.w * q) / 2, y - t.h * q * TREE_FOOT, t.w * q, t.h * q);
+    }
+  } else if (z >= 13) scatter(s.fill.wood, [Cover.FOREST, Cover.SPARSE], size * 1.75, 51, (x, y, r) => {
     const ux = (x + ox) / k, uy = (y + oy) / k;
     const sparse = s.cover?.at(ux / s.extent, uy / s.extent) === Cover.SPARSE;
     if (sparse && r * 7 % 1 > 0.3) return;   // harvapuustoinen alue
-    c.lineWidth = (size * 2) / k;
-    c.setLineDash([]);
-    const onRoad = [s.line.road, s.line.highway, s.line.river].some((p) => p && c.isPointInStroke(p, ux, uy));
-    const blocked = onRoad || [w, s.fill.building].some((p) => p && c.isPointInPath(p, ux, uy));
+    const stop = blocked(ux, uy, size * 2);
     px();
-    if (blocked) return;
-    // Lehtipuut ryppäinä: laji vaihtuu isommissa laikuissa, ei puu kerrallaan
-    const grove = rnd(Math.floor((coords.x * SIZE + x) / 90), Math.floor((coords.y * SIZE + y) / 90), 53);
-    const pick = r * 31 % 1, leafy = pick < (grove > 0.7 ? 0.75 : 0.1);
-    const t = trees[leafy ? 6 + Math.floor(r * 97 % 1 * 3) : Math.floor(r * 57 % 1 * 6)], q = 0.78 + r * 0.42;
+    if (stop) return;
+    const t = spriteOf(trees, coords.x * SIZE + x, coords.y * SIZE + y, r), q = 0.78 + r * 0.42;
     c.drawImage(t.img, x - (t.w * q) / 2, y - t.h * q * TREE_FOOT, t.w * q, t.h * q);
   });
 
@@ -413,14 +440,32 @@ function sheet(z: number, x: number, y: number): Promise<Sheet> {
   return s;
 }
 
+const groves = new Map<string, Promise<Grove | null>>();
+/** Oikeat puut läheltä katsottuun karttaan. Ilman niitä metsät piirretään maanpeitteestä arvotuilla puilla. */
+function groveOf(x: number, y: number): Promise<Grove | null> {
+  const key = `${x}/${y}`;
+  let g = groves.get(key);
+  if (!g) {
+    g = loadGrove(x, y).catch((e) => {
+      console.warn('Kartan puita ei saatu', e);
+      setTimeout(() => groves.delete(key), 15000);
+      return null;
+    });
+    groves.set(key, g);
+    if (groves.size > 12) groves.delete(groves.keys().next().value!);
+  }
+  return g;
+}
+
 const FantasyLayer = L.GridLayer.extend({
   createTile(this: L.GridLayer, coords: L.Coords, done: L.DoneCallback): HTMLElement {
     const canvas = document.createElement('canvas'), dpr = Math.min(2, Math.max(1, Math.ceil(window.devicePixelRatio || 1)));
     canvas.width = canvas.height = SIZE * dpr;
     const z = Math.min(coords.z, SOURCE_ZOOM), step = 2 ** (coords.z - z), c = canvas.getContext('2d')!;
-    sheet(z, Math.floor(coords.x / step), Math.floor(coords.y / step)).then(
-      (s) => {
-        paint(c, s, coords.z, coords, dpr);
+    const tx = Math.floor(coords.x / step), ty = Math.floor(coords.y / step);
+    Promise.all([sheet(z, tx, ty), coords.z > SOURCE_ZOOM ? groveOf(tx, ty) : null]).then(
+      ([s, grove]) => {
+        paint(c, s, grove, coords.z, coords, dpr);
         done(undefined, canvas);
       },
       (e: Error) => {

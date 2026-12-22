@@ -124,7 +124,8 @@ Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selit
 ### Kartan ulkoasu
 
 - Pergamenttikartta (`src/map/fantasyLayer.ts`) piirretään tiili kerrallaan kerran: puut ovat valmiita leimoja (`treeSprites.ts`),
-  mäkien varjostus tulee Terrarium-korkeuksista (`elevation.ts`, zoom 12, yksi tiili kattaa yleensä koko alueen) ja paikannimet
+  läheltä (zoom 15 alkaen) jokainen puu on latvusmallista oikealla paikallaan (`canopy.ts`, `loadGrove`; kaukaa ruudusta piirretään vain korkein),
+  mäkien varjostus tulee tarkasta maanpintamallista (`elevation.ts`, kaukaa ja varalla AWS Terrarium) ja paikannimet
   Cinzel-kirjasimella (`public/fonts`, SIL OFL).
 - Rakennukset ja kohteet ovat piirroskuvia (`src/campaign/buildingArt.ts`), jotka piirretään kerran per rakennus, väri ja taso.
   Pieni merkki kertoo yhä, mitä rakennus tuottaa. Kaukaa (zoom alle 16) näkyvät vain merkit, linnat, kylät ja pääkaupunki.
