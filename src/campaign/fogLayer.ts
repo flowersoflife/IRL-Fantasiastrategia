@@ -3,11 +3,14 @@
 // Kangas on kartan päällä (karttapaneelin yllä, napien alla) eikä ota napautuksia.
 import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
-import type { Eye } from './rules';
+import type { Eye, SightRing } from './rules';
+import { sightEdge, sightWedges, type Sight } from './sight';
 
 /** Kankaan tarkkuus CSS-pikseliä kohden. */
 const SCALE = 0.5;
 const PUFF = 256;
+/** Näköalan maskin tarkkuus (m pikseliä kohden): karkea, jotta reuna pehmenee venytettäessä. */
+const MASK = 5;
 
 /** Saumattomasti toistuva pilvikuvio. */
 function clouds(): HTMLCanvasElement {
@@ -34,6 +37,8 @@ export class FogLayer {
   private readonly canvas: HTMLCanvasElement;
   private eyes: Eye[] | null = null;
   private outline: Vec2[] = [];
+  private rings: { kind: SightRing['kind']; edge: Vec2[] }[] = [];
+  private mask: { of: Sight; canvas: HTMLCanvasElement } | null = null;
   private readonly redraw = () => this.draw();
 
   constructor(private readonly map: L.Map, private readonly ll: (p: Vec2) => L.LatLngTuple) {
@@ -43,8 +48,9 @@ export class FogLayer {
     map.on('move zoom resize viewreset', this.redraw);
   }
 
-  /** eyes = null piilottaa sumun. outline = alueen reuna (sumu vain alueen sisällä). */
-  set(eyes: Eye[] | null, outline: Vec2[]): void {
+  /** eyes = null piilottaa sumun. outline = alueen reuna (sumu vain alueen sisällä). rings = komentajan näkörajat. */
+  set(eyes: Eye[] | null, outline: Vec2[], rings: SightRing[] = []): void {
+    this.rings = eyes ? rings.map((r) => ({ kind: r.kind, edge: sightEdge(r.sight) })) : [];
     this.eyes = eyes;
     this.outline = outline;
     this.draw();
@@ -83,6 +89,7 @@ export class FogLayer {
     for (const e of this.eyes) {
       const q = pt(e), r = e.r * m;
       if (q.x < -r || q.y < -r || q.x > size.x + r || q.y > size.y + r) continue;
+      if (e.sight) { x.drawImage(this.maskOf(e.sight), q.x - r, q.y - r, 2 * r, 2 * r); continue; }
       const grad = x.createRadialGradient(q.x, q.y, r * 0.68, q.x, q.y, r);
       grad.addColorStop(0, 'rgba(0,0,0,1)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -92,6 +99,30 @@ export class FogLayer {
       x.fill();
     }
     x.globalCompositeOperation = 'source-over';
+    // 👁️ Näköraja sumun päälle: yhtenäinen = nyt, katkoviiva = toisesta paikasta tai seuraavalla tasolla.
+    x.lineJoin = 'round';
+    for (const { kind, edge } of this.rings) {
+      x.beginPath();
+      edge.forEach((p, i) => { const q = pt(p); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
+      x.closePath();
+      if (kind === 'there') { x.fillStyle = 'rgba(255, 255, 255, .16)'; x.fill(); }
+      x.setLineDash(kind === 'now' ? [] : kind === 'next' ? [3, 7] : [10, 7]);
+      x.lineWidth = kind === 'now' ? 3 : 2.5;
+      x.strokeStyle = kind === 'now' ? '#fff' : 'rgba(255, 255, 255, .9)';
+      x.stroke();
+    }
+    x.setLineDash([]);
+  }
+
+  /** Näköala pienenä kuvana (piirretään kerran, sitten venytetään kartan mukana). */
+  private maskOf(v: Sight): HTMLCanvasElement {
+    if (this.mask?.of === v) return this.mask.canvas;
+    const canvas = document.createElement('canvas'), n = (canvas.width = canvas.height = Math.ceil((2 * v.r) / MASK)), c = canvas.getContext('2d')!;
+    c.beginPath();
+    sightWedges(v, (w) => { w.forEach((p, i) => { const px = n / 2 + (p.x - v.x) / MASK, py = n / 2 - (p.y - v.y) / MASK; if (i) c.lineTo(px, py); else c.moveTo(px, py); }); c.closePath(); });
+    c.fill();
+    this.mask = { of: v, canvas };
+    return canvas;
   }
 
   remove(): void {

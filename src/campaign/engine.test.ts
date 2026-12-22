@@ -4,6 +4,7 @@ import { Bot } from './ai';
 import { expectedDamage, swarmBonus } from './combat';
 import { classifyRelief, RELIEF } from './relief';
 import { BUILDINGS, Game, maxHp, newGame, roughOf, RULES, SPELLS, UNITS, type FactionSetup } from './rules';
+import { inSight, lookAround } from './sight';
 import { runMatch, seeded } from './sim';
 import { Grid, T } from './terrain';
 
@@ -609,11 +610,63 @@ test('kukkulalta komentaja näkee ja taikoo kauemmas', () => {
     return { sight: g.eyes(0)[0].r, range: g.spellRange(0, 'fireball'), why: g.whyNotCast(0, 'fireball', { x: 80, y: 0 }) };
   };
   const flat = at(0), hill = at(1), mountain = at(2);
-  assert.equal(flat.sight, RULES.vision.commander);
+  assert.equal(flat.sight, RULES.scout[0]);
   assert.equal(flat.range, SPELLS.fireball.range);
   assert.match(flat.why ?? '', /📏/);
   assert.equal(hill.why, null);
   assert.ok(mountain.sight > hill.sight && hill.sight > flat.sight && mountain.range > hill.range && hill.range > flat.range);
+});
+
+test('tähystys pidentää komentajan näköä tasoittain ja maksaa', () => {
+  const g = start(new Uint8Array(10000), undefined, 1000);
+  found(g);
+  g.f(0).gold = 0;
+  assert.match(g.upgradeScout(0) ?? '', /💰/);
+  rich(g);
+  const far = { x: RULES.scout[0] + 20, y: 0 };
+  assert.ok(!inSight(g.sightFrom(0), far));
+  const gold = g.f(0).gold;
+  assert.equal(g.upgradeScout(0), null);
+  assert.equal(g.f(0).gold, gold - RULES.scoutCost[0].gold!);
+  assert.ok(inSight(g.sightFrom(0), far));
+  while (!g.upgradeScout(0));
+  assert.equal(g.commanderVision(0), RULES.scout[RULES.scout.length - 1]);
+  assert.equal(g.upgradeScout(0), '✅');
+});
+
+test('metsä, talo ja mäki katkaisevat näön, kukkulalta näkee metsän yli', () => {
+  const n = 100, me = { x: 5, y: 5 }, at = (x: number) => ({ x, y: 5 });
+  const look = (cell: number, from: number, to: number, ground?: (x: number) => number) => {
+    const cells = new Uint8Array(n * n), h = new Float32Array(n * n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const m = (x + 0.5) * 10 - 500;
+      if (m > from && m < to) cells[y * n + x] = cell;
+      h[y * n + x] = ground?.(m) ?? 0;
+    }
+    return lookAround(new Grid(1000, cells, undefined, h), me, 300);
+  };
+  const open = look(T.OPEN, 0, 0);
+  assert.ok(inSight(open, at(290)) && !inSight(open, at(310)), 'aukealla koko matka');
+  const wood = look(T.FOREST, 60, 160);
+  assert.ok(inSight(wood, at(50)) && inSight(wood, at(65)), 'metsän reuna näkyy');
+  assert.ok(!inSight(wood, at(130)) && !inSight(wood, at(200)), 'ei metsän sisään eikä läpi');
+  assert.ok(inSight(wood, { x: -200, y: 5 }), 'muualle näkyy');
+  const house = look(T.HOUSE, 60, 80);
+  assert.ok(inSight(house, at(50)) && !inSight(house, at(100)));
+  const ridge = look(T.OPEN, 0, 0, (x) => (x > 80 && x < 120 ? 15 : 0));
+  assert.ok(inSight(ridge, at(85)) && !inSight(ridge, at(160)), 'harjanteen taakse ei näe');
+  const hill = look(T.FOREST, 60, 160, (x) => (x < 10 ? 40 : 0));
+  assert.ok(!inSight(hill, at(130)) && inSight(hill, at(270)), 'kukkulalta metsän yli');
+});
+
+test('sumussa metsän takana oleva vihollinen on piilossa', () => {
+  const n = 100, cells = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 54; x < 62; x++) cells[y * n + x] = T.FOREST;
+  const g = start(cells, undefined, 1000);
+  found(g);
+  g.s.buildings = g.s.buildings.filter((b) => b.side !== 0);
+  const eyes = g.eyes(0);
+  assert.ok(Game.seen(eyes, { x: -140, y: 0 }) && !Game.seen(eyes, { x: 140, y: 0 }));
 });
 
 test('tie on nopein, sitten aukio, sitten metsä, myös legioonalle', () => {

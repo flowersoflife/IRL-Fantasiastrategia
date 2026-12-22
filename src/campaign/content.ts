@@ -255,7 +255,12 @@ export const RULES = {
   trade: { gold: 50, hammers: 20 },
   spacing: 25, sight: 55,
   /** Näkyvyys (sumu 🌫️): kuinka kauas kukin näkee, m. */
-  vision: { commander: 130, castle: 160, tower: 500, village: 100, building: 75, unit: 65, fly: 100 },
+  vision: { castle: 160, tower: 500, village: 100, building: 75, unit: 65, fly: 100 },
+  /**
+   * Tähystys 👁️: kuinka kauas komentaja näkee aukealla (m) tasoittain, ja seuraavan tason hinta. Kukkula ja vuori kertovat
+   * matkan (vantage). Metsä, talot, kalliot ja mäet katkaisevat näön (sight.ts), joten metsässä näkee vain muutaman kymmenen metriä.
+   */
+  scout: [160, 200, 250, 300], scoutCost: [{ gold: 70 }, { gold: 110, hammers: 50 }, { gold: 170, hammers: 100, mana: 10 }] as Cost[],
   /**
    * Komentajan asemapaikat. Korkeusluokittain (tasainen, kukkula, vuori): näkösäteen ja taikojen kantaman kerroin.
    * Metsässä komentaja on piilossa: vihollinen huomaa hänet vasta näin läheltä (m) metsän tiheyden mukaan (–, harva,

@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../core/geo';
-import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Eye, type Game, type Order } from '../campaign/rules';
+import { BUILDINGS, MONSTER_COLOR, RULES, type Building, type BuildingType, type Eye, type Game, type Order, type SightRing } from '../campaign/rules';
 import { PLACES, placeState, shownPlaces, type Place } from '../campaign/places';
 import { SITES } from '../campaign/scenario';
 import { OBELISK_HEIGHT, obeliskModel, type ObeliskModel } from './obelisk';
@@ -28,6 +28,8 @@ import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
 import type { Dem } from '../map/dem';
 import type { Tree } from '../map/trees';
 import { housesMeshes, type House } from './houses';
+import { sightEdge } from '../campaign/sight';
+import { Shroud } from './shroud';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
 import { HAZE, mountains, normalTexture, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
@@ -67,6 +69,8 @@ export interface Sync {
   voice?: Eye[];
   /** Reitti kohteeseen kulmapisteinä (puuttuu = suoraan). */
   route?: Vec2[];
+  /** Komentajan näköraja sumussa. */
+  sight?: SightRing[];
   /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
   shown?: (b: Building) => boolean;
 }
@@ -212,6 +216,10 @@ export class World3D {
   private spell: THREE.Mesh | null = null;
   private voices: THREE.Mesh[] = [];
   private voiceKey = '';
+  private sights: THREE.Mesh[] = [];
+  private sightKey = '';
+  /** Näkyvyys 🌫️: näkemättömät seudut tummina maassa, kasveissa ja taloissa. */
+  private readonly shroud = new Shroud();
   private player: THREE.Sprite | null = null;
   private goal: THREE.Group | null = null;
   private goalLine: THREE.Line | null = null;
@@ -363,16 +371,20 @@ export class World3D {
     this.world.add(mesh);
     this.world.add(this.skirt());
     const houses = detail.houses && housesMeshes(detail.houses, size, (x, y) => this.heightAt(x, y));
-    if (houses) this.world.add(...houses); else if (!detail.houses) this.addRocks(grid);
+    if (houses?.length) this.world.add(...houses); else if (!detail.houses) this.addRocks(grid);
     this.addTrees(grid, !!photo, detail.trees ?? null);
     void photo?.then((canvas) => {
       if (!canvas || this.terrain !== mesh) return;
       const next = shaded(photoMaterial(canvas, grid, size, this.waterTime, tex.anisotropy));
+      this.shroud.cover(next);
       next.addEventListener('dispose', () => relief?.dispose());
       for (const m of mesh.children) (m as THREE.Mesh).material = next;
       paint.dispose();
     });
 
+    // Sumu tummentaa pelialueen, ei merta eikä vuoria sen ympärillä.
+    this.shroud.size.value = size;
+    this.world.traverse((o) => { if (o instanceof THREE.Mesh) this.shroud.cover(o.material as THREE.Material); });
     this.world.add(sea(size, -9, this.waterTime), mountains(size));
 
     const s = size * (this.mobile ? 0.72 : 0.62), map = this.mobile ? (size > 1300 ? 3072 : 2048) : size > 1300 ? 4096 : 3072;
@@ -578,7 +590,7 @@ export class World3D {
   private treeMat(name: ModelName, m: Model): THREE.Material {
     const key = `tree|${name}`;
     let mat = this.mats.get(key);
-    if (!mat) { mat = new THREE.MeshLambertMaterial({ map: m.tex, side: THREE.DoubleSide }); this.mats.set(key, mat); }
+    if (!mat) { mat = new THREE.MeshLambertMaterial({ map: m.tex, side: THREE.DoubleSide }); this.shroud.cover(mat); this.mats.set(key, mat); }
     return mat;
   }
 
@@ -1053,6 +1065,19 @@ export class World3D {
       this.voices = voice.map((v) => this.ring(v, v.r, '#4fd1ff', 0.95));
       if (this.voices.length) this.pieces.add(...this.voices);
     }
+    // 👁️ Näköraja: yhtenäinen = nyt, katkoviiva = toisesta paikasta tai seuraavalla tasolla.
+    const sight = o.sight ?? [], sKey = sight.map((e) => `${e.kind}${Math.round(e.sight.x)},${Math.round(e.sight.y)},${e.sight.r}`).join('|');
+    if (sKey !== this.sightKey) {
+      this.sightKey = sKey;
+      for (const r of this.sights) { this.pieces.remove(r); disposeDeep(r); }
+      this.sights = sight.map((e) => this.ribbon(sightEdge(e.sight), '#ffffff', e.kind === 'now' ? 0.9 : 0.75, e.kind === 'now' ? 1 : 0.8, e.kind !== 'now'));
+      if (this.sights.length) this.pieces.add(...this.sights);
+    }
+  }
+
+  /** Näköpisteet, joiden ulkopuolinen alue tummuu, tai null = kaikki näkyy. outline = alueen reuna. */
+  setFog(eyes: Eye[] | null, outline: Vec2[]): void {
+    this.shroud.set(eyes, outline);
   }
 
   /** Maaston myötäinen rengas nauhana (viivat ovat WebGL:ssä aina yhden pikselin levyisiä). dashes = katkoviiva. */
@@ -1069,13 +1094,42 @@ export class World3D {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex(idx);
+    return new THREE.Mesh(geo, this.lineMat(color, opacity));
+  }
+
+  /** Suljettu viiva maaston myötäisenä nauhana, w = puolikas leveys (m). Tiheät pisteet, jotta viiva ei painu mäkien sisään. */
+  private ribbon(line: Vec2[], color: string, opacity: number, w: number, dashes: boolean): THREE.Mesh {
+    const pos: number[] = [], idx: number[] = [];
+    let run = 0;
+    line.forEach((a, i) => {
+      const b = line[(i + 1) % line.length], len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 0.1) return;
+      const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len, n = Math.ceil(len / 6);
+      for (let k = 0; k < n; k++, run++) {
+        if (dashes && run % 3 === 2) continue;
+        const base = pos.length / 3;
+        // Palat hieman päällekkäin, jotta kulmiin ei jää rakoja.
+        for (const t of [(k / n) * len - w * 0.5, ((k + 1) / n) * len + w * 0.5]) for (const q of [-w, w]) {
+          const x = a.x + ux * t - uy * q, y = a.y + uy * t + ux * q;
+          pos.push(x, this.heightAt(x, y) + 1, -y);
+        }
+        idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    return new THREE.Mesh(geo, this.lineMat(color, opacity));
+  }
+
+  private lineMat(color: string, opacity: number): THREE.Material {
     const key = `ring|${color}|${opacity}`;
     let mat = this.mats.get(key);
     if (!mat) {
       mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
       this.mats.set(key, mat);
     }
-    return new THREE.Mesh(geo, mat);
+    return mat;
   }
 
   private syncFlags(orders: Record<string, Order> | null): void {
@@ -1139,6 +1193,9 @@ export class World3D {
     for (const r of this.voices) { this.pieces.remove(r); disposeDeep(r); }
     this.voices = [];
     this.voiceKey = '';
+    for (const r of this.sights) { this.pieces.remove(r); disposeDeep(r); }
+    this.sights = [];
+    this.sightKey = '';
     this.range = this.spell = null;
     this.syncGoal(null, null, '');
     this.setGhost(null, null, false);
@@ -1422,6 +1479,7 @@ export class World3D {
     this.clearWorld();
     disposeDeep(this.scene);
     for (const t of this.textures.values()) t.dispose();
+    this.shroud.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }

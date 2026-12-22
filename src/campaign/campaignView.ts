@@ -15,7 +15,7 @@ import { loadDem } from '../map/dem';
 import { findTrees } from '../map/trees';
 import {
   BUILDINGS, decodeGround, encodeGround, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
-  type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId, HORSE_MODES,
+  type Building, type BuildingType, type CampaignState, type Eye, type SightRing, type FactionSetup, type Group, type Order, type SpellId, HORSE_MODES,
 } from './rules';
 import { voiceAreas } from './relay';
 import { makePlaces, placeAt, shownPlaces, type Place } from './places';
@@ -616,6 +616,23 @@ export class CampaignView implements Host {
     return t && this.area ? this.area.toLocal(t) : null;
   }
 
+  /** Napautettu paikka, josta komentajan näköala näytetään hetken. */
+  private peek: { p: Vec2; until: number } | null = null;
+
+  /**
+   * Komentajan näköraja sumussa: nyt, sekä kohteesta, johon hän on kävelemässä, tai juuri napautetusta paikasta.
+   * Valtakuntapaneelissa näkyy myös, mitä seuraava tähystyksen taso paljastaisi.
+   */
+  private sightRings(g: Game, goal: Vec2 | null): SightRing[] {
+    const f = g.f(this.fid), c = f.commander, lvl = f.scoutLevel ?? 0;
+    if (!f.alive || c.down) return [];
+    const at = (p: Vec2, kind: SightRing['kind'], scout = lvl): SightRing => ({ sight: g.sightFrom(this.fid, p, scout), kind });
+    const out = [at(c, 'now')], there = this.peek && this.peek.until > performance.now() ? this.peek.p : goal;
+    if (there) out.push(at(there, 'there'));
+    if (this.panels.id === 'kingdom' && lvl + 1 < RULES.scout.length) out.push(at(c, 'next', lvl + 1));
+    return out;
+  }
+
   private speedIndex(): number {
     return Math.max(0, SPEEDS.indexOf(this.speed));
   }
@@ -652,17 +669,20 @@ export class CampaignView implements Host {
     const p = this.picking;
     const fog = this.fogOf(g);
     if (fog) for (const b of g.s.buildings) if (b.side !== fog.fid && !this.known.has(b.id) && Game.seen(fog.eyes, b)) this.known.add(b.id);
-    this.fogLayer.set(fog && !this.w3d ? fog.eyes : null, this.area?.outlineLocal() ?? []);
+    const goal = this.commanderGoal(), sight = fog ? this.sightRings(g, goal) : [];
+    this.fogLayer.set(fog && !this.w3d ? fog.eyes : null, this.area?.outlineLocal() ?? [], sight);
     const opts = {
       shown: fog ? (b: Building) => b.side === fog.fid || this.known.has(b.id) : undefined,
       fid: this.mode === 'solo' ? this.fid : this.follow,
       placing: !!p && p.kind === 'build',
       spellRange: p && p.kind === 'spell' && this.fid >= 0 ? g.spellRange(this.fid, p.id) : 0,
       showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
-      goal: this.commanderGoal(),
+      goal,
+      sight,
       voice: this.mode === 'solo' && g.s.relay && g.s.phase === 'play' && (this.panels.id === 'army' || p?.kind === 'move') ? voiceAreas(g, this.fid) : [],
       route: this.mode === 'solo' && this.fid >= 0 ? g.lagging(this.fid)?.route : undefined,
     };
+    this.w3d?.setFog(fog?.eyes ?? null, this.area?.outlineLocal() ?? []);
     if (this.w3d) this.w3d.sync(g, opts);
     else this.pieces.draw(g, opts);
     this.topUpdate?.();
@@ -1208,7 +1228,12 @@ export class CampaignView implements Host {
     const def = t.def + lvl;
     if (def) parts.push(`🛡️${def > 0 ? '+' : ''}${def}`);
     if (g.grid.dense[g.grid.index(p)]) parts.push('👑🫥');
-    if (lvl) parts.push('👑🔭');
+    if (this.fogOf(g)) {
+      // Kartalle piirtyy hetkeksi, mitä komentaja näkisi tästä.
+      parts.push(`👑👁️${g.commanderVision(this.fid, p)} m`);
+      this.peek = { p, until: performance.now() + 5000 };
+      this.drawNow();
+    } else if (lvl) parts.push('👑🔭');
     if (y.hammers) parts.push(`🔨${y.hammers.toFixed(1)}`);
     if (y.food) parts.push(`🌾${y.food.toFixed(1)}`);
     if (g.s.phase !== 'setup' && this.fid >= 0) parts.push(`📏${Math.round(Math.hypot(p.x - g.f(this.fid).commander.x, p.y - g.f(this.fid).commander.y))} m`);
