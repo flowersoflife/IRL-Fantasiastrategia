@@ -308,7 +308,7 @@ loc.onChange((s) => {
 });
 // Komentajan näkymän 📷 kohdistus korjaa myös kartan suuntanuolen.
 if (campaign) {
-  campaign.yaw = heading instanceof DeviceHeadingProvider ? heading.yaw : null;
+  campaign.sensors = heading instanceof DeviceHeadingProvider ? heading.sensors : null;
   campaign.onHeadingOffset = (d) => { heading.calibrationOffset = d; };
   campaign.onSensors = () => { if (!simulated) heading.start(); refreshMenu(); };
 }

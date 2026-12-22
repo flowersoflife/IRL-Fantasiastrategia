@@ -108,6 +108,12 @@ describe('katselusuunta', () => {
     f.align();
     expect(stroll(f, 20, 40, 15, 90)).toBe(0);
   });
+  it('tasainen kävely tarkentaa kompassia hyppäämättä, vaikka GPS:n kello on eri', () => {
+    const f = new YawFuser();
+    run(f, 0, 3, 25);
+    for (let s = 3; s < 40; s++) expect(f.course(run(f, s, s + 1, 25), 1.8e9 + s)).toBe(false);
+    near(run(f, 40, 45, 25), f.heading, 15);
+  });
   it('kävely ei korjaa, jos kulkusuunta vaihtelee', () => {
     const f = new YawFuser();
     run(f, 0, 3, 0);
@@ -120,10 +126,14 @@ describe('katselusuunta', () => {
     f.setBias(0);
     near(run(f, 3, 30, 0), f.heading, 1);
   });
-  it('tauon jälkeen suunta haetaan uudelleen kompassista', () => {
+  it('jumi ei nollaa kohdistusta, mutta piilossa olon jälkeen suunta haetaan uudelleen kompassista', () => {
     const f = new YawFuser();
-    run(f, 0, 5, 0);
-    f.align();
+    near(run(f, 0, 5, 15) + 15, f.heading, 1);
+    f.turn(-15);
+    near(run(f, 9, 12, 15), f.heading, 1);
+    expect(f.aligned).toBe(true);
+    f.reset();
+    f.lost();
     f.relative(200, 60);
     expect(f.ready).toBe(false);
     f.absolute(10, 60);
