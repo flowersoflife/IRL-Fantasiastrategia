@@ -1,4 +1,5 @@
 import { normalizeDegrees } from '../core/geo';
+import { askOrientation, attitude } from './attitude';
 import { HeadingFilter } from './headingFilter';
 import { Storage } from './storage';
 import type { HeadingProvider } from './types';
@@ -7,7 +8,7 @@ type OrientationEventWithCompass = DeviceOrientationEvent & { webkitCompassHeadi
 
 /**
  * Kompassi selaimen DeviceOrientation-tapahtumista.
- * - Android/Chrome: 'deviceorientationabsolute', suunta = 360 − alpha.
+ * - Android/Chrome: 'deviceorientationabsolute', suunta kiertomatriisista (attitude.ts), joten se on oikein myös puhelin pystyssä.
  * - iOS/Safari: webkitCompassHeading (vaatii luvan napautuksesta).
  * Näytön kierto huomioidaan (screen.orientation.angle).
  */
@@ -16,6 +17,8 @@ export class DeviceHeadingProvider implements HeadingProvider {
   private offset = Storage.loadHeadingOffset();
   private running = false;
 
+  /** Eranto (°): magneettisesta pohjoisesta kartan pohjoiseen. Pääohjelma asettaa sen sijainnista. */
+  declination = 0;
   available = false;
   rawHeading = 0;
   statusText = 'Kompassi ei käynnissä';
@@ -33,11 +36,7 @@ export class DeviceHeadingProvider implements HeadingProvider {
   }
 
   async requestPermission(): Promise<void> {
-    const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
-    if (typeof DOE.requestPermission === 'function') {
-      const r = await DOE.requestPermission();
-      if (r !== 'granted') this.statusText = 'Kompassin lupa evätty';
-    }
+    if (!await askOrientation()) this.statusText = 'Kompassin lupa evätty';
   }
 
   start(): void {
@@ -57,17 +56,17 @@ export class DeviceHeadingProvider implements HeadingProvider {
 
   private onOrientation = (e: OrientationEventWithCompass) => {
     let heading: number | null = null;
+    const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
     if (typeof e.webkitCompassHeading === 'number') {
-      heading = e.webkitCompassHeading; // iOS: valmiiksi myötäpäivään pohjoisesta
+      heading = e.webkitCompassHeading + screenAngle; // iOS: valmiiksi myötäpäivään pohjoisesta
     } else if (e.absolute !== false && typeof e.alpha === 'number') {
-      heading = 360 - e.alpha; // alpha kasvaa vastapäivään
+      heading = attitude(e.alpha, e.beta ?? 0, e.gamma ?? 0, screenAngle).heading;
     }
     if (heading === null) {
       this.statusText = 'Kompassia ei saatavilla tällä laitteella';
       return;
     }
-    const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
-    this.rawHeading = normalizeDegrees(heading + screenAngle);
+    this.rawHeading = normalizeDegrees(heading + this.declination);
     this.filter.process(this.rawHeading, performance.now() / 1000);
     this.available = true;
     this.statusText = 'Kompassi päällä';

@@ -68,7 +68,7 @@ export class DeviceLocationProvider implements LocationProvider {
     };
     this.lastRaw = raw;
     if (!this.filter.process(raw.coord, raw.accuracy, raw.time)) return;
-    this.current = { coord: this.filter.estimate, accuracy: this.filter.accuracy, time: raw.time };
+    this.current = { coord: this.filter.estimate, accuracy: this.filter.accuracy, time: raw.time, speed: p.coords.speed };
     this.hasFix = true;
     this.statusText = 'GPS päällä';
     this.emitter.emit(this.current);

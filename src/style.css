@@ -366,3 +366,37 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 }
 .cv-win.many { gap: 5px; }
 @media (max-width: 480px) { .cv-win.many .cv-meter { display: none; } }
+
+/* Komentajan näkymä 📷: kameran kuva, sen päällä pelin 3D-maailma ja napit. */
+.ar-stage { position: absolute; inset: 0; z-index: 0; background: #000; overflow: hidden; touch-action: none; }
+.ar-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ar-stage.walk .ar-video { filter: brightness(.45); }
+.ar-stage.walk canvas.w3d { visibility: hidden; }
+#hud.ar-on > :is(.bar, .dpad, .menu, .cv-sheet, .cv-credit, .status) { display: none !important; }
+#hud > .ar-ui { position: absolute; inset: 0; z-index: 1; pointer-events: none; color: #fff; }
+.ar-ui :is(button, input, .ar-align) { pointer-events: auto; }
+.ar-strip { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 78px); left: 8px; right: 8px; height: 40px; border-radius: 12px; background: rgba(43, 27, 15, .55); overflow: hidden; }
+.ar-strip::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ffd91a; opacity: .7; }
+.ar-strip span { position: absolute; top: 0; bottom: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.ar-strip b { font-size: 14px; }
+.ar-strip small { font-size: 10px; white-space: nowrap; }
+.ar-dir { opacity: .75; }
+.ar-mark { z-index: 1; text-shadow: 0 0 3px #000; }
+.ar-mark b { font-size: 20px; }
+.ar-mark.out { opacity: .6; }
+.ar-chip { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 122px); left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 10px; background: rgba(43, 27, 15, .55); font-size: 12px; white-space: nowrap; }
+.ar-note { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 84%; padding: 16px 20px; border-radius: 16px; background: rgba(150, 30, 18, .92); font-size: 20px; font-weight: 700; text-align: center; }
+.ar-buttons { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); display: flex; justify-content: center; gap: 10px; }
+.ar-ui .ar-btn { position: relative; height: 46px; padding: 0 14px; font-size: 15px; background: rgba(43, 27, 15, .85); color: #ffe9b8; border: 1px solid rgba(193, 144, 63, .7); }
+.ar-ui .ar-btn.dot::after { content: ''; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #ff4b3e; }
+.ar-ui .ar-btn.ok { background: #2f8f4e; color: #fff; }
+.ar-align { position: absolute; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); max-width: 440px; margin: 0 auto; box-sizing: border-box; padding: 10px 12px; border-radius: 14px; background: rgba(43, 27, 15, .88); font-size: 14px; line-height: 1.35; }
+.ar-align p { margin: 0 0 8px; }
+.ar-align i { font-style: normal; font-weight: 700; }
+.ar-align .wall { color: #ffb347; }
+.ar-align .leaf { color: #7ff0a4; }
+.ar-align small { opacity: .7; font-size: 10px; }
+.ar-align label { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.ar-align input { flex: 1; min-width: 0; }
+.ar-row { display: flex; gap: 6px; }
+.ar-row .ar-btn { flex: 1 1 auto; padding: 0 6px !important; }

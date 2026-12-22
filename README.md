@@ -1,7 +1,7 @@
 # IRL-Fantasiastrategia (selainpeli)
 
 Karttapohjainen IRL-strategiapeli selaimessa. Pelaajat liikkuvat oikeasti ~1 km × 1 km alueella ja
-rakentavat torneja GPS-sijaintiinsa. AR jätettiin pois (päätös 2026-12-20).
+rakentavat torneja GPS-sijaintiinsa. Komentajan näkymä 📷 (AR) on kokeiluversio.
 
 Pino: TypeScript + Vite, Leaflet (OSM / MML-tiilet), selaimen Geolocation + DeviceOrientation,
 moninpeli julkisen MQTT-palvelimen kautta (HiveMQ, varalla EMQX). Ei omaa palvelinta eikä kirjautumista.
@@ -137,6 +137,18 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   hyökkäyksen kohde, muodostelma), ✨ taiat (latausrengas, kohdetaioille kantama kartalla), 🏰 valtakunta (linnan taso, käskyn kantama,
   pajan päivitykset, rakennusten tasot). Oman rakennuksen napautus: kunto, tuotanto ja taso. Oman joukon napautus avaa sen ryhmän käskyt.
 - Ennen linnaa valitaan skenaario, oma rotu, vastustajien määrä (1–3) sekä kunkin rotu ja tyyli.
+
+### Komentajan näkymä 📷 (AR, kokeilu)
+
+- Alarivin 📷 avaa kameran. Puhelin vaakatasossa näyttää kartan, ja pystyyn nostettuna kameran kuvan, jonka päällä joukot, rakennukset ja kohteet
+  ovat oikeissa suunnissaan (`src/ar/`). Näkymä piirtää samat asiat kuin kartta, joten komentajan näkölinja ja sumu pätevät siinäkin.
+- Oikea maasto, talot ja puut (samat aineistot kuin 3D-näkymässä) piirretään vain syvyyspuskuriin (`view3d/occluders.ts`), joten ne peittävät
+  takanaan olevat. Metsään näkee silmän korkeudella noin 25 m. GPS:n virhettä (6–15 m) lähempänä olevat puut ja seinät eivät peitä.
+- Suunta: gyroskooppi antaa liikkeen ja kompassi pohjoisen (`YawFuser`), eranto lisätään (`attitude.ts`). Kompassi voi silti olla kymmeniä asteita väärässä,
+  joten 🧭 Kohdista näyttää talot, puut ja auringon kuvan päällä, ja kuvaa vedetään sivulle, kunnes ne osuvat. Korjaus muistetaan ja siirtyy myös kartan nuoleen.
+- Rajat: GPS:n 5 m virhe siirtää 30 m päässä olevaa hahmoa noin 10° ja 200 m päässä noin 1,5°. Selain ei kerro kameran kuvakulmaa, joten se säädetään
+  kohdistuksessa (Koko, oletus 65°). Puiden lajia aineisto ei kerro, joten yksittäisen puun muoto on arvio. Autoja, ihmisiä ja uusia taloja peli ei tunne.
+- Turvallisuus: kävellessä (yli 0,8 m/s) näkymä peittyy ja pyytää pysähtymään.
 
 ### Tietokoneella
 

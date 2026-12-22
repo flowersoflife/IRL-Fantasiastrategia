@@ -2,6 +2,7 @@ import L from 'leaflet';
 import { GameArea } from '../core/gameArea';
 import { fromLocalMeters, toLocalMeters } from '../core/geo';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
+import { askOrientation } from '../location/attitude';
 import { h } from '../ui/dom';
 import { iconHtml, rich, setText } from '../ui/icons';
 import { BUILDING_ICON } from './art';
@@ -31,6 +32,7 @@ import { MapPieces } from './viewMap';
 import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, type Rival, type GoalSetup, type SoloSetup } from './viewPanels';
 import { aerialCanvas } from '../map/aerial';
 import type { TileSource } from '../map/tileSources';
+import type { ArView, Mark } from '../ar/arView';
 import type { Detail, World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
@@ -103,6 +105,16 @@ export class CampaignView implements Host {
   /** 3D-näkymä (ladataan vasta, kun se avataan). */
   private w3d: World3D | null = null;
   private w3dCells: Uint8Array | null = null;
+  /** Komentajan näkymä 📷 (AR): päällä, kunnes suljetaan; näkyy vain puhelin pystyssä. */
+  private ar: ArView | null = null;
+  private arCells: Uint8Array | null = null;
+  private arBusy = false;
+  private speedGps: number | null = null;
+  private fixTime = 0;
+  /** Kompassin korjaus kohdistuksesta (main.ts asettaa). */
+  onHeadingOffset: ((deg: number) => void) | null = null;
+  /** Asentoanturin lupa saatiin: kartan suuntanuolikin toimii. */
+  onSensors: (() => void) | null = null;
   private scene: { key: string; heights: Float32Array | null; detail: Detail } | null = null;
   /** Ilmakuva 3D-maaston pinnaksi (null = pelin oma piirretty pinta). */
   private photo: TileSource | null = null;
@@ -111,13 +123,15 @@ export class CampaignView implements Host {
   private clickAt: { x: number; y: number } | null = null;
   private ghostEl: HTMLElement | null = null;
   private readonly btn3d = h('button', { class: 'btn cv-act' }, ...rich('🏔️'));
+  private readonly btnAr = h('button', { class: 'btn cv-act' }, '📷');
 
   constructor(
     private readonly map: L.Map,
-    root: HTMLElement,
+    private readonly hudRoot: HTMLElement,
     private readonly saveKey: string,
     private readonly opts: ViewOptions = {},
   ) {
+    const root = hudRoot;
     this.mode = opts.mode ?? 'solo';
     this.tips = new Tips(root);
     root.classList.add('cv-root');
@@ -130,6 +144,12 @@ export class CampaignView implements Host {
     this.btn3d.dataset.k = 'view3d';
     this.bar.append(this.btn3d);
     root.append(this.credit);
+    if (this.mode === 'solo') {
+      this.btnAr.dataset.k = 'ar';
+      this.bar.append(this.btnAr);
+      this.btnAr.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btnAr)) return; this.tips.hide(); if (this.ar) this.stopAr(); else void this.startAr(); });
+      this.tips.attach(this.btnAr, () => '📷 Komentajan näkymä: nosta puhelin pystyyn, niin näet pelin kameran kuvassa. Vaakatasossa näkyy kartta.');
+    }
     this.btn3d.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btn3d)) return; this.tips.hide(); void this.toggle3D(); });
     this.tips.attach(this.btn3d, () => (this.w3d ? '🗺️ Kartta' : '🏔️ 3D-näkymä (vasen veto siirtää, oikea kääntää, rulla zoomaa)'));
     this.pieces = new MapPieces(map, (p) => this.ll(p));
@@ -295,6 +315,7 @@ export class CampaignView implements Host {
     this.pieces.clear();
     this.pieces.terrain(game, this.area, this.showTerrain);
     this.w3d?.clearPieces();
+    this.ar?.world.clearPieces();
     this.after3d();
     this.toasts.clear();
     if (this.mode === 'bots') this.buildTopBots(); else this.buildTopSolo();
@@ -326,6 +347,7 @@ export class CampaignView implements Host {
     this.pieces.clear();
     this.squads.setSquads([], STEP);
     this.w3d?.clearPieces();
+    this.ar?.world.clearPieces();
     this.fx.clear();
     this.top.classList.add('hidden');
     this.topUpdate = null;
@@ -497,8 +519,10 @@ export class CampaignView implements Host {
   // ---------- Pelin kulku ----------
 
   /** GPS-sijainti pääsilmukasta (10 kertaa sekunnissa). Bottiottelussa sijainti ei vaikuta peliin. */
-  update(pos: GeoCoordinate | null, accuracy: number): void {
+  update(pos: GeoCoordinate | null, accuracy: number, speed: number | null = null, time = 0): void {
     if (pos) {
+      this.speedGps = speed;
+      this.fixTime = time;
       this.pos = pos;
       this.hasFix = true;
       this.accuracy = accuracy;
@@ -511,7 +535,7 @@ export class CampaignView implements Host {
     const tick = () => {
       requestAnimationFrame(tick);
       this.frame();
-      this.w3d?.render();
+      if (!this.ar?.render()) this.w3d?.render();
     };
     requestAnimationFrame(tick);
   }
@@ -549,7 +573,12 @@ export class CampaignView implements Host {
       const sprites = this.spritesOf(g, fog);
       let ev = g.fx.splice(0);
       if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || Game.seen(fog.eyes, e) && !this.betrays(g, fog.fid, e));
-      if (this.w3d) {
+      this.ar?.world.setSquads(sprites, STEP * steps);
+      if (this.ar?.on) {
+        this.w3d?.setSquads(sprites, STEP * steps);
+        this.ar.world.pushFx(ev);
+        this.sfx.play(ev, this.area.toLocal(this.pos!), 300);
+      } else if (this.w3d) {
         this.w3d.setSquads(sprites, STEP * steps);
         this.w3d.pushFx(ev);
         const ear = this.w3d.listener();
@@ -682,6 +711,8 @@ export class CampaignView implements Host {
       voice: this.mode === 'solo' && g.s.relay && g.s.phase === 'play' && (this.panels.id === 'army' || p?.kind === 'move') ? voiceAreas(g, this.fid) : [],
       route: this.mode === 'solo' && this.fid >= 0 ? g.lagging(this.fid)?.route : undefined,
     };
+    // Komentajan näkymään ei piirretä kartan apuviivoja (kantama, reitti, kuuluvuus).
+    this.ar?.world.sync(g, { shown: opts.shown, fid: opts.fid, placing: false, spellRange: 0, showRange: false });
     this.w3d?.setFog(fog?.eyes ?? null, this.area?.outlineLocal() ?? []);
     if (this.w3d) this.w3d.sync(g, opts);
     else this.pieces.draw(g, opts);
@@ -1179,6 +1210,7 @@ export class CampaignView implements Host {
 
   /** Uusi peli tai maasto: 3D-maasto ajan tasalle, ja 3D päälle, jos se oli viimeksi valittuna. */
   private after3d(): void {
+    if (this.ar) void this.terrainAr(this.ar);
     if (this.w3d) void this.terrain3d(false);
     else if (localStorage.getItem(PREF_3D) === '1' && typeof WebGLRenderingContext !== 'undefined') void this.toggle3D(true);
   }
@@ -1188,20 +1220,12 @@ export class CampaignView implements Host {
     if (!w || !a) return;
     const grid = this.game?.grid ?? (this.flat ? new Grid(a.sizeMeters, this.flat.cells, this.flat.relief, this.flat.ground) : null);
     if (!grid) return;
-    const key = `${a.center.lat},${a.center.lon},${a.sizeMeters}`;
-    if (this.scene?.key !== key) {
-      const miss = (what: string) => (e: unknown) => { console.warn(`${what} ei saatu 3D:hen`, e); return null; };
-      const [heights, dem, canopy, houses] = await Promise.all([
-        fetchHeights(a.center, a.sizeMeters).catch(miss('Korkeusmallia')), loadDem(a.center, a.sizeMeters).catch(() => null),
-        loadCanopy(a.center, a.sizeMeters), fetchHouses(a.center, a.sizeMeters).catch(miss('Rakennuksia')),
-      ]);
-      this.scene = { key, heights, detail: { dem, houses, trees: canopy && findTrees(canopy) } };
-    }
-    if (this.w3d !== w || this.w3dCells === grid.cells) return;
+    const scene = await this.loadScene(a);
+    if (this.w3d !== w || this.area !== a || this.w3dCells === grid.cells) return;
     this.w3dCells = grid.cells;
     const photo = this.photo;
-    w.setTerrain(grid, this.scene.heights, this.scene.detail, photo && aerialCanvas(photo, a.center, a.sizeMeters, w.photoPixels));
-    const { dem, trees, houses } = this.scene.detail;
+    w.setTerrain(grid, scene.heights, scene.detail, photo && aerialCanvas(photo, a.center, a.sizeMeters, w.photoPixels));
+    const { dem, trees, houses } = scene.detail;
     this.credit.textContent = [photo?.attribution.replace('&copy;', '©'), dem && 'Mapterhorn, Maanmittauslaitos', trees && 'Metsäkeskus', houses && '© OpenStreetMap'].filter(Boolean).join(' · ');
     this.credit.classList.toggle('hidden', !this.credit.textContent);
     w.clearPieces();
@@ -1209,6 +1233,97 @@ export class CampaignView implements Host {
     if (g) w.setSquads(this.spritesOf(g), STEP);
     if (focus || !g) this.recenter();
     this.drawNow();
+  }
+
+  /** Alueen oikea maanpinta, puut ja talot 3D- ja AR-näkymälle. Viimeisin alue jää muistiin. */
+  private async loadScene(a: GameArea): Promise<{ key: string; heights: Float32Array | null; detail: Detail }> {
+    const key = `${a.center.lat},${a.center.lon},${a.sizeMeters}`;
+    if (this.scene?.key === key) return this.scene;
+    const miss = (what: string) => (e: unknown) => { console.warn(`${what} ei saatu 3D:hen`, e); return null; };
+    const [heights, dem, canopy, houses] = await Promise.all([
+      fetchHeights(a.center, a.sizeMeters).catch(miss('Korkeusmallia')), loadDem(a.center, a.sizeMeters).catch(() => null),
+      loadCanopy(a.center, a.sizeMeters), fetchHouses(a.center, a.sizeMeters).catch(miss('Rakennuksia')),
+    ]);
+    return (this.scene = { key, heights, detail: { dem, houses, trees: canopy && findTrees(canopy) } });
+  }
+
+  // ---------- Komentajan näkymä (AR) ----------
+
+  /** 📷: kamera ja asentoanturi päälle. Näkymä avautuu, kun puhelin nostetaan pystyyn, ja kartta palaa vaakatasossa. */
+  private async startAr(): Promise<void> {
+    const a = this.area;
+    if (this.arBusy) return;
+    if (!this.game || !a || !this.pos) return this.toast('⏳ Odota sijaintia ja karttaa');
+    const allowed = askOrientation();
+    this.arBusy = true;
+    this.btnAr.textContent = '⏳';
+    let ar: ArView | null = null;
+    try {
+      if (!await allowed) return this.toast('Asentoanturin lupa puuttuu. Salli liiketunnistimet osoiterivin lukkokuvakkeesta.', 7000);
+      this.onSensors?.();
+      const { ArView } = await import('../ar/arView');
+      const { World3D } = await import('../view3d/world3d');
+      ar = new ArView({
+        position: () => this.pos && this.area ? { p: this.area.toLocal(this.pos), geo: this.pos, accuracy: this.accuracy, speed: this.speedGps, time: this.fixTime } : null,
+        marks: () => this.arMarks(),
+        tap: (at) => this.arTap(at),
+        toast: (t, ms) => this.toast(t, ms),
+        offset: (d) => this.onHeadingOffset?.(d),
+        shown: (on) => { if (on) { this.picking = null; this.panels.close(); this.drawNow(); } },
+        exit: () => this.stopAr(),
+      }, (after) => new World3D(after, true), this.map.getContainer(), this.hudRoot);
+      const err = await ar.openCamera();
+      if (err) { ar.dispose(); return this.toast(err, 7000); }
+      this.ar = ar;
+      await this.terrainAr(ar);
+      if (this.ar === ar) this.toast('📷 Nosta puhelin pystyyn. ⚠️ Katso ympärillesi ja pysähdy ennen kuin katsot ruutua.', 7000);
+    } catch (e) {
+      console.warn('Komentajan näkymä ei käynnistynyt', e);
+      ar?.dispose();
+      this.ar = null;
+      this.toast('📷❌ Komentajan näkymä ei käynnistynyt', 5000);
+    } finally {
+      this.arBusy = false;
+      this.btnAr.textContent = '📷';
+      this.btnAr.classList.toggle('on', !!this.ar);
+    }
+  }
+
+  private stopAr(): void {
+    this.ar?.dispose();
+    this.ar = null;
+    this.arCells = null;
+    this.btnAr.classList.remove('on');
+  }
+
+  private async terrainAr(ar: ArView): Promise<void> {
+    const a = this.area, grid = this.game?.grid;
+    if (!a || !grid || this.arCells === grid.cells) return;
+    ar.ready = false;
+    const scene = await this.loadScene(a);
+    if (this.ar !== ar || this.area !== a) return;
+    this.arCells = grid.cells;
+    ar.world.setTerrain(grid, scene.heights, scene.detail);
+    ar.world.clearPieces();
+    if (this.game) ar.world.setSquads(this.spritesOf(this.game), STEP);
+    ar.ready = true;
+    this.drawNow();
+  }
+
+  /** Suuntanauhalle: oma linna ja herännyt obeliski, eli paikat, jotka pelaaja tietää muutenkin. */
+  private arMarks(): Mark[] {
+    const g = this.game, out: Mark[] = [], castle = g && this.fid >= 0 ? g.castleOf(this.fid) : null;
+    if (castle) out.push({ id: 'castle', icon: '🏰', p: castle });
+    for (const s of g?.s.sites ?? []) if (s.kind === 'obelisk' && s.awake) out.push({ id: `s${s.id}`, icon: '🗼', p: s });
+    return out;
+  }
+
+  /** Napautus komentajan näkymässä: mikä joukko se on ja kuinka kaukana. */
+  private arTap(at: { x: number; y: number }): void {
+    const g = this.game, id = this.ar?.world.hitSquad(at, 40) ?? null;
+    if (!g || id === null || !this.pos || !this.area) return;
+    const s = this.spritesOf(g).find((q) => q.id === id), me = this.area.toLocal(this.pos);
+    if (s) this.toast(`${s.icon} ${s.n} · ${Math.round(Math.hypot(s.x - me.x, s.y - me.y))} m`, 2200);
   }
 
   /** ◎: 3D-kamera komentajaan (tai linnaan). Palauttaa false, jos 3D ei ole päällä. */

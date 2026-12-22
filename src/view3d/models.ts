@@ -50,10 +50,13 @@ export const UNIT_MODEL: Partial<Record<FigureKind, { name: ModelName; h: number
 
 const cache = new Map<ModelName, Model | null>();
 const asked = new Set<ModelName>();
-let onLoad: (() => void) | null = null;
+const listeners = new Set<() => void>();
 
 /** Kutsutaan, kun jokin malli on latautunut (näkymä päivittää rakennukset ja puut). */
-export function onModelLoaded(fn: (() => void) | null): void { onLoad = fn; }
+export function onModelLoaded(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
 
 /** Malli, jos se on jo ladattu; muuten aloittaa latauksen ja palauttaa null. */
 export function model(name: ModelName): Model | null {
@@ -61,7 +64,7 @@ export function model(name: ModelName): Model | null {
   if (m !== undefined) return m;
   if (!asked.has(name)) {
     asked.add(name);
-    load(name).then((v) => { cache.set(name, v); if (v) onLoad?.(); }, () => cache.set(name, null));
+    load(name).then((v) => { cache.set(name, v); if (v) for (const fn of listeners) fn(); }, () => cache.set(name, null));
   }
   return null;
 }

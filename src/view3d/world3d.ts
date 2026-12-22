@@ -32,6 +32,7 @@ import { sightEdge } from '../campaign/sight';
 import { Shroud } from './shroud';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
 import { HAZE, mountains, normalTexture, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
+import { gridHouses, gridTrees, houseOccluders, occluderMaterial, showOccluder, treeOccluders } from './occluders';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
 
 /** Korkeuserojen liioittelu: Suomessa maasto on matalaa, joten mäet korostetaan. */
@@ -50,6 +51,12 @@ const FAR = 650;
 /** Tätä pidempi hyppy (m) siirretään suoraan eikä liu'uteta. */
 const SNAP = 120;
 const MAX_FIGS = 6000;
+/** Pelaajan silmien korkeus AR:ssä (m). */
+const EYE = 1.6;
+/** Tätä lähempänä pelaajaa olevat hahmot jäävät AR:ssä pois, jotta oma joukko ei täytä kuvaa (m). */
+const AR_CLEAR = 5;
+/** AR: hahmot lähellä miltei luonnollisen kokoisia, kaukana isompia, jotta ne erottuvat puhelimen ruudulta. */
+const arScale = (d: number) => (1.2 + 1.2 * Math.min(1, Math.max(0, (d - 15) / 65))) / FIG;
 /** Kameran lähtösuunta: niin loivasti, että taivaanranta ja vuoret näkyvät kuvan yläreunassa. */
 const VIEW = new THREE.Vector3(0, 190, 450);
 /** Aurinko katsottuun kohtaan nähden: matalalla lännessä, joten varjot ovat pitkiä. */
@@ -235,6 +242,15 @@ export class World3D {
   private readonly plants = plantMaterial(this.waterTime);
   private treeKey = '';
   private disposed = false;
+  private readonly unlisten: () => void;
+  /** Maaston korkeuskerroin: AR:ssä todellinen, koska kuva asettuu oikean maiseman päälle. */
+  private readonly exag: number;
+  /** AR: peittäjien lähiraja (m) ja materiaalit. */
+  private readonly arNear = { value: 7 };
+  private occluders: THREE.ShaderMaterial[] = [];
+  private outline: THREE.LineSegments | null = null;
+  private sunMark: THREE.Sprite | null = null;
+  private lens: ((w: number, h: number) => number) | null = null;
   private lastFrame = 0;
   /** Peräkkäisiä hitaita kuvia (nopeat kuvat vähentävät). */
   private slow = 0;
@@ -242,23 +258,25 @@ export class World3D {
   private stale = true;
   private down: { x: number; y: number; t: number; button: number } | null = null;
 
-  constructor(after: HTMLElement) {
+  /** ar = komentajan näkymä kameran kuvan päällä: läpinäkyvä tausta, todelliset korkeudet, ja maasto, talot ja puut vain peittävät. */
+  constructor(after: HTMLElement, readonly ar = false) {
+    this.exag = ar ? 1 : EXAGGERATION;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'w3d';
     after.after(this.canvas);
     this.mobile = matchMedia('(pointer: coarse)').matches;
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: ar, powerPreference: 'high-performance' });
     // Puhelimella hieman harvempi tarkkuus: pikseleitä 44 % vähemmän, ja varjostimelle jää varaa.
     this.renderer.setPixelRatio(Math.min(this.mobile ? 1.5 : 2, devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !ar;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = !this.mobile;
     this.scene.background = new THREE.Color(HAZE);
     this.scene.fog = new THREE.Fog(HAZE, 700, 5200);
-    this.camera = new THREE.PerspectiveCamera(50, 1, 2, 9000);
+    this.camera = new THREE.PerspectiveCamera(50, 1, ar ? 0.5 : 2, ar ? 4000 : 9000);
     this.camera.position.copy(VIEW);
 
     this.scene.add(new THREE.HemisphereLight('#cfe0ff', '#8a7650', 1.15));
@@ -269,7 +287,15 @@ export class World3D {
     this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.skyDome, this.sun, this.sun.target, this.world, this.pieces, this.fxGroup, this.rings);
 
+    if (ar) {
+      this.scene.background = null;
+      this.scene.fog = null;
+      this.renderer.setClearColor(0x000000, 0);
+      this.skyDome.visible = this.rings.visible = this.sun.castShadow = false;
+    }
+
     this.controls = new MapControls(this.camera, this.canvas);
+    this.controls.enabled = !ar;
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = false;
@@ -282,7 +308,7 @@ export class World3D {
 
     this.makeParts();
     // Mallin latauduttua puut ja rakennukset vaihdetaan malleihin (hahmot vaihtuvat itsestään seuraavassa kuvassa).
-    onModelLoaded(() => { this.treeKey = ''; for (const v of this.buildings.values()) v.key = ''; this.stale = true; });
+    this.unlisten = onModelLoaded(() => { this.treeKey = ''; for (const v of this.buildings.values()) v.key = ''; this.stale = true; });
     this.bindPointer();
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(this.canvas);
@@ -314,7 +340,7 @@ export class World3D {
     smooth.forEach((v, i) => { if (grid.cells[i] !== T.OUT && v < min2) min2 = v; });
     if (isFinite(min2)) min = min2;
     // Alueen muodon ulkopuoli (reuna) laskee pöydän tasolle, joten alue erottuu omana saarenaan.
-    const cellH = smooth.map((v, i) => grid.cells[i] === T.OUT ? -9 : (v - min) * EXAGGERATION - (grid.cells[i] === T.WATER ? 1.5 : 0));
+    const cellH = smooth.map((v, i) => grid.cells[i] === T.OUT ? -9 : (v - min) * this.exag - (grid.cells[i] === T.WATER ? 1.5 : 0));
 
     // Kulmapisteiden korkeus viereisten ruutujen keskiarvona; veden reunalla matalin, jotta ranta laskee veteen.
     const m = n + 1, corner = (this.corner = new Float32Array(m * m));
@@ -333,6 +359,7 @@ export class World3D {
 
     this.f = n;
     if (detail.dem) this.refine(grid, detail.dem, min);
+    if (this.ar) return this.addOccluders(grid, detail);
     const f = this.f, step = size / f, k = f + 1;
     const pos = new Float32Array(k * k * 3), uv = new Float32Array(k * k * 2), blocks: number[][] = Array.from({ length: BLOCKS * BLOCKS }, () => []);
     for (let j = 0; j <= f; j++) for (let i = 0; i <= f; i++) {
@@ -397,18 +424,80 @@ export class World3D {
     this.controls.maxDistance = Math.max(1200, size * 2.4);
   }
 
+  /** AR: maanpinta, talot ja puut peittävät takanaan olevat, mutta niiltä näkyy kameran kuva. */
+  private addOccluders(grid: Grid, detail: Detail): void {
+    const f = this.f, k = f + 1, step = this.size / f, pos = new Float32Array(k * k * 3), idx: number[] = [];
+    for (let j = 0; j <= f; j++) for (let i = 0; i <= f; i++) {
+      const v = j * k + i;
+      pos.set([-this.size / 2 + i * step, this.corner[v], this.size / 2 - j * step], v * 3);
+      if (i < f && j < f) idx.push(v, v + 1, v + k, v + 1, v + k + 1, v + k);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    const ground = (x: number, y: number) => this.heightAt(x, y), first = (o: THREE.Object3D) => { o.renderOrder = -1; return o; };
+    const land = occluderMaterial({ value: 0 }, '#000000'), wall = occluderMaterial(this.arNear, '#ff9a2e'), leaf = occluderMaterial(this.arNear, '#4ade80');
+    const { solid, edges } = houseOccluders(detail.houses ?? gridHouses(grid), ground);
+    const all = detail.trees ?? gridTrees(grid), cap = this.mobile ? 16000 : 40000;
+    const trees = all.length > cap ? [...all].sort((a, b) => b.h - a.h).slice(0, cap) : all;
+    this.occluders = [wall, leaf];
+    this.outline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: '#ffb347' }));
+    this.outline.visible = false;
+    this.terrain = new THREE.Group();
+    this.terrain.add(first(new THREE.Mesh(geo, land)), first(new THREE.Mesh(solid, wall)), ...treeOccluders(trees, this.size, ground, leaf).map(first), this.outline);
+    this.world.add(this.terrain);
+  }
+
+  /** AR: kohdistuksen aikana talot ja puut näkyvät läpikuultavina. sun = auringon suunta (°) ja korkeus (°), jos se on ylhäällä. */
+  setAligning(on: boolean, sun: { azimuth: number; altitude: number } | null = null): void {
+    for (const m of this.occluders) showOccluder(m, on);
+    if (this.outline) this.outline.visible = on;
+    if (on && sun && !this.sunMark) {
+      this.sunMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture('sun', () => emojiCanvas('☀️')), depthTest: false, transparent: true, sizeAttenuation: false }));
+      this.sunMark.scale.set(0.09, 0.09, 1);
+      this.sunMark.renderOrder = 20;
+      this.scene.add(this.sunMark);
+    }
+    if (!this.sunMark) return;
+    this.sunMark.visible = on && !!sun;
+    if (sun) {
+      const a = (sun.azimuth * Math.PI) / 180, e = (sun.altitude * Math.PI) / 180;
+      this.sunMark.userData.dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(2000);
+    }
+  }
+
+  /** AR: kameran pystykulma (°) näytön koosta. */
+  setLens(lens: (w: number, h: number) => number): void {
+    this.lens = lens;
+    this.fit();
+  }
+
+  /**
+   * AR: kamera pelaajan silmiin. Kulmat selaimen asentotapahtumasta (°), yaw = kierto gyroskoopin suunnasta kartan pohjoiseen.
+   * blind = GPS:n virhe (m): sitä lähempänä olevat puut ja seinät eivät peitä.
+   */
+  look(p: Vec2, e: { alpha: number; beta: number; gamma: number }, screenAngle: number, yaw: number, blind: number): void {
+    const d = Math.PI / 180, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(e.beta * d, e.alpha * d, -e.gamma * d, 'YXZ'));
+    q.multiply(new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -screenAngle * d));
+    this.camera.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw * d).multiply(q);
+    this.camera.position.set(p.x, this.heightAt(p.x, p.y) + EYE, -p.y);
+    this.arNear.value = Math.min(15, Math.max(6, blind));
+    const dir = this.sunMark?.userData.dir as THREE.Vector3 | undefined;
+    if (dir) this.sunMark!.position.copy(this.camera.position).add(dir);
+  }
+
   /** Tarkka pinta oikeasta maanpintamallista: puhelimella noin 5 m, tietokoneella 2,5 m välein. Pienemmät muodot näkyvät valossa (normalTexture). */
   private refine(grid: Grid, dem: Dem, min: number): void {
     const { n, size } = this, f = Math.min(this.mobile ? 256 : 512, Math.round(size / (this.mobile ? 5 : 2.5))), k = f + 1, out = new Float32Array(k * k);
     const cell = (i: number, j: number) => grid.cells[Math.min(n - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
     for (let j = 0; j <= f; j++) for (let i = 0; i <= f; i++) {
       const cx = (i / f) * n, cy = (j / f) * n, v = j * k + i;
-      if (cell(Math.floor(cx - 1e-6), Math.floor(cy - 1e-6)) === T.OUT && cell(Math.floor(cx), Math.floor(cy)) === T.OUT) { out[v] = -9; continue; }
+      if (!this.ar && cell(Math.floor(cx - 1e-6), Math.floor(cy - 1e-6)) === T.OUT && cell(Math.floor(cx), Math.floor(cy)) === T.OUT) { out[v] = -9; continue; }
       // Veden osuus lähimmistä neljästä ruudusta: ranta laskee loivasti veteen
       const x = cx - 0.5, y = cy - 0.5, x0 = Math.floor(x), y0 = Math.floor(y);
       let wet = 0;
       for (let q = 0; q < 4; q++) if (cell(x0 + (q & 1), y0 + (q >> 1)) === T.WATER) wet += (q & 1 ? x - x0 : 1 - x + x0) * (q >> 1 ? y - y0 : 1 - y + y0);
-      out[v] = (dem.at({ x: (i / f - 0.5) * size, y: (j / f - 0.5) * size }) - min) * EXAGGERATION - 1.5 * wet;
+      out[v] = (dem.at({ x: (i / f - 0.5) * size, y: (j / f - 0.5) * size }) - min) * this.exag - 1.5 * wet;
     }
     this.f = f;
     this.corner = out;
@@ -613,6 +702,8 @@ export class World3D {
     }
     const old = this.terrain?.children[0] as THREE.Mesh | undefined;
     this.terrain = null;
+    this.occluders = [];
+    this.outline = null;
     // Pinnan tekstuurit (ilmakuva, valaistus) vapautuvat materiaalin mukana.
     (old?.material as THREE.Material | undefined)?.dispose();
     for (const p of this.patches) p.mesh.dispose();
@@ -710,14 +801,15 @@ export class World3D {
       s.y = s.fy + (s.ty - s.fy) * k;
       s.hd = lerpAngle(s.fhd, s.thd, Math.min(1, k * 1.6));
       if (k >= 1) s.speed = 0;
+      const away = this.ar ? Math.hypot(s.x - this.camera.position.x, s.y + this.camera.position.z) : 0, near = this.ar ? arScale(away) : 1;
       const sp = s.sp, boss = sp.kind === 'commander', kind = sp.mounted ? 'knight' : sp.kind, look = LOOKS[kind], body = BODY[kind];
       const count = drawnCount(kind, sp.n, sp.max);
       team.set(sp.color);
       if (sp.selected) team.lerp(white, 0.4);
       tint.set(TINT[kind] ?? '#ffffff');
-      const slots = this.slots(sp.formation, count), gap = SPACING * look.spacing;
+      const slots = this.slots(sp.formation, count), gap = SPACING * look.spacing * near;
       const F = { x: Math.cos(s.hd), y: Math.sin(s.hd) }, R = { x: Math.sin(s.hd), y: -Math.cos(s.hd) };
-      const size = FIG * look.size * (EXTRA[kind] ?? 1), lift = FLY_HEIGHT[kind] ?? 0;
+      const size = FIG * look.size * (EXTRA[kind] ?? 1) * near, lift = FLY_HEIGHT[kind] ?? 0;
       q.setFromAxisAngle(up, s.hd);
       // Valmis malli, jos se on latautunut. Tarkkuus kameran etäisyyden mukaan; puhelimella aina kevyempi.
       const um = UNIT_MODEL[kind], mdl = um ? model(um.name) : null;
@@ -732,6 +824,7 @@ export class World3D {
         let x = s.x + (F.x * f + R.x * r) * gap, y = s.y + (F.y * f + R.y * r) * gap, bob = 0;
         if (sp.fighting) { const l = Math.sin(t * 9 + ph) * 0.35 * FIG; x += F.x * l; y += F.y * l; }
         else if (s.speed > 0.3) bob = Math.abs(Math.sin(t * look.stride * 3.2 + ph)) * 0.12 * size;
+        if (this.ar && Math.hypot(x - this.camera.position.x, y + this.camera.position.z) < AR_CLEAR) continue;
         const ground = this.heightAt(x, y);
         pos.set(x, ground + bob + (lift ? lift + Math.sin(t * 2 + ph) * 1.2 : 0), -y);
         scl.setScalar(size);
@@ -766,7 +859,7 @@ export class World3D {
         }
       }
       // Joukot erottuvat kuvakkeina aina, paitsi aivan läheltä katsottuna; komentaja aina.
-      const wantIcon = showIcons || boss;
+      const wantIcon = this.ar ? away > 12 : showIcons || boss;
       let icon = this.far.get(id);
       if (wantIcon) {
         if (!icon) {
@@ -781,7 +874,7 @@ export class World3D {
         // Kuvake puiden latvojen yläpuolelle, ettei se näytä uppoavan metsään.
         // Linnassaan oleva komentaja näkyy linnan huipulla, jotta merkki ei peitä linnaa.
         const home = boss ? [...this.buildings.values()].find((v) => v.type === 'castle' && Math.hypot(v.group.position.x - s.x, -v.group.position.z - s.y) < 24) : null;
-        icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + (home ? home.height * home.up + 3 : Math.max(size * 2.4, 14)), -s.y);
+        icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + (home ? home.height * home.up + 3 : this.ar ? size * 2.2 : Math.max(size * 2.4, 14)), -s.y);
         icon.visible = true;
       } else if (icon) icon.visible = false;
     }
@@ -827,7 +920,7 @@ export class World3D {
         group.position.set(b.x, this.heightAt(b.x, b.y), -b.y);
         group.rotation.y = hash(b.id * 7) * 0.6 - 0.3;
         group.traverse((ch) => { ch.castShadow = ch.receiveShadow = true; });
-        const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
+        const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: this.ar, depthWrite: false, transparent: true, sizeAttenuation: false }));
         label.center.set(0.5, 0);
         label.renderOrder = 11;
         this.pieces.add(group, label);
@@ -933,7 +1026,7 @@ export class World3D {
     const { color, share, wait } = placeState(g, fid, p), key = `${color}|${Math.round(share * 12)}|${wait > 0 ? 1 : 0}`;
     let v = this.places.get(p.id);
     if (!v) {
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: this.ar, depthWrite: false, transparent: true, sizeAttenuation: false }));
       label.center.set(0.5, 0);
       label.renderOrder = 10;
       label.scale.set(0.04, 0.04, 1);
@@ -1015,7 +1108,7 @@ export class World3D {
         reach.position.copy(group.position).negate();
         group.add(reach);
       }
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, sizeAttenuation: false }));
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: this.ar, depthWrite: false, transparent: true, sizeAttenuation: false }));
       label.center.set(0.5, 0);
       label.renderOrder = 11;
       label.position.set(site.x, group.position.y + (tower ? OBELISK_HEIGHT + 3 : 11), -site.y);
@@ -1384,7 +1477,7 @@ export class World3D {
   render(): void {
     if (this.disposed) return;
     const now = performance.now();
-    this.controls.update();
+    if (!this.ar) this.controls.update();
     this.keepPace(now);
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
@@ -1401,7 +1494,9 @@ export class World3D {
     for (const v of this.sites.values()) if (v.spin && v.spin.visible) v.spin.rotation.y = now / 1400;
     // Varjokamera seuraa katsottua kohtaa, jotta varjot pysyvät tarkkoina lähellä.
     const t = this.controls.target;
-    if (!this.mobile) {
+    if (this.ar) {
+      // Ei varjoja: valon suunta riittää
+    } else if (!this.mobile) {
       this.sun.position.copy(t).add(SUN);
       this.sun.target.position.copy(t);
     } else if (this.stale) {
@@ -1445,7 +1540,8 @@ export class World3D {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // Pystynäytöllä katsottu kohta hieman keskikohdan alapuolelle: ylänapit eivät peitä taivaanrantaa.
-    if (h > w) this.camera.setViewOffset(w, h, 0, -h * 0.05, w, h);
+    if (this.lens) this.camera.fov = this.lens(w, h);
+    if (h > w && !this.ar) this.camera.setViewOffset(w, h, 0, -h * 0.05, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
@@ -1457,7 +1553,7 @@ export class World3D {
     c.addEventListener('pointerup', (e) => {
       const d = this.down;
       this.down = null;
-      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
+      if (this.ar || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 600) return;
       const at = local(e), p = this.pick(at);
       if (!p) return;
       if (d.button === 2) this.onRight?.(p, e.shiftKey);
@@ -1473,7 +1569,7 @@ export class World3D {
 
   dispose(): void {
     this.disposed = true;
-    onModelLoaded(null);
+    this.unlisten();
     this.resize.disconnect();
     this.controls.dispose();
     this.clearWorld();
@@ -1523,7 +1619,7 @@ export class World3D {
     const k = `s${key}`;
     let m = this.mats.get(k) as THREE.SpriteMaterial | undefined;
     if (!m) {
-      m = new THREE.SpriteMaterial({ map: this.texture(key, make), depthTest: false, transparent: true, sizeAttenuation: false });
+      m = new THREE.SpriteMaterial({ map: this.texture(key, make), depthTest: this.ar, depthWrite: false, transparent: true, sizeAttenuation: false });
       this.mats.set(k, m);
     }
     return m;

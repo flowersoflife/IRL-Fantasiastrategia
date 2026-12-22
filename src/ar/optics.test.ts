@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import { deltaAngleDegrees } from '../core/geo';
+import { attitude, declination } from '../location/attitude';
+import { focalPixels, PoseSwitch, sunPosition, verticalFov, WalkGuard, YawFuser } from './optics';
+
+const near = (a: number, b: number, tol = 0.01) => expect(Math.abs(deltaAngleDegrees(a, b))).toBeLessThan(tol);
+
+describe('puhelimen asento', () => {
+  it('vaakatasossa suunta on 360 − alpha ja kamera osoittaa maahan', () => {
+    const a = attitude(270, 0, 0);
+    near(a.heading, 90);
+    expect(a.pitch).toBeCloseTo(-90);
+  });
+  it('suunta ei hyppää, kun puhelin kallistuu pystyasennon yli', () => {
+    // Sama suunta (itä) juuri ennen pystyasentoa ja sen jälkeen, kun selain ilmoittaa kulmat toisin päin
+    near(attitude(270, 80, 0).heading, 90);
+    near(attitude(270, 100, 0).heading, 90);
+    near(attitude(90, 80, 180).heading, attitude(270, 100, 0).heading);
+    expect(attitude(270, 90, 0).pitch).toBeCloseTo(0);
+    expect(attitude(270, 60, 0).pitch).toBeCloseTo(-30);
+  });
+  it('näytön kierto huomioidaan vaakatasossa ja pystyssä', () => {
+    near(attitude(0, 0, 0, 90).heading, 90);
+    // Vaaka-asento pystyssä: laitteen oikea reuna ylhäällä (gamma −90), kamera katsoo laitteen −z-suuntaan
+    const a = attitude(0, 0, -90, 90);
+    expect(a.pitch).toBeCloseTo(0);
+    near(a.heading, 90);
+  });
+  it('eranto Suomessa', () => {
+    expect(declination({ lat: 60.4, lon: 25.1 })).toBeCloseTo(10.65, 0);
+    expect(declination({ lat: 69.9, lon: 27 })).toBeCloseTo(15.86, 0);
+    expect(declination({ lat: 40, lon: 0 })).toBe(0);
+  });
+});
+
+describe('asennon vaihto', () => {
+  it('vaihtaa vasta selvästä asennosta ja hetken jälkeen', () => {
+    const s = new PoseSwitch();
+    expect(s.update(-20, 0)).toBe(false);
+    expect(s.update(-20, 0.3)).toBe(true);
+    expect(s.update(-45, 1)).toBe(false);
+    expect(s.update(-45, 2)).toBe(false);
+    s.update(-70, 3);
+    expect(s.update(-70, 3.3)).toBe(true);
+    expect(s.upright).toBe(false);
+  });
+});
+
+describe('katselusuunta', () => {
+  /** Puhelin pyörii, gyroskoopin nollakohta on 100° sivussa ja kompassi näyttää err astetta väärin. */
+  const run = (f: YawFuser, from: number, to: number, err: number, drift = 0) => {
+    const n = Math.round((to - from) * 20);
+    for (let i = 0; i < n; i++) {
+      const t = from + i / 20;
+      const h = 40 + Math.sin(t) * 30;
+      f.relative(h - 100 + drift * t, t);
+      f.absolute(h + err, t);
+    }
+    return 40 + Math.sin(to - 0.05) * 30;
+  };
+  it('kohdistus poistaa kompassin virheen ja pysyy', () => {
+    const f = new YawFuser();
+    near(run(f, 0, 10, 15) + 15, f.heading, 1);
+    f.turn(-15);
+    f.align();
+    expect(f.bias).toBeCloseTo(-15, 0);
+    near(run(f, 10, 60, 15), f.heading, 1);
+  });
+  it('kohdistettu suunta ei seuraa kompassin häiriötä mutta korjaa ryömintää', () => {
+    const f = new YawFuser();
+    run(f, 0, 5, 0);
+    f.align();
+    near(run(f, 5, 30, 90), f.heading, 1);
+    near(run(f, 30, 330, 0, 0.03), f.heading, 5);
+  });
+  it('tauon jälkeen suunta haetaan uudelleen kompassista', () => {
+    const f = new YawFuser();
+    run(f, 0, 5, 0);
+    f.align();
+    f.relative(200, 60);
+    expect(f.ready).toBe(false);
+    f.absolute(10, 60);
+    near(f.heading, 10);
+    expect(f.aligned).toBe(false);
+  });
+});
+
+describe('kameran kuvakulma', () => {
+  it('pystynäytöllä pitkä sivu on pystyssä ja leveä näyttö rajaa kuvaa', () => {
+    expect(verticalFov(focalPixels(720, 1280, 360, 640, 65), 640)).toBeCloseTo(65);
+    expect(verticalFov(focalPixels(720, 1280, 400, 860, 65), 860)).toBeCloseTo(65);
+    expect(verticalFov(focalPixels(720, 1280, 640, 640, 65), 640)).toBeLessThan(45);
+  });
+});
+
+describe('kävely', () => {
+  it('peittää kävellessä, ei yksittäisestä hypystä, ja avaa pysähtyessä', () => {
+    const g = new WalkGuard();
+    g.update({ x: 0, y: 0 }, 0, 0);
+    expect(g.update({ x: 3, y: 0 }, 2, 1)).toBe(false);
+    g.update({ x: 3, y: 0 }, 0, 2);
+    g.update({ x: 4, y: 0 }, 1.3, 3);
+    expect(g.update({ x: 5, y: 0 }, 1.3, 4)).toBe(true);
+    g.update({ x: 5, y: 0 }, 0, 5);
+    expect(g.update({ x: 5, y: 0 }, 0, 6)).toBe(false);
+  });
+  it('toimii ilman laitteen vauhtia', () => {
+    const g = new WalkGuard();
+    for (let t = 0; t <= 8; t++) g.update({ x: t * 1.3, y: 0 }, null, t);
+    expect(g.walking).toBe(true);
+  });
+});
+
+describe('aurinko', () => {
+  it('on etelässä keskipäivällä ja matalalla talvipäivänseisauksena', () => {
+    // Helsinki 21.12.2026: aurinko etelässä noin klo 12.18 Suomen aikaa, korkeus 90 − 60,17 − 23,44 = 6,4°
+    const s = sunPosition(new Date('2026-12-21T10:18:00Z'), { lat: 60.17, lon: 24.94 });
+    near(s.azimuth, 180, 1);
+    expect(s.altitude).toBeCloseTo(6.4, 0);
+  });
+  it('nousee idästä päiväntasauksena', () => {
+    const s = sunPosition(new Date('2026-03-20T04:20:00Z'), { lat: 60.17, lon: 24.94 });
+    near(s.azimuth, 90, 3);
+    expect(Math.abs(s.altitude)).toBeLessThan(2);
+  });
+});
