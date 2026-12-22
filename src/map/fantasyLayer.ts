@@ -1,5 +1,6 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import L from 'leaflet';
+import { chance, crag, facing, ringArea, type Point } from './crag';
 import { loadGrove, TINT_MARGIN, TINT_N, type Grove } from './canopy';
 import { Cover, CoverTile, loadCover } from './landCover';
 import { loadRelief, ReliefTile } from './elevation';
@@ -18,8 +19,8 @@ const BUFFER = 4;
 const MAP_FONT = 'Cinzel';
 const PLACES = /^(city|town|village|hamlet|suburb|quarter|neighbourhood|island|islet|isolated_dwelling)$/;
 
-/** Talon katto: harjan suunta ja puolileveys tiilen yksikköinä. */
-interface Roof { path: Path2D; x: number; y: number; angle: number; reach: number; tone: number }
+/** Talo kalliona: rajat tiilen yksikköinä, ääriviiva ja pinnat sävyittäin. */
+interface Rock { x0: number; y0: number; x1: number; y1: number; readonly art: { outline: Path2D; tones: [string, Path2D][] } }
 
 interface Sheet {
   extent: number;
@@ -27,7 +28,7 @@ interface Sheet {
   line: Record<string, Path2D>;
   /** Rantaviiva ilman tiilen leikkausreunoja. */
   shore: Path2D | null;
-  roofs: Roof[];
+  rocks: Rock[];
   relief: ReliefTile | null;
   cover: CoverTile | null;
   coverTint: HTMLCanvasElement | null;
@@ -37,9 +38,10 @@ interface Sheet {
 }
 
 function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile | null, tx: number, ty: number): Sheet {
-  const s: Sheet = { extent: 4096, fill: {}, line: {}, shore: null, roofs: [], relief, cover, coverTint: cover && tint(cover), landTint: cover && tint(cover, false), labels: [] };
+  const s: Sheet = { extent: 4096, fill: {}, line: {}, shore: null, rocks: [], relief, cover, coverTint: cover && tint(cover), landTint: cover && tint(cover, false), labels: [] };
   for (const [name, layer] of Object.entries(tile.layers)) {
     s.extent = layer.extent;
+    const unit = tileMeters(ty, SOURCE_ZOOM) / s.extent;
     for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i), cls = String(f.properties.class ?? '');
       if (name === 'place' || name === 'water_name') {
@@ -54,7 +56,7 @@ function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile |
       const group = f.type === 3 ? s.fill : s.line, path = (group[kind] ??= new Path2D());
       for (const l of f.loadGeometry()) {
         if (kind === 'water') addShore((s.shore ??= new Path2D()), l, s.extent);
-        if (kind === 'building') { const roof = roofOf(l, tx * s.extent, ty * s.extent); if (roof) s.roofs.push(roof); }
+        if (kind === 'building') { const rock = rockOf(l.slice(0, -1), tx * s.extent, ty * s.extent, unit); if (rock) s.rocks.push(rock); }
         l.forEach((p, k) => (k ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));
         if (f.type === 3) path.closePath();
       }
@@ -62,6 +64,9 @@ function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile |
   }
   return s;
 }
+
+/** Karttatiilen leveys metreinä. */
+const tileMeters = (y: number, z: number) => (40075016.686 * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))))) / 2 ** z;
 
 type Ring = { x: number; y: number }[];
 
@@ -78,20 +83,38 @@ function addShore(path: Path2D, ring: Ring, extent: number): void {
   }
 }
 
-/** Katon harja talon pisimmän seinän suuntaan. */
-function roofOf(ring: Ring, gx: number, gy: number): Roof | null {
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, best = 0, angle = 0;
-  const path = new Path2D();
-  ring.forEach((p, i) => {
-    if (i) path.lineTo(p.x, p.y); else path.moveTo(p.x, p.y);
-    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
-    const q = ring[(i + 1) % ring.length], d = Math.hypot(q.x - p.x, q.y - p.y);
-    if (d > best) { best = d; angle = Math.atan2(q.y - p.y, q.x - p.x); }
-  });
-  if (ring.length < 3) return null;
-  path.closePath();
-  const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
-  return { path, x, y, angle, reach: Math.hypot(x1 - x0, y1 - y0), tone: rnd(Math.floor(gx + x), Math.floor(gy + y), 71) };
+/** Kallion sävyt varjosta valoon ja viimeisenä sammal. */
+const STONE = ['#645a52', '#81766b', '#9a8e7f', '#aea18d', '#c4b79f', '#98a066'];
+
+/** Talo kalliona. Sivujen rosot tehdään vasta, kun kallio tulee näkyviin. */
+function rockOf(ring: Ring, gx: number, gy: number, unit: number): Rock | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of ring) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  // Reiät (sisäpihat) kiertävät toisin päin
+  if (ringArea(ring) * unit * unit < 6) return null;
+  let art: Rock['art'] | null = null;
+  return {
+    x0, y0, x1, y1,
+    get art() {
+      if (art) return art;
+      const tones = STONE.map(() => new Path2D()), outline = new Path2D(), used = new Set<number>();
+      const at = ([x, y]: Point): [number, number] => [x / unit - gx, -y / unit - gy];
+      const facets = crag(ring.map((p) => ({ x: (p.x + gx) * unit, y: -(p.y + gy) * unit })), 5);
+      let pen = false;
+      for (const f of facets) {
+        const [nx, ny, nz] = facing(f), light = nz * 0.62 + (ny - nx) * 0.55, r = chance(f.a[0] + f.b[0], f.c[1], 21);
+        // Sammal kasvaa laikkuina, ei pinta kerrallaan
+        const mossy = chance(Math.round(f.a[0] / 9), Math.round(f.a[1] / 9), 22) < 0.3;
+        const tone = f.top && nz > 0.8 && mossy ? 5 : Math.max(0, Math.min(4, Math.floor(f.top ? 1.7 + (light - 0.55) * 5 + r * 0.5 : (light + 0.35) * 3.4)));
+        const [a, b, c] = [at(f.a), at(f.b), at(f.c)], path = tones[tone];
+        path.moveTo(...a); path.lineTo(...b); path.lineTo(...c); path.closePath();
+        used.add(tone);
+        if (!f.top && !f.a[2] && !f.b[2]) { if (pen) outline.lineTo(...b); else { outline.moveTo(...a); outline.lineTo(...b); pen = true; } }
+      }
+      outline.closePath();
+      return (art = { outline, tones: [...used].map((t) => [STONE[t], tones[t]]) });
+    },
+  };
 }
 
 function kindOf(layer: string, cls: string, tunnel: boolean): string | null {
@@ -164,8 +187,6 @@ const TINTS: [string, string][] = [
   ['grass', 'rgba(142,166,70,.42)'], ['farmland', 'rgba(226,172,58,.5)'], ['wood', 'rgba(58,98,52,.58)'],
   ['wetland', 'rgba(86,128,116,.5)'], ['rock', 'rgba(130,120,105,.4)'], ['sand', 'rgba(240,215,140,.6)'],
 ];
-
-const ROOFS: [string, string][] = [['#8f3f2c', '#c9694a'], ['#7a4a28', '#b98246'], ['#4f5661', '#8390a0'], ['#93692c', '#d6a950']];
 
 function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: number, coords: L.Coords, dpr: number): void {
   const step = 2 ** Math.max(0, z - SOURCE_ZOOM), k = (SIZE * step) / s.extent;   // lähdetiilen yksikkö pikseleinä
@@ -322,36 +343,25 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
   stroke(s.line.highway, 8.4 * zoom, '#e6bd74');
   stroke(s.line.highway, 1.2 * zoom, 'rgba(120,76,34,.6)', [7 * zoom, 6 * zoom]);
 
-  // Talot: varjo, harjakatto ja valo luoteesta
+  // Talot rosoisina kallioina: varjo, lohkopinnat (valo luoteesta) ja muste
   if (z >= 15 && s.fill.building) {
-    const lift = 3.2 * zoom / k;
+    const lift = 3.2 * zoom / k, edge = 8 / k, x0 = ox / k - edge, y0 = oy / k - edge, x1 = (ox + SIZE) / k + edge, y1 = (oy + SIZE) / k + edge;
+    const seen = s.rocks.filter((r) => r.x1 > x0 && r.x0 < x1 && r.y1 > y0 && r.y0 < y1);
     c.translate(lift, lift * 1.1);
-    fill(s.fill.building, 'rgba(50,28,12,.45)');
+    const plain = z < 16;
+    if (plain) fill(s.fill.building, 'rgba(50,28,12,.45)'); else for (const r of seen) fill(r.art.outline, 'rgba(50,28,12,.45)');
     units();
-    for (const roof of s.roofs) {
-      const [dark, light] = ROOFS[Math.floor(roof.tone * ROOFS.length)];
-      fill(roof.path, dark);
-      // Harjan valoisa puoli
-      const nx = -Math.sin(roof.angle), ny = Math.cos(roof.angle), side = nx + ny < 0 ? 1 : -1, r = roof.reach;
-      const dx = Math.cos(roof.angle) * r, dy = Math.sin(roof.angle) * r;
-      c.save();
-      c.clip(roof.path);
-      c.beginPath();
-      c.moveTo(roof.x - dx, roof.y - dy);
-      c.lineTo(roof.x + dx, roof.y + dy);
-      c.lineTo(roof.x + dx + nx * side * r, roof.y + dy + ny * side * r);
-      c.lineTo(roof.x - dx + nx * side * r, roof.y - dy + ny * side * r);
-      c.fillStyle = light;
-      c.fill();
-      c.beginPath();
-      c.moveTo(roof.x - dx, roof.y - dy);
-      c.lineTo(roof.x + dx, roof.y + dy);
-      c.lineWidth = 1.3 / k;
-      c.strokeStyle = 'rgba(50,24,12,.8)';
-      c.setLineDash([]);
-      c.stroke();
-      c.restore();
-      stroke(roof.path, 1.5, INK);
+    // Kaukaa lohkopinnat olisivat alle kuvapisteen kokoisia: riittää valoisa laki tummalla tyvellä.
+    if (plain) {
+      stroke(s.fill.building, 1.5, INK);
+      fill(s.fill.building, STONE[1]);
+      c.translate(-0.8 / k, -0.8 / k);
+      fill(s.fill.building, STONE[3]);
+      units();
+    } else for (const r of seen) {
+      fill(r.art.outline, STONE[1]);
+      for (const [color, path] of r.art.tones) fill(path, color);
+      stroke(r.art.outline, 1.5, INK);
     }
   }
 
@@ -371,7 +381,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
   };
   if (grove) {
     // Oikeat puut paikoillaan. Kaukaa ne eivät mahdu vierekkäin, joten jokaisesta ruudusta piirretään vain korkein.
-    const tile = SIZE * step, crown = (h: number) => 2.2 + 0.17 * h, meters = (40075016.686 * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - (2 * coords.y) / 2 ** z))))) / 2 ** z / SIZE;
+    const tile = SIZE * step, crown = (h: number) => 2.2 + 0.17 * h, meters = tileMeters(coords.y, z) / SIZE;
     const tall = Math.max(size * 2.5, crown(18) / meters / 0.72), list = treeSprites(tall, dpr), cell = Math.max(8.5, tall * 0.42), reach = tall * 2;
     const wx = coords.x * SIZE, wy = coords.y * SIZE, taken = new Set<string>(), spots: [number, number, number, number][] = [];
     for (const t of grove.trees) {

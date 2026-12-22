@@ -22,6 +22,7 @@
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",
     "@types/three": "^0.187.0",
+    "earcut": "^3.2.5",
     "leaflet": "^1.9.4",
     "mqtt": "^5.18.0",
     "pbf": "^5.2.1",
