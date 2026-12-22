@@ -55,6 +55,10 @@ const MAX_FIGS = 6000;
 const EYE = 1.6;
 /** Tätä lähempänä pelaajaa olevat hahmot jäävät AR:ssä pois, jotta oma joukko ei täytä kuvaa (m). */
 const AR_CLEAR = 5;
+/** Linnan mittakaava AR:ssä: noin 28 m leveä ja 18 m korkea. Kartalla se on yli kaksi kertaa isompi, ja pelaaja seisoisi usein sen sisällä. */
+const AR_CASTLE = 0.6;
+/** AR: rakennus jää pois, kun pelaaja on sen sisällä tai näin lähellä seinää (m), jotta seinä ei peitä koko kuvaa. */
+const AR_WALL = 3;
 /** AR: hahmot lähellä miltei luonnollisen kokoisia, kaukana isompia, jotta ne erottuvat puhelimen ruudulta. */
 const arScale = (d: number) => (1.2 + 1.2 * Math.min(1, Math.max(0, (d - 15) / 65))) / FIG;
 /** Kameran lähtösuunta: niin loivasti, että taivaanranta ja vuoret näkyvät kuvan yläreunassa. */
@@ -915,7 +919,7 @@ export class World3D {
       const lvl = b.type === 'castle' ? g.f(b.side).castleLevel : b.lvl;
       let v = this.buildings.get(b.id);
       if (!v) {
-        const { group, height } = buildingModel(b.type, color, (c) => this.masonry(c)), big = SCALE[b.type] ?? 1.3;
+        const { group, height } = buildingModel(b.type, color, (c) => this.masonry(c)), big = this.ar && b.type === 'castle' ? AR_CASTLE : SCALE[b.type] ?? 1.3;
         group.scale.setScalar(big);
         group.position.set(b.x, this.heightAt(b.x, b.y), -b.y);
         group.rotation.y = hash(b.id * 7) * 0.6 - 0.3;
@@ -987,6 +991,7 @@ export class World3D {
     v.height = h.h;
     v.placed = false;
     v.modeled = true;
+    delete v.group.userData.reach;
   }
 
   /** Komentajan kävelykohde: kruunumerkki, rengas maassa ja katkoviiva komentajasta (eri kuin joukkojen 📍). */
@@ -1481,6 +1486,7 @@ export class World3D {
     this.keepPace(now);
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
+    if (this.ar) this.clearView();
     this.updateTrees();
     // Osuma voi päivityksen aikana lisätä uusia efektejä (välähdys, pöly): ne kerätään uuteen listaan, jotta ne eivät huku.
     const current = this.effects;
@@ -1508,6 +1514,15 @@ export class World3D {
     this.skyDome.position.copy(this.camera.position);
     this.waterTime.value = (now / 1000) % 1000;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** AR: piilottaa rakennukset ja kohteet, joiden sisällä tai aivan vieressä pelaaja seisoo. */
+  private clearView(): void {
+    const c = this.camera.position;
+    for (const { group } of [...this.buildings.values(), ...this.sites.values()]) {
+      group.userData.reach ??= reach(group);
+      group.visible = Math.hypot(group.position.x - c.x, group.position.z - c.z) > group.userData.reach + AR_WALL;
+    }
   }
 
   /** Jos puhelin ei jaksa (alle noin 22 kuvaa sekunnissa), piirtotarkkuutta lasketaan portaittain. */
@@ -1631,6 +1646,12 @@ export class World3D {
 // ---------------------------------------------------------------------------------------------
 
 /** Rakennusten koko pienoismallin mitoista: linna hallitsee maisemaa. */
+/** Ryhmän säde keskipisteestään vaakatasossa (m). */
+function reach(group: THREE.Object3D): number {
+  const b = new THREE.Box3().setFromObject(group), p = group.position;
+  return Math.max(b.max.x - p.x, p.x - b.min.x, b.max.z - p.z, p.z - b.min.z);
+}
+
 const SCALE: Partial<Record<BuildingType, number>> = { castle: 1.6 };
 /** Valaistu ikkuna. */
 const GLOW = '#ffd98a';
