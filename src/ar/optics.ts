@@ -4,16 +4,19 @@ import { deltaAngleDegrees, normalizeDegrees, type GeoCoordinate } from '../core
 
 const D2R = Math.PI / 180;
 
-/** Asennon vaihto: kartta, kun kamera osoittaa selvästi alas, ja komentajan näkymä, kun puhelin on pystyssä. Rajojen väli estää räpsymisen. */
+/**
+ * Asennon vaihto: komentajan näkymä, kun puhelin on selvästi pystyssä, ja kartta, kun se lasketaan. Karttaa luetaan usein
+ * 30–60° kallistuksessa, joten nostoksi kelpaa vasta lähes pysty asento, joka kestää hetken. Ylösalaisin (taskussa) ei ole nosto.
+ */
 export class PoseSwitch {
   upright = false;
   private since: number | null = null;
-  /** pitch = kameran kallistus (°), t = aika (s). Palauttaa true, kun tila vaihtui. */
-  update(pitch: number, t: number): boolean {
-    const want = this.upright ? pitch > -55 : pitch > -35;
+  /** pitch = kameran kallistus (°), t = aika (s), up = ruudun yläreunan nousu (−1–1). Palauttaa true, kun tila vaihtui. */
+  update(pitch: number, t: number, up = 1): boolean {
+    const want = up > 0.5 && (this.upright ? pitch > -38 : pitch > -18);
     if (want === this.upright) { this.since = null; return false; }
     this.since ??= t;
-    if (t - this.since < 0.25) return false;
+    if (t - this.since < (want ? 0.6 : 0.25)) return false;
     this.upright = want;
     this.since = null;
     return true;

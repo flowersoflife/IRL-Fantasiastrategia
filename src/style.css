@@ -400,3 +400,8 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .ar-align input { flex: 1; min-width: 0; }
 .ar-row { display: flex; gap: 6px; }
 .ar-row .ar-btn { flex: 1 1 auto; padding: 0 6px !important; }
+#hud > .ar-ask { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translateX(-50%); z-index: 6; width: min(320px, 88vw); box-sizing: border-box; padding: 12px 14px; border-radius: 16px; background: rgba(43, 27, 15, .94); border: 1px solid rgba(193, 144, 63, .7); color: #ffe9b8; font-size: 15px; text-align: center; }
+.ar-ask p { margin: 0 0 10px; }
+.ar-ask div { display: flex; gap: 8px; }
+.ar-ask .btn { flex: 1; height: 46px; font-size: 15px; }
+.ar-ask .btn:last-child { flex: 1.6; background: #2f8f4e; }

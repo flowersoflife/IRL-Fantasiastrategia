@@ -2,7 +2,8 @@ import L from 'leaflet';
 import { GameArea } from '../core/gameArea';
 import { fromLocalMeters, toLocalMeters } from '../core/geo';
 import type { GeoCoordinate, Vec2 } from '../core/geo';
-import { askOrientation } from '../location/attitude';
+import { askOrientation, attitude } from '../location/attitude';
+import { PoseSwitch } from '../ar/optics';
 import { h } from '../ui/dom';
 import { iconHtml, rich, setText } from '../ui/icons';
 import { BUILDING_ICON } from './art';
@@ -45,6 +46,10 @@ const MAX_STEPS = 8, STEP_BUDGET_MS = 14;
 const SPEEDS = [0, 1, 4, 16];
 /** 3D-näkymän valinta laitteella. */
 const PREF_3D = 'tornipeli.3d';
+/** Komentajan näkymä nostosta: '1' = käytössä, '0' = pois, puuttuu = ei vielä kokeiltu (nosto kysyy). */
+const PREF_AR = 'tornipeli.ar';
+const prefAr = () => { try { return localStorage.getItem(PREF_AR); } catch { return null; } };
+const setPrefAr = (v: '0' | '1') => { try { localStorage.setItem(PREF_AR, v); } catch { /* ei tallennusta */ } };
 /** Yläpalkin lisätiedot auki laitteella. */
 const PREF_MORE = 'tornipeli.ylapalkki';
 const TERRAIN_ICONS: Record<string, string> = { avomaa: '🟩', tie: '🛣️', polku: '🥾', pelto: '🌾', metsä: '🌲', suo: '🟫', oja: '〰️', vesi: '💧', rakennus: '🏠', reuna: '🚫' };
@@ -109,6 +114,11 @@ export class CampaignView implements Host {
   private ar: ArView | null = null;
   private arCells: Uint8Array | null = null;
   private arBusy = false;
+  /** Puhelimen nosto ilman 📷-nappia: tunnistus, onko tämä nosto jo käsitelty, ja milloin ruutua on viimeksi kosketettu (ms). */
+  private readonly raise = new PoseSwitch();
+  private raised = false;
+  private touchedAt = -Infinity;
+  private readonly arAsk = h('div', { class: 'ar-ask hidden' });
   private speedGps: number | null = null;
   private fixTime = 0;
   /** Kompassin korjaus kohdistuksesta (main.ts asettaa). */
@@ -147,8 +157,9 @@ export class CampaignView implements Host {
     if (this.mode === 'solo') {
       this.btnAr.dataset.k = 'ar';
       this.bar.append(this.btnAr);
-      this.btnAr.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btnAr)) return; this.tips.hide(); if (this.ar) this.stopAr(); else void this.startAr(); });
-      this.tips.attach(this.btnAr, () => '📷 Komentajan näkymä: nosta puhelin pystyyn, niin näet pelin kameran kuvassa. Vaakatasossa näkyy kartta.');
+      this.btnAr.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btnAr)) return; this.tips.hide(); if (this.ar) { this.stopAr(); setPrefAr('0'); this.toast('📷 Puhelimen nosto ei enää avaa kameraa', 2500); } else void this.startAr(); });
+      this.watchRaise(root);
+      this.tips.attach(this.btnAr, () => '📷 Komentajan näkymä: nosta puhelin pystyyn, niin näet pelin kameran kuvassa. Vaakatasossa näkyy kartta. Napista nosto pois päältä ja takaisin.');
     }
     this.btn3d.addEventListener('click', (e) => { e.stopPropagation(); if (this.tips.swallow(this.btn3d)) return; this.tips.hide(); void this.toggle3D(); });
     this.tips.attach(this.btn3d, () => (this.w3d ? '🗺️ Kartta' : '🏔️ 3D-näkymä (vasen veto siirtää, oikea kääntää, rulla zoomaa)'));
@@ -1250,11 +1261,13 @@ export class CampaignView implements Host {
   // ---------- Komentajan näkymä (AR) ----------
 
   /** 📷: kamera ja asentoanturi päälle. Näkymä avautuu, kun puhelin nostetaan pystyyn, ja kartta palaa vaakatasossa. */
-  private async startAr(): Promise<void> {
+  private async startAr(byRaise = false): Promise<void> {
     const a = this.area;
     if (this.arBusy) return;
     if (!this.game || !a || !this.pos) return this.toast('⏳ Odota sijaintia ja karttaa');
-    const allowed = askOrientation();
+    // Nostosta avattaessa asentoanturi toimii jo, eikä lupaa saisi kysyä ilman napautusta.
+    const allowed = byRaise ? true : askOrientation();
+    this.arAsk.classList.add('hidden');
     this.arBusy = true;
     this.btnAr.textContent = '⏳';
     let ar: ArView | null = null;
@@ -1270,13 +1283,16 @@ export class CampaignView implements Host {
         toast: (t, ms) => this.toast(t, ms),
         offset: (d) => this.onHeadingOffset?.(d),
         shown: (on) => { if (on) { this.picking = null; this.panels.close(); this.drawNow(); } },
-        exit: () => this.stopAr(),
+        allow: () => this.canRaise(),
+        exit: () => { this.stopAr(); this.raised = true; },
       }, (after) => new World3D(after, true), this.map.getContainer(), this.hudRoot);
       const err = await ar.openCamera();
       if (err) { ar.dispose(); return this.toast(err, 7000); }
       this.ar = ar;
       await this.terrainAr(ar);
-      if (this.ar === ar) this.toast('📷 Nosta puhelin pystyyn. ⚠️ Katso ympärillesi ja pysähdy ennen kuin katsot ruutua.', 7000);
+      if (this.ar !== ar) return;
+      setPrefAr('1');
+      if (!this.raise.upright) this.toast('📷 Nosta puhelin pystyyn. ⚠️ Katso ympärillesi ja pysähdy ennen kuin katsot ruutua.', 7000);
     } catch (e) {
       console.warn('Komentajan näkymä ei käynnistynyt', e);
       ar?.dispose();
@@ -1287,6 +1303,42 @@ export class CampaignView implements Host {
       this.btnAr.textContent = '📷';
       this.btnAr.classList.toggle('on', !!this.ar);
     }
+  }
+
+  /** Nosto avaa näkymän, kun peli on käynnissä eikä pelaaja tee juuri muuta. */
+  private canRaise(): boolean {
+    const g = this.game;
+    return !!g && g.s.phase === 'play' && !g.over && !this.picking && this.panels.id === 'none' && performance.now() - this.touchedAt > 1200;
+  }
+
+  /** Seuraa asentoa ilman kameraa. Tapahtumat tulevat vain, jos selain sallii anturin; muuten näkymän saa 📷-napista. */
+  private watchRaise(root: HTMLElement): void {
+    const yes = h('button', { class: 'btn' }, '📷 Avaa kamera'), no = h('button', { class: 'btn' }, 'Ei nyt');
+    yes.addEventListener('click', (e) => { e.stopPropagation(); void this.startAr(); });
+    no.addEventListener('click', (e) => { e.stopPropagation(); this.arAsk.classList.add('hidden'); this.arMuted = true; });
+    this.arAsk.append(h('p', {}, 'Näytetäänkö peli kameran kuvassa, kun puhelin on pystyssä?'), h('div', {}, no, yes));
+    root.append(this.arAsk);
+    document.addEventListener('pointerdown', () => { this.touchedAt = performance.now(); }, true);
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.alpha === null || e.beta === null || e.gamma === null) return;
+      const a = attitude(e.alpha, e.beta, e.gamma, screen.orientation?.angle ?? 0);
+      this.raise.update(a.pitch, e.timeStamp / 1000, a.up);
+      if (!this.raise.upright) { this.raised = false; this.arAsk.classList.add('hidden'); return; }
+      if (this.raised || this.ar || this.arBusy || this.arMuted || prefAr() === '0' || (this.speedGps ?? 0) > 0.8 || !this.pos || !this.canRaise()) return;
+      this.raised = true;
+      void this.onRaise();
+    });
+  }
+  /** Kehotteeseen vastattiin "Ei nyt": ei kysytä uudelleen tällä kerralla. */
+  private arMuted = false;
+
+  /** Nosto: kamera auki suoraan, jos näkymää on käytetty ja lupa on voimassa, muuten kehote (lupaa voi kysyä vain napautuksesta). */
+  private async onRaise(): Promise<void> {
+    let granted = false;
+    try { granted = (await navigator.permissions.query({ name: 'camera' as PermissionName })).state === 'granted'; } catch { /* selain ei kerro: kysytään */ }
+    if (!this.raise.upright || this.ar || this.arBusy) return;
+    if (granted && prefAr() === '1') void this.startAr(true);
+    else this.arAsk.classList.remove('hidden');
   }
 
   private stopAr(): void {

@@ -36,13 +36,25 @@ describe('puhelimen asento', () => {
 describe('asennon vaihto', () => {
   it('vaihtaa vasta selvästä asennosta ja hetken jälkeen', () => {
     const s = new PoseSwitch();
-    expect(s.update(-20, 0)).toBe(false);
-    expect(s.update(-20, 0.3)).toBe(true);
-    expect(s.update(-45, 1)).toBe(false);
-    expect(s.update(-45, 2)).toBe(false);
-    s.update(-70, 3);
-    expect(s.update(-70, 3.3)).toBe(true);
+    // Kartan lukuasento ei avaa näkymää
+    s.update(-30, 0);
+    expect(s.update(-30, 5)).toBe(false);
+    expect(s.update(-10, 6)).toBe(false);
+    expect(s.update(-10, 6.3)).toBe(false);
+    expect(s.update(-10, 6.7)).toBe(true);
+    s.update(-30, 7);
+    expect(s.update(-30, 9)).toBe(false);
+    s.update(-45, 10);
+    expect(s.update(-45, 10.3)).toBe(true);
     expect(s.upright).toBe(false);
+  });
+  it('ylösalaisin tai kyljellään oleva puhelin ei avaa näkymää', () => {
+    const s = new PoseSwitch(), pocket = attitude(0, -90, 0);
+    expect(pocket.up).toBeCloseTo(-1);
+    s.update(pocket.pitch, 0, pocket.up);
+    expect(s.update(pocket.pitch, 2, pocket.up)).toBe(false);
+    expect(attitude(0, 90, 0).up).toBeCloseTo(1);
+    expect(attitude(0, 0, -90, 90).up).toBeCloseTo(1);
   });
 });
 
