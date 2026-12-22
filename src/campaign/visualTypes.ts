@@ -33,6 +33,8 @@ export interface SquadSprite {
   mounted?: boolean;
   /** Valittu (korostus). */
   selected?: boolean;
+  /** Aallon pomo: jäljellä oleva kunto 0–1. Piirretään isompana ja kuntopalkin kanssa. */
+  boss?: number;
 }
 
 /** Laukauksen tai iskun ase, efektiä ja ääntä varten. */
@@ -42,10 +44,11 @@ export type Weapon = 'melee' | 'arrow' | 'bolt' | 'boulder' | 'magic' | 'sting' 
  * Efekti- ja äänitapahtuma. Moottori lisää näitä Game.fx-jonoon, näkymä tyhjentää jonon joka kuvalla.
  * hit = osuma (n vahinkoa), block = panssari torjui, die = joukko kaatui, shot = ammus lähti (from → x,y),
  * spell = taika (spell, r = säde), build = rakennus valmistui tai aloitettiin, level = komentajan taso nousi,
- * capture = kohde vallattiin, treasure = aarre, elim = valtakunta putosi pelistä, horn = hyökkäys alkaa.
+ * capture = kohde vallattiin, treasure = aarre, elim = valtakunta putosi pelistä, horn = hyökkäys alkaa,
+ * gate = portaali aukeaa, roar = pomo saapuu.
  */
 export interface Fx {
-  kind: 'hit' | 'block' | 'die' | 'shot' | 'spell' | 'build' | 'level' | 'capture' | 'treasure' | 'elim' | 'horn';
+  kind: 'hit' | 'block' | 'die' | 'shot' | 'spell' | 'build' | 'level' | 'capture' | 'treasure' | 'elim' | 'horn' | 'gate' | 'roar';
   x: number; y: number;
   /** Valtakunnan indeksi (-1 = hirviöt). */
   side: number;
@@ -56,6 +59,8 @@ export interface Fx {
   spell?: string;
   weapon?: Weapon;
   from?: Vec2;
+  /** Lentävä ampuja: laukaus lähtee sen korkeudelta. */
+  flyer?: FigureKind;
   /** Iso osuma (rakennus, komentaja) tai iso räjähdys. */
   big?: boolean;
 }

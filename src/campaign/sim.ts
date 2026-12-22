@@ -6,6 +6,7 @@ import { makePlaces } from './places';
 import type { ScenarioId } from './scenario';
 import { GOALS, type GoalId, type GoalLength } from './victory';
 import type { LandmarkKind } from '../map/landmarks';
+import { newWaves } from './waves';
 import { CELL, Grid, T } from './terrain';
 
 /** Toistettava satunnaisluku (mulberry32). */
@@ -89,6 +90,8 @@ export interface SimOptions {
   relay?: boolean;
   /** Voittotapa (oletus valloitus) ja sen pituus. */
   goal?: GoalId; length?: GoalLength;
+  /** Loputtomat aallot: yksi botti hirviöitä vastaan. */
+  waves?: boolean;
   /** Fantasiarakennuksia kartalla: maalla noin 20, kaupungissa satoja (oletus 0). */
   places?: number;
   /** Kutsutaan joka askeleen jälkeen ennen tapahtumien tyhjennystä (vianetsintään). */
@@ -100,7 +103,7 @@ export interface FactionResult {
   /** Linnan sallittu ja saavutettu taso sekä milloin (s) kukin taso saavutettiin. */
   cap?: number; castle: number; reached: number[];
 }
-export interface SimResult { seed: number; map: MapKind; time: number; winner: number; reason: string; factions: FactionResult[]; ms: number }
+export interface SimResult { seed: number; map: MapKind; time: number; winner: number; reason: string; factions: FactionResult[]; ms: number; /** Aalto, johon peli päättyi, ja torjutut aallot. */ wave?: number; beaten?: number }
 
 /** Pelaa yhden bottiottelun loppuun ilman näyttöä. */
 export function runMatch(o: SimOptions): SimResult {
@@ -112,6 +115,7 @@ export function runMatch(o: SimOptions): SimResult {
   state.maxTime = o.maxTime ?? 2400;
   state.relay = o.relay ?? true;
   if (o.goal) { state.goal = o.goal; state.goalLength = o.length ?? 'normal'; }
+  if (o.waves) state.waves = newWaves();
   const game = new Game(state, rand);
   if (o.places) state.places = randomPlaces(game.grid, o.places, seeded(o.seed + 7));
   game.autoStart();
@@ -137,7 +141,7 @@ export function runMatch(o: SimOptions): SimResult {
     }
   }
   return {
-    seed: o.seed, map: mapKind, time: Math.round(state.time), winner: state.winner ?? -1, reason: state.reason ?? '', ms: Date.now() - t0,
+    seed: o.seed, map: mapKind, time: Math.round(state.time), winner: state.winner ?? -1, reason: state.reason ?? '', ms: Date.now() - t0, wave: state.waves?.n, beaten: state.waves?.beaten,
     factions: state.factions.map((f, i) => ({
       race: f.race, style: list[i].style, place: f.place ?? 0, alive: f.alive, kills: f.kills, lost: f.lost, level: game.level(i), walked: Math.round(f.walked),
       villages: state.buildings.filter((b) => b.side === i && b.type === 'village').length, buildings: state.buildings.filter((b) => b.side === i).length,
@@ -162,6 +166,11 @@ export function summarize(results: SimResult[]): string {
   lines.push(`Otteluita ${results.length}, kesto mediaani ${Math.round(times[times.length >> 1] / 60)} min (min ${Math.round(times[0] / 60)}, max ${Math.round(times[times.length - 1] / 60)})`);
   lines.push(`Aikaraja: ${results.filter((r) => r.reason === '⏰').length}, komentaja kaatui: ${results.filter((r) => r.reason.startsWith('💀')).length}, linna tuhottiin: ${results.filter((r) => r.reason.startsWith('🏰')).length}`);
   for (const d of Object.values(GOALS)) { const n = results.filter((r) => r.reason === `${d.icon} ${d.name}`).length; if (n) lines.push(`${d.name}: ${n}`); }
+  const waves = results.flatMap((r) => (r.wave ? [r.wave] : [])).sort((a, b) => a - b);
+  if (waves.length) {
+    lines.push(`Aalto, johon peli päättyi: mediaani ${waves[waves.length >> 1]}, vaihtelu ${waves[0]}–${waves[waves.length - 1]}`);
+    lines.push('  ' + [...new Set(waves)].map((n) => `${n}: ${waves.filter((x) => x === n).length}`).join('  '));
+  }
   lines.push('Tyylit:', ...by((f) => f.style));
   lines.push('Rodut:', ...by((f) => f.race));
   if (results.some((r) => r.factions.some((f) => f.cap))) lines.push('Linnan sallittu taso:', ...by((f) => `taso ${f.cap}`));

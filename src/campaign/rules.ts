@@ -15,6 +15,7 @@ import { SCENARIOS, siteFit, type ScenarioId, type Site } from './scenario';
 import { inSight, lookAround, type Sight } from './sight';
 import { CELL, Grid, TERRAIN, T } from './terrain';
 import { award, obeliskSpot, usesObelisk, victoryTick, type GoalId, type GoalLength } from './victory';
+import { hunts, wavesTick, WAVE_COLOR, type WaveAlert, type Waves } from './waves';
 import type { FigureKind, FormationId, Fx, SquadSprite, Weapon } from './visualTypes';
 
 export * from './content';
@@ -68,6 +69,8 @@ export interface Unit extends Vec2 {
   stone?: number; haste?: number; fire?: number;
   /** Uusi käsky ei ole vielä perillä: joukko noudattaa tätä vanhaa käskyä (📯 viestinviejät). */
   lag?: Order;
+  /** Loputtomat aallot: monennestako aallosta, kokeneisuus, pomo ja täysi kunto (puuttuu = maxHp). */
+  wave?: number; tier?: number; boss?: boolean; max?: number;
 }
 /** Viestinviejä 🐎: vie käskyn joukoille, jotka eivät kuule komentajaa. fly = maitse ei pääse perille. */
 export interface Courier extends Vec2 { id: number; side: number; hd: number; order: Order; units: number[]; fly?: boolean }
@@ -97,6 +100,8 @@ export interface CampaignState {
   /** Käskyt kulkevat komentajalta 📯: kaukaisille joukoille lähtee viestinviejä. */
   relay?: boolean;
   couriers?: Courier[];
+  /** Loputtomat aallot 🌊 (puuttuu = tavallinen peli). */
+  waves?: Waves;
   /** Milloin peli tallennettiin (ms): komentaja on ehtinyt sen jälkeen kävellä pelaajan perässä. */
   savedAt?: number;
 }
@@ -147,7 +152,7 @@ export const isCommander = (t: Target): t is Commander => 'down' in t;
 /** Nappulan täydet osumapisteet: hahmon hp × hahmojen määrä. */
 export const maxHp = (type: UnitType) => (UNITS[type].stats.hp ?? 1) * UNITS[type].figs;
 /** Elossa olevat hahmot. */
-export const figuresAlive = (u: Unit) => Math.ceil(Math.max(0, u.hp) / (UNITS[u.type].stats.hp ?? 1));
+export const figuresAlive = (u: Unit) => Math.ceil(Math.max(0, u.hp) / (u.max ? u.max / UNITS[u.type].figs : UNITS[u.type].stats.hp ?? 1) - 1e-6);
 const guardOrder = (): Order => ({ type: 'guard' });
 const groupMap = <V>(f: () => V) => Object.fromEntries(GROUP_IDS.map((g) => [g, f()])) as Record<Group, V>;
 
@@ -227,6 +232,8 @@ export class Game {
   events: GameEvent[] = [];
   /** Efektit ja äänet käyttöliittymälle. */
   fx: Fx[] = [];
+  /** Aaltojen ilmoitukset käyttöliittymälle (waves.ts). */
+  alerts: WaveAlert[] = [];
   private fields = new Map<number, Float32Array>();
   private regions: Int32Array | null = null;
   private yields = new Map<number, { key: string; food: number; hammers: number }>();
@@ -256,6 +263,13 @@ export class Game {
   }
 
   // ---------- Kyselyt ----------
+
+  /** Moottorin satunnaisluku 0–1 (testeissä toistettava). */
+  get dice() { return this.random; }
+  alert(a: WaveAlert): void {
+    this.alerts.push(a);
+    if (this.alerts.length > 20) this.alerts.shift();
+  }
 
   get over() { return this.s.phase === 'over'; }
   f(fid: number): Faction { return this.s.factions[fid]; }
@@ -658,6 +672,17 @@ export class Game {
     this.autoCastle(fid);
   }
 
+  /** Kaukaisin 60 arvotusta kuljettavasta paikasta, joka on yhteydessä pisteeseen from (portaalille, kun muu ei kelpaa). */
+  randomSpot(from: Vec2, into: Vec2[]): void {
+    const g = this.grid;
+    let best = { x: from.x, y: from.y };
+    for (let k = 0; k < 60; k++) {
+      const p = g.center(Math.floor(this.random() * g.cells.length));
+      if (g.passable(g.index(p)) && this.reachable(from, p) && dist(p, from) > dist(best, from)) best = p;
+    }
+    into.push(best);
+  }
+
   /** Samasta paikasta: linnat rinkiin toisen linnan ympärille (noin 90 m). */
   nearCastle(fid: number, at: Vec2): void {
     const g = this.grid, others = this.s.buildings.filter((b) => b.type === 'castle');
@@ -728,6 +753,7 @@ export class Game {
     }
     this.placeScenario();
     if (this.s.horse === 'start') for (const f of this.s.factions) if (!f.bot) this.giveHorse(f);
+    if (this.s.waves) return;
     const names = this.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ');
     if (names) this.say(-1, `⚔️ ${names}`);
   }
@@ -1002,7 +1028,10 @@ export class Game {
       return { ...COMMANDER, atk: COMMANDER.atk + Math.floor(lvl / 2), def: COMMANDER.def + Math.floor(lvl / 2), hits: (COMMANDER.hits ?? 1) + Math.floor(lvl / 3) };
     }
     const d = UNITS[t.type], base = d.stats;
-    if (t.side < 0) return base;
+    if (t.side < 0) {
+      const k = t.tier;
+      return k ? { ...base, atk: base.atk + k, def: base.def + Math.min(3, k), armor: Math.min(4, (base.armor ?? 0) + Math.floor(k / 2)) } : base;
+    }
     const up = this.f(t.side).upgrades, now = this.s.time;
     const stone = (t.stone ?? 0) > now, fire = (t.fire ?? 0) > now, g = d.group;
     if (!stone && !fire && !Object.keys(up).length) return base;
@@ -1057,6 +1086,7 @@ export class Game {
       this.commanderTick(f, dt);
     }
     this.sitesTick(dt);
+    wavesTick(this, dt);
     relayTick(this, dt);
     for (const b of s.buildings) this.buildingTick(b, dt);
     for (const u of s.units) if (u.hp > 0) this.unitTick(u, dt);
@@ -1229,7 +1259,7 @@ export class Game {
     if (!goal || dist(u, goal.p) <= goal.stop) return;
     const form = u.side >= 0 ? FORMATIONS[this.f(u.side).formation[d.group]].speed : 1;
     const haste = (u.haste ?? 0) > s.time ? 1.5 : 1;
-    const pace = u.side >= 0 && form === 1 && s.time - (u.ft ?? -99) > RULES.march.rest && dist(u, goal.p) > RULES.march.min ? RULES.march.mult : 1;
+    const pace = (u.side >= 0 || u.wave) && form === 1 && s.time - (u.ft ?? -99) > RULES.march.rest && dist(u, goal.p) > RULES.march.min ? RULES.march.mult : 1;
     const before = { x: u.x, y: u.y };
     this.stepTowards(u, goal.p, d.speed * form * haste * pace * dt, d.fly, u.side >= 0 && RACES[this.f(u.side).race].forest, roughOf(u.type));
     u.run = (u.run ?? 0) + dist(before, u);
@@ -1268,7 +1298,7 @@ export class Game {
     if (best || unitsOnly) return best;
     for (const b of this.s.buildings) {
       if (b.side === me.side || b.hp <= 0) continue;
-      if (me.side < 0) continue;
+      if (me.side < 0 && !meUnit?.wave) continue;   // vartijahirviöt eivät välitä rakennuksista, aallot tulevat niitä varten
       const d = dist(me, b) - 8;
       if (d < bd) { bd = d; best = b; }
     }
@@ -1335,8 +1365,8 @@ export class Game {
     if (d?.venom) sit.defenderBonus = { ...sit.defenderBonus, armor: 0 };
     const r = strike(st, target, this.random, sit);
     const weapon: Weapon = d ? (d.siege ? 'boulder' : d.stats.sp ? 'magic' : d.stats.ranged ? 'arrow' : d.venom ? 'sting' : d.splash ? 'fire' : 'melee') : stats.ranged ? 'arrow' : 'melee';
-    const color = from.side >= 0 ? this.f(from.side).color : MONSTER_COLOR;
-    if (weapon !== 'melee' && weapon !== 'sting') this.fx.push({ kind: 'shot', weapon, from: { x: from.x, y: from.y }, x: to.x, y: to.y, side: from.side, color });
+    const color = from.side >= 0 ? this.f(from.side).color : fu?.wave ? WAVE_COLOR : MONSTER_COLOR;
+    if (weapon !== 'melee' && weapon !== 'sting') this.fx.push({ kind: 'shot', weapon, from: { x: from.x, y: from.y }, x: to.x, y: to.y, side: from.side, color, flyer: d?.fly ? d.kind : undefined });
     let dmg = r.damage;
     if (isBuilding(to)) dmg *= d?.siege ?? d?.smash ?? 1;
     if (dmg) this.damage(to, dmg, from.side, weapon);
@@ -1422,6 +1452,7 @@ export class Game {
     switch (order.type) {
       case 'move': return order;
       case 'attack': {
+        if (this.s.waves) return this.nearestInvader(castle ?? f.commander) ?? castle ?? null;
         const hq = order.fid !== undefined ? this.castleOf(order.fid) : null;
         if (hq && this.reachable(castle ?? f.commander, hq)) {
           let to: Building = hq, bd: number = RULES.onTheWay;
@@ -1559,6 +1590,30 @@ export class Game {
     return best;
   }
 
+  /** Aaltojen hirviöistä lähin, johon maitse pääsee. */
+  private nearestInvader(from: Vec2): Unit | null {
+    let best: Unit | null = null, bd = Infinity;
+    for (const u of this.s.units) {
+      if (!u.wave || u.hp <= 0) continue;
+      const d = dist(from, u);
+      if (d < bd && this.reachable(from, u)) { bd = d; best = u; }
+    }
+    return best;
+  }
+
+  /** Aallon hirviö: lähellä olevan kimppuun, muuten linnalle. Ratsastajat lähtevät huomaamansa komentajan perään. */
+  private invaderGoal(u: Unit): { p: Vec2; stop: number } | null {
+    const d = UNITS[u.type], stop = Math.max(4, d.range * 0.7), ok = (p: Vec2) => d.fly || this.reachable(u, p);
+    if (hunts(u)) {
+      const prey = this.s.factions.find((f) => f.alive && !f.commander.down && this.notices(-1, f.commander) && ok(f.commander));
+      if (prey) return { p: prey.commander, stop };
+    }
+    const near = this.targetFor(u, RULES.sight);
+    if (near && ok(near)) return { p: near, stop };
+    const castle = this.s.buildings.find((b) => b.type === 'castle' && b.hp > 0);
+    return castle ? { p: castle, stop } : null;
+  }
+
   /** Mihin joukko on menossa: vihollisen perään, jos se on lähellä, muuten paikalleen muodostelmassa. */
   private goalFor(u: Unit): { p: Vec2; stop: number } | null {
     const s = this.s;
@@ -1568,6 +1623,7 @@ export class Game {
       const near = this.targetFor(u, RULES.sight, true);
       return near && dist(near, post) < RULES.sight && this.reachable(u, near) ? { p: near, stop: 5 } : { p: post, stop: 6 + (u.id % 4) * 4 };
     }
+    if (u.wave) return this.invaderGoal(u);
     if (u.side < 0) return null;
     const d = UNITS[u.type], slot = this.slots.get(u.id);
     let post: Vec2 | null = slot ?? null;
@@ -1694,6 +1750,10 @@ export class Game {
     for (const u of s.units) if (u.hp <= 0) {
       this.fx.push({ kind: 'die', x: u.x, y: u.y, side: u.side });
       if (u.side >= 0 && this.f(u.side).alive) this.f(u.side).lost++;
+      if (u.boss) {
+        this.fx.push({ kind: 'elim', x: u.x, y: u.y, side: -1, color: WAVE_COLOR, r: 40 });
+        this.alert({ kind: 'fall', n: u.wave!, type: u.type, p: { x: u.x, y: u.y } });
+      }
       if (u.by !== undefined && u.by >= 0 && u.by !== u.side && this.f(u.by).alive) {
         const k = this.f(u.by), r = UNITS[u.type].reward;
         k.gold += r;
@@ -1731,6 +1791,7 @@ export class Game {
     for (const u of s.units) if (u.side === fid) out.push({ x: u.x, y: u.y, r: UNITS[u.type].fly ? V.fly : V.unit });
     for (const p of s.places ?? []) if (p.owner === fid && p.kind === 'keep') out.push({ x: p.x, y: p.y, r: RULES.places.sight });
     for (const z of s.zones) if (z.side === fid && z.kind !== 'storm') out.push({ x: z.x, y: z.y, r: z.r });
+    for (const q of s.waves?.gates ?? []) out.push({ x: q.x, y: q.y, r: RULES.waves.light });   // portaali hohtaa sumun läpi
     // Herännyt obeliski valaisee ympäristönsä kaikille.
     for (const x of s.sites) if (x.kind === 'obelisk' && x.awake) out.push({ x: x.x, y: x.y, r: RULES.goal.light });
     return out;
@@ -1747,11 +1808,12 @@ export class Game {
     const s = this.s, out: SquadSprite[] = [];
     const hidden = (side: number, p: Vec2) => !!fog && side !== fog.fid && !Game.seen(fog.eyes, p);
     for (const u of s.units) {
-      if (hidden(u.side, u)) continue;
+      if (!u.boss && hidden(u.side, u)) continue;   // pomo kuuluu ja näkyy kauas sumunkin läpi
       const d = UNITS[u.type], look = this.look(u.type, u.side), f = u.side >= 0 ? this.f(u.side) : null;
       out.push({
-        id: u.id, x: u.x, y: u.y, hd: u.hd, kind: look.kind, n: figuresAlive(u), max: d.figs, color: f?.color ?? MONSTER_COLOR, icon: look.icon,
+        id: u.id, x: u.x, y: u.y, hd: u.hd, kind: look.kind, n: figuresAlive(u), max: d.figs, color: f?.color ?? (u.wave ? WAVE_COLOR : MONSTER_COLOR), icon: look.icon,
         formation: f ? f.formation[d.group] : 'loose', fighting: s.time - (u.ft ?? -99) < 1.5, fly: !!d.fly, selected: selected?.has(u.id),
+        ...(u.boss ? { boss: Math.max(0, u.hp / (u.max ?? u.hp)) } : {}),
       });
     }
     for (const f of s.factions) {

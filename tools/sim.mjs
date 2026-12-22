@@ -1,5 +1,5 @@
 // Iso mittaus: jakaa bottiottelut kaikille ytimille ja laskee tulokset yhteen.
-// Käyttö: node tools/sim.mjs [otteluita=120] [tapa=styles|tiers|races|fixed] [ensimmäinen=0]   (muut SIM_-muuttujat kuten npm run sim)
+// Käyttö: node tools/sim.mjs [otteluita=120] [tapa=styles|tiers|races|fixed|waves] [ensimmäinen=0]   (muut SIM_-muuttujat kuten npm run sim)
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
