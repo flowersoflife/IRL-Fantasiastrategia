@@ -47,6 +47,8 @@ export interface Sync {
   spellRange: number;
   showRange: boolean;
   goal?: Vec2 | null;
+  /** Reitti kohteeseen kulmapisteinä (puuttuu = suoraan). */
+  route?: Vec2[];
   /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
   shown?: (b: Building) => boolean;
 }
@@ -718,7 +720,7 @@ export class World3D {
     this.syncRings(g, o);
     this.syncFlags(o.fid !== null ? g.f(o.fid).orders : null);
     const f = o.fid !== null ? g.f(o.fid) : null;
-    this.syncGoal(f && !f.commander.down ? o.goal ?? null : null, f?.commander ?? null, f?.color ?? '#ffd91a');
+    this.syncGoal(f && !f.commander.down ? o.goal ?? null : null, f?.commander ?? null, f?.color ?? '#ffd91a', o.route);
   }
 
   /** Kylä, kaupungintalo ja pääkaupunki Kingdoms of Magicin kaupungintalomalleina (katot valtakunnan värissä). */
@@ -738,7 +740,7 @@ export class World3D {
   }
 
   /** Komentajan kävelykohde: kruunumerkki, rengas maassa ja katkoviiva komentajasta (eri kuin joukkojen 📍). */
-  private syncGoal(p: Vec2 | null, from: Vec2 | null, color: string): void {
+  private syncGoal(p: Vec2 | null, from: Vec2 | null, color: string, route?: Vec2[]): void {
     if (this.goalLine) { this.pieces.remove(this.goalLine); disposeDeep(this.goalLine); this.goalLine = null; }
     if (!p || !from) { if (this.goal) this.goal.visible = false; return; }
     if (!this.goal) {
@@ -754,10 +756,15 @@ export class World3D {
     }
     this.goal.visible = true;
     this.goal.position.set(p.x, this.heightAt(p.x, p.y), -p.y);
-    const pts: THREE.Vector3[] = [], d = Math.hypot(p.x - from.x, p.y - from.y), n = Math.max(2, Math.ceil(d / 6));
-    for (let k = 0; k <= n; k++) {
-      const x = from.x + ((p.x - from.x) * k) / n, y = from.y + ((p.y - from.y) * k) / n;
-      pts.push(new THREE.Vector3(x, this.heightAt(x, y) + 0.8, -y));
+    const pts: THREE.Vector3[] = [];
+    let a = from;
+    for (const b of route ?? [p]) {
+      const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 6));
+      for (let k = pts.length ? 1 : 0; k <= n; k++) {
+        const x = a.x + ((b.x - a.x) * k) / n, y = a.y + ((b.y - a.y) * k) / n;
+        pts.push(new THREE.Vector3(x, this.heightAt(x, y) + 0.8, -y));
+      }
+      a = b;
     }
     this.goalLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: '#ffd91a', dashSize: 2, gapSize: 3 }));
     this.goalLine.computeLineDistances();
@@ -1077,11 +1084,15 @@ export class World3D {
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
     this.updateTrees();
-    this.effects = this.effects.filter((e) => {
-      const alive = e.update(now);
-      if (!alive) this.fxGroup.remove(e.obj);
-      return alive;
+    // Osuma voi päivityksen aikana lisätä uusia efektejä (välähdys, pöly): ne kerätään uuteen listaan, jotta ne eivät huku.
+    const current = this.effects;
+    this.effects = [];
+    const alive = current.filter((e) => {
+      const on = e.update(now);
+      if (!on) this.fxGroup.remove(e.obj);
+      return on;
     });
+    this.effects = alive.concat(this.effects);
     for (const v of this.sites.values()) if (v.spin && v.spin.visible) v.spin.rotation.y = now / 1400;
     // Varjokamera seuraa katsottua kohtaa, jotta varjot pysyvät tarkkoina lähellä.
     const t = this.controls.target;

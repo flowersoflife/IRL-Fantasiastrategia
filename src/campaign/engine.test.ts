@@ -525,3 +525,81 @@ test('tie on nopein, sitten aukio, sitten metsä, myös legioonalle', () => {
     assert.ok(road < open * 0.8 && open < forest * 0.8, `${form}: tie ${road} s, aukio ${open} s, metsä ${forest} s`);
   }
 });
+
+/** Pelaaja kulkee vauhdilla v (m/s) pisteestä toiseen, komentaja seuraa. */
+const travel = (g: Game, from: { x: number; y: number }, to: { x: number; y: number }, v: number) => {
+  const d = Math.hypot(to.x - from.x, to.y - from.y);
+  for (let s = 0; s < d; s += v * 0.25) {
+    const k = Math.min(1, (s + v * 0.25) / d);
+    g.followPlayer(0, { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+    g.tick(0.25);
+  }
+};
+
+test('enimmäisvauhti: kävellen komentaja pysyy mukana, juosten jää jälkeen ja saa kiinni omaa vauhtiaan', () => {
+  const g = start();
+  found(g);
+  const c = g.f(0).commander, O = { x: 0, y: 0 };
+  travel(g, O, { x: 0, y: 100 }, 1.5);
+  assert.equal(g.lagging(0), null);
+  assert.ok(Math.abs(c.y - 100) < 1, 'kävelijän mukana');
+  const walked = g.f(0).walked;
+  travel(g, { x: 0, y: 100 }, { x: 0, y: -100 }, 5);   // 200 m juosten = 40 s
+  const lag = g.lagging(0);
+  assert.ok(lag, 'jäi jälkeen');
+  assert.ok(Math.abs(c.y - 20) < 2, `kulki 80 m, y = ${c.y}`);
+  assert.ok(Math.abs(lag.left - 120) < 3);
+  assert.ok(g.f(0).walked - walked < 82, 'juoksu ei tuota enempää kuin kävely');
+  run(g, 61);
+  assert.equal(g.lagging(0), null, 'sai kiinni');
+  assert.ok(Math.abs(c.y + 100) < 1);
+});
+
+test('enimmäisvauhti: jälkeen jäänyt komentaja kiertää esteen lyhintä reittiä, saarelle suoraan', () => {
+  const g = start();
+  found(g);
+  // Seinä x = 50, aukko vain kohdassa y > 60.
+  for (let y = -250; y < 60; y += 5) g.grid.cells[g.grid.index({ x: 50, y })] = T.WATER;
+  const c = g.f(0).commander;
+  g.followPlayer(0, { x: 100, y: 0 });
+  let top = 0;
+  g.tick(0.25);
+  const first = g.lagging(0)!.left;
+  assert.ok(first > 155 && first < 180, `reitin pituus ${first}`);
+  run(g, first / RULES.pace.max + 1, () => {
+    assert.ok(g.grid.passable(g.grid.index(c)), 'ei kulje esteen läpi');
+    top = Math.max(top, c.y);
+  });
+  assert.ok(top > 58, 'kiersi aukon kautta');
+  assert.equal(g.lagging(0), null);
+
+  const h = start();
+  for (let y = -250; y < 250; y += 5) h.grid.cells[h.grid.index({ x: 50, y })] = T.WATER;
+  h.castleAt(1, { x: -150, y: 0 });
+  found(h);
+  h.followPlayer(0, { x: 100, y: 0 });
+  run(h, 52);
+  assert.equal(h.lagging(0), null, 'ei jää jumiin, vaikka kartalta puuttuu silta');
+});
+
+test('enimmäisvauhti: taskussa kuljettu matka lasketaan hyväksi, mutta vain kävelyvauhtia', () => {
+  const g = start();
+  found(g);
+  const c = g.f(0).commander;
+  g.followPlayer(0, { x: 0, y: 0 });
+  g.catchUp(0, 60);
+  g.followPlayer(0, { x: 0, y: 100 });
+  g.tick(0.25);
+  assert.equal(g.lagging(0), null);
+  assert.ok(Math.abs(c.y - 100) < 0.1, 'minuutissa ehtii 100 m');
+  run(g, 40);
+  g.catchUp(0, 20);
+  g.followPlayer(0, { x: 0, y: -100 });
+  g.tick(0.25);
+  assert.ok(g.lagging(0));
+  assert.ok(Math.abs(c.y - 59.5) < 1, `ehti 40 m, y = ${c.y}`);
+  run(g, 40);
+  g.followPlayer(0, { x: 0, y: 200 });
+  g.tick(0.25);
+  assert.ok(g.lagging(0), 'vanha hyvitys ei jää varastoon');
+});

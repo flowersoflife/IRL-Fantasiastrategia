@@ -24,6 +24,8 @@ import type { World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
 const STEP = 0.25;
+/** Tietokonetilassa komentaja pysyy napsautuskävelyn mukana (3,5 m/s), mutta ei juoksun. */
+const DESKTOP_PACE = 1.8;
 /** Enintään näin monta askelta yhdellä kuvalla (16× nopeus hitaalla laitteella), ja aikaraja millisekunteina. */
 const MAX_STEPS = 8, STEP_BUDGET_MS = 14;
 /** Bottiottelun nopeudet. */
@@ -134,8 +136,11 @@ export class CampaignView implements Host {
       if ((e.target as Element | null)?.closest?.('button')) this.sfx.ui('click');
     }, true);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') this.save();
-      else { void this.keepAwake(); this.last = performance.now(); }
+      if (document.visibilityState === 'hidden') { this.save(); this.hiddenAt = Date.now(); return; }
+      void this.keepAwake();
+      this.last = performance.now();
+      if (this.hiddenAt && this.mode === 'solo' && this.fid >= 0) this.game?.catchUp(this.fid, (Date.now() - this.hiddenAt) / 1000);
+      this.hiddenAt = 0;
     });
     window.addEventListener('pagehide', () => this.save());
     void this.keepAwake();
@@ -230,6 +235,28 @@ export class CampaignView implements Host {
     this.ready(n.cells, new Uint8Array(n.cells.length));
   }
 
+  /** Milloin peli meni taustalle (ms), tai 0. */
+  private hiddenAt = 0;
+
+  /** Tietokonetilassa pelaaja jatkaa siitä, missä komentaja on, eikä vauhti rajoita napsautuskävelyä. */
+  syncDesktop(): void {
+    const g = this.game;
+    if (!g || !this.desktop || this.mode !== 'solo' || this.fid < 0) return;
+    g.paceScale = DESKTOP_PACE;
+    if (g.s.phase === 'play' && this.area) this.jump(this.area.toGeo(g.f(this.fid).commander));
+  }
+
+  /** Tietokonetilan siirto: pelaaja ja komentaja heti samaan paikkaan. */
+  jump(c: GeoCoordinate): void {
+    this.desktop?.teleport?.(c);
+    this.pos = c;
+    const g = this.game;
+    if (!g || !this.area || this.mode !== 'solo' || this.fid < 0) return;
+    const p = this.area.toLocal(c);
+    g.moveCommander(this.fid, p);
+    g.followPlayer(this.fid, p);
+  }
+
   private begin(game: Game): void {
     this.game = game;
     this.endShown = false;
@@ -240,6 +267,8 @@ export class CampaignView implements Host {
     this.myCastleAt = null;
     this.spotMarks.clearLayers();
     this.fid = game.human?.id ?? -1;
+    if (this.fid >= 0 && game.s.savedAt) game.catchUp(this.fid, (Date.now() - game.s.savedAt) / 1000);
+    this.syncDesktop();
     this.bots = game.s.factions.filter((f) => f.bot).map((f) => new Bot(game, f.id));
     this.squads.remove();
     this.squads = this.newSquads();
@@ -456,7 +485,11 @@ export class CampaignView implements Host {
     const g = this.game;
     if (!g || !this.area) return;
     const solo = this.mode === 'solo';
-    if (solo && this.pos && this.fid >= 0) g.moveCommander(this.fid, this.area.toLocal(this.pos));
+    if (solo && this.pos && this.fid >= 0) {
+      const p = this.area.toLocal(this.pos);
+      if (g.s.phase === 'setup') g.moveCommander(this.fid, p);
+      else g.followPlayer(this.fid, p);
+    }
     if (this.w3d) this.w3d.setPlayer(solo && this.pos && g.s.phase === 'setup' ? this.area.toLocal(this.pos) : null);
     this.owed += real * (solo ? 1 : SPEEDS[this.speedIndex()]);
     let steps = 0;
@@ -534,8 +567,10 @@ export class CampaignView implements Host {
   private readonly known = new Set<number>();
   private fogLayer!: FogLayer;
 
-  /** Komentajan kävelykohde (tietokonetilan napautus), paikallisina metreinä. */
+  /** Komentajan kävelykohde paikallisina metreinä: pelaaja, jos komentaja jäi jälkeen, tai tietokonetilan napautus. */
   private commanderGoal(): Vec2 | null {
+    const lag = this.mode === 'solo' && this.fid >= 0 ? this.game?.lagging(this.fid) : null;
+    if (lag) return lag.to;
     const t = this.mode === 'solo' ? this.desktop?.target?.() : null;
     return t && this.area ? this.area.toLocal(t) : null;
   }
@@ -584,6 +619,7 @@ export class CampaignView implements Host {
       spellRange: p && p.kind === 'spell' && this.fid >= 0 ? g.spellRange(this.fid, p.id) : 0,
       showRange: this.mode === 'solo' && (g.s.phase !== 'setup' || !!p),
       goal: this.commanderGoal(),
+      route: this.mode === 'solo' && this.fid >= 0 ? g.lagging(this.fid)?.route : undefined,
     };
     if (this.w3d) this.w3d.sync(g, opts);
     else this.pieces.draw(g, opts);
@@ -603,6 +639,7 @@ export class CampaignView implements Host {
   private save(): void {
     this.sinceSave = 0;
     if (!this.game || this.mode !== 'solo') return;
+    this.game.s.savedAt = Date.now();
     try {
       localStorage.setItem(this.saveKey, JSON.stringify(this.game.s));
     } catch {
@@ -1209,7 +1246,9 @@ export class CampaignView implements Host {
     lvl.el.append(xp.el);
     const fire = chip('🔥', () => `Into ${Math.round(f().into * 100)} %\nKävely nostaa, paikallaan olo laskee.\nTulot ×${g.intoMult(fid).toFixed(2)}${f().into >= RULES.into.high ? ', joukoille +1 ⚔️' : f().into < RULES.into.bad ? ', joukoille −1 🛡️' : ''}`, 'into');
     fire.el.append(into.el);
-    const hp = chip('❤️', () => 'Komentajan kunto: kaatuminen = häviö');
+    const hp = chip('❤️', () => `Komentajan kunto: kaatuminen = häviö\nEnimmäisvauhti ${kmh()} km/h: nopeammin liikkuessasi komentaja jää jälkeen`);
+    const kmh = () => Math.round(g.commanderPace(fid) * 3.6);
+    const lag = chip('👑🐢', () => `Komentaja jäi jälkeen\nEnimmäisvauhti ${kmh()} km/h. Komentaja kulkee lyhintä reittiä luoksesi: hidasta tai odota.\nRakennat ja taiot komentajan luota.`, 'low');
     const army = chip('⚔️', () => 'Joukkoja');
     const castle = chip('🏰', () => 'Linnan kunto: menetys = häviö');
     const post = chip('👑', () => this.stationTip(g, fid));
@@ -1223,7 +1262,7 @@ export class CampaignView implements Host {
     });
     this.top.replaceChildren(
       h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, sound),
-      h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, army.el, castle.el, rivals),
+      h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, lag.el, army.el, castle.el, rivals),
       h('div', { class: 'cv-top-row' }, post.el),
     );
     this.top.className = 'cv-top solo';
@@ -1245,6 +1284,9 @@ export class CampaignView implements Host {
       fire.el.classList.toggle('low', iv < RULES.into.bad);
       set(hp, x.commander.down ? '☠️' : `${Math.ceil(x.commander.hp)}`);
       hp.el.classList.toggle('low', !x.commander.down && x.commander.hp < g.commanderMaxHp(fid) * 0.4);
+      const behind = play ? g.lagging(fid) : null;
+      lag.el.style.display = behind ? '' : 'none';
+      if (behind) set(lag, `${Math.round(behind.left)} m`);
       set(army, String(g.army(fid).length));
       const c = g.castleOf(fid);
       castle.el.style.display = c ? '' : 'none';

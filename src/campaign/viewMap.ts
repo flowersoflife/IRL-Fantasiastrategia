@@ -20,6 +20,8 @@ export interface DrawOpts {
   showRange: boolean;
   /** Komentajan oma kävelykohde (eri merkki kuin joukkojen 📍), tai null. */
   goal?: Vec2 | null;
+  /** Reitti kohteeseen kulmapisteinä (puuttuu = suoraan). */
+  route?: Vec2[];
   /** Sumu: näytetäänkö rakennus (puuttuu = kaikki). */
   shown?: (b: Building) => boolean;
 }
@@ -74,11 +76,11 @@ export class MapPieces {
       if (!this.layer.hasLayer(this.spell)) this.spell.addTo(this.layer);
     } else this.spell.remove();
     this.drawFlags(g, f ? f.orders : null, f ? f.id : null);
-    this.drawGoal(f && !f.commander.down ? o.goal ?? null : null, f);
+    this.drawGoal(f && !f.commander.down ? o.goal ?? null : null, f, o.route);
   }
 
   /** Komentajan kävelykohde: kruunumerkki ja katkoviiva komentajasta kohteeseen. */
-  private drawGoal(p: Vec2 | null, f: Game['s']['factions'][number] | null): void {
+  private drawGoal(p: Vec2 | null, f: Game['s']['factions'][number] | null, route?: Vec2[]): void {
     if (!p || !f) { this.goal?.remove(); this.goal = null; this.goalLine.remove(); return; }
     if (!this.goal) {
       this.goal = L.marker(this.ll(p), {
@@ -86,7 +88,7 @@ export class MapPieces {
         interactive: false, keyboard: false,
       }).addTo(this.layer);
     } else this.goal.setLatLng(this.ll(p));
-    this.goalLine.setLatLngs([this.ll(f.commander), this.ll(p)]);
+    this.goalLine.setLatLngs([f.commander, ...(route ?? [p])].map((q) => this.ll(q)));
     if (!this.layer.hasLayer(this.goalLine)) this.goalLine.addTo(this.layer);
   }
 
