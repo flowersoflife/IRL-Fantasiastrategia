@@ -159,7 +159,8 @@ Jos tarkkaa sijaintia ei tule (tietokone), peli tarjoaa tietokonetilan: 🖥️�
 🖥️🗺️👆 kartalta valitusta paikasta (aloitusvalikon 🧍🗺️👆 siirtää myöhemmin). Napsautus tyhjään maastoon (tai hiiren
 oikea painike) kävelee komentajan siihen, W/A/S/D liikkuu kartan suunnassa, Shift juoksee ja Shift + oikea painike
 siirtää heti. Liike päivittyy joka kuvassa ilman GPS-kohinaa. Uusi peli toisella alueella: ☰ → 🗺️ Uusi alue, hae paikka 🔍-kentällä
-(esim. Livonsaari) ja napauta kohtaa kartalla: alue asettuu siihen. Koko (0,6–2 km) ja muoto (⬛ neliö, ▬ leveä, ▮ korkea,
+(esim. Livonsaari) ja napauta kohtaa kartalla: alue asettuu siihen. **📍 Minä** siirtää alueen ja kartan
+sinne, missä oikeasti olet (GPS myös simulaatiossa). Koko (0,6–2 km) ja muoto (⬛ neliö, ▬ leveä, ▮ korkea,
 ⚪ pyöreä) valitaan paneelista, ja aluetta voi siirtää raahaamalla (tai ✥-kahvasta). ✏️ oma muoto alkaa nykyisen alueen
 kulmista: kulmia raahataan, napautus lisää kulman lähimmälle sivulle ja ↩️ poistaa viimeksi lisätyn (enintään 2 km).
 Sama valinta avautuu GPS:llä ☰ → 📍 Alue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: tilarivin **Kytke päälle** (puhelin) tai ☰ → 📡 Kytke GPS.
