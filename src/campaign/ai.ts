@@ -118,7 +118,7 @@ export class Bot {
       if (u.side === this.fid || u.side < 0 && u.guard !== undefined) continue;
       if (mine.some((b) => dist(b, u) < 110)) { sx += u.x; sy += u.y; n++; }
     }
-    for (const o of g.s.factions) if (o.id !== this.fid && o.alive && !o.commander.down && mine.some((b) => dist(b, o.commander) < 80)) { sx += o.commander.x; sy += o.commander.y; n++; }
+    for (const o of g.s.factions) if (o.id !== this.fid && o.alive && !o.commander.down && g.notices(this.fid, o.commander) && mine.some((b) => dist(b, o.commander) < 80)) { sx += o.commander.x; sy += o.commander.y; n++; }
     return n >= 1 ? { x: sx / n, y: sy / n } : null;
   }
 
@@ -480,7 +480,7 @@ export class Bot {
   private spells(): void {
     const g = this.game, f = this.f, c = f.commander, s = g.s;
     if (c.down || f.mana < 12) return;
-    const foes = s.units.filter((u) => u.side !== this.fid && (u.side >= 0 || u.guard === undefined || dist(u, c) < 60) && dist(u, c) < 110);
+    const foes = s.units.filter((u) => u.side !== this.fid && (u.side >= 0 || u.guard === undefined || dist(u, c) < 60) && dist(u, c) < 160);
     const own = s.units.filter((u) => u.side === this.fid && dist(u, c) < 45);
     const fighting = own.some((u) => s.time - (u.ft ?? -99) < 3);
     const tryCast = (id: SpellId, p?: Vec2) => !g.cast(this.fid, id, p);
@@ -501,7 +501,7 @@ export class Bot {
       for (const id of ['meteor', 'chainLightning', 'fireball', 'lightning'] as SpellId[]) {
         const d = SPELLS[id];
         if (g.whyNotCast(this.fid, id)) continue;
-        const { p, n } = best(d.radius, d.range);
+        const { p, n } = best(d.radius, g.spellRange(this.fid, id));
         if (p && n >= (id === 'lightning' ? 1 : 2) && tryCast(id, { x: p.x, y: p.y })) return;
       }
       if (fighting && own.length >= 3) {

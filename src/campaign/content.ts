@@ -208,7 +208,7 @@ export const FORMATIONS: Record<FormationId, { name: string; icon: string; info:
   wedge: { name: 'Kiila', icon: '🔺', info: 'ratsuväen rynnäkkö: ensimmäinen isku kaksinkertainen', speed: 1, school: 2, groups: ['cav'] },
 };
 export const FORMATION_IDS = Object.keys(FORMATIONS) as FormationId[];
-export const FORMATION_RULES = { shieldShot: 2, shieldMelee: 1, coverRange: 16, coverShot: 1, legionRange: 18, legionMin: 3, legionBig: 5, wedgeAtk: 2, chargeRun: 15, slot: 9, row: 8 };
+export const FORMATION_RULES = { shieldShot: 2, shieldMelee: 1, coverRange: 16, coverShot: 1, legionRange: 18, legionMin: 3, legionBig: 5, wedgeAtk: 2, chargeRun: 15, slot: 9, row: 8, columnEnd: 80 };
 
 // ---------- Yleiset säännöt ----------
 
@@ -224,6 +224,13 @@ export const RULES = {
   spacing: 25, sight: 55,
   /** Näkyvyys (sumu 🌫️): kuinka kauas kukin näkee, m. */
   vision: { commander: 130, castle: 160, tower: 500, village: 100, building: 75, unit: 65, fly: 100 },
+  /**
+   * Komentajan asemapaikat. Korkeusluokittain (tasainen, kukkula, vuori): näkösäteen ja taikojen kantaman kerroin.
+   * Metsässä komentaja on piilossa: vihollinen huomaa hänet vasta näin läheltä (m) metsän tiheyden mukaan (–, harva,
+   * tavallinen, tiheä). Taika tai isku paljastaa hetkeksi (s).
+   */
+  vantage: { vision: [1, 1.5, 2], spell: [1, 1.25, 1.5] },
+  hide: { spot: [0, 40, 30, 20], reveal: 8 },
   buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[],
   reviveRange: 35,
   captureTime: 8, captureRange: 30, treasureRange: 15,

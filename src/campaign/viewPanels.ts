@@ -322,7 +322,7 @@ export class Panels {
       const full = () => d.cooldown * (g.has(this.fid, 'circle') ? 0.75 : 1);
       return this.tile({
         key: `s:${id}`, icon: d.icon, cost: { mana: d.mana }, have: this.have,
-        tip: () => `${d.name} (${d.school})\n${d.info}\n⏳${d.cooldown} s${d.range ? ` · 📏${d.range} m` : ''}${d.radius ? ` · ⭕${d.radius} m` : ''}`,
+        tip: () => `${d.name} (${d.school})\n${d.info}\n⏳${d.cooldown} s${d.range ? ` · 📏${g.spellRange(this.fid, id)} m` : ''}${d.radius ? ` · ⭕${d.radius} m` : ''}`,
         why: () => g.whyNotCast(this.fid, id),
         ring: () => Math.min(1, (g.f(this.fid).spellCd[id] ?? 0) / full()),
         on: () => (d.range ? this.host.pick({ kind: 'spell', id }) : this.host.cast(id)),
