@@ -162,3 +162,26 @@ test('käskyt kulkevat komentajalta: ilmoitus viestinviejästä, ja asetuksen vo
   press('found:here');
   assert.equal(view.game!.s.relay, false);
 });
+
+test('kartta edellä: asetusten välilehti piiloutuu, ja uuden alueen valinta on kahdella rivillä', async () => {
+  await makeView();
+  const shown = () => [...document.querySelectorAll('.cv-body > .cv-row:not(.hidden) [data-k]')].map((e) => (e as HTMLElement).dataset.k!);
+  assert.ok(shown().includes('n:2') && !shown().includes('fog:on'), 'vain avoin välilehti näkyy');
+  press('tab:rules');
+  assert.ok(shown().includes('fog:on') && !shown().includes('n:2'));
+  press('fog:off');
+  assert.ok(shown().includes('fog:on'), 'valinta ei vaihda välilehteä');
+  press('tab:rules');
+  assert.deepEqual(shown(), [], 'avoimen välilehden napautus vapauttaa kartan');
+  assert.ok(btn('found:here'), 'aloitus näkyy silti');
+  let made: GameArea | null = null;
+  view.newAreaFlow((a) => { made = a; });
+  assert.equal(document.querySelectorAll('.cv-area .cv-row').length, 2);
+  assert.notOk(document.querySelector('.cv-search'), 'haku avautuu vasta 🔍-napista');
+  press('area:search');
+  assert.ok(document.querySelector('.cv-search'));
+  press('area:search');
+  press('area:size:600');
+  press('area:go');
+  assert.equal(made!.sizeMeters, 600);
+});
