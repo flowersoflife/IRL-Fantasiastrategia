@@ -1,6 +1,6 @@
-// AR-näkymän laskut ilman piirtoa: milloin puhelin on pystyssä, mihin suuntaan se katsoo, kuinka laajan kulman kamera näyttää,
+// AR-näkymän laskut ilman piirtoa: milloin puhelin on pystyssä, kuinka laajan kulman kamera näyttää,
 // milloin pelaaja kävelee ja missä aurinko on.
-import { deltaAngleDegrees, normalizeDegrees, type GeoCoordinate } from '../core/geo';
+import { normalizeDegrees, type GeoCoordinate } from '../core/geo';
 
 const D2R = Math.PI / 180;
 
@@ -20,68 +20,6 @@ export class PoseSwitch {
     this.upright = want;
     this.since = null;
     return true;
-  }
-}
-
-/**
- * Katselusuunta kahdesta anturista. Suhteellinen asento (gyroskooppi) on tasainen mutta ei tiedä pohjoista, ja kompassi
- * tietää pohjoisen mutta heiluu ja voi olla kymmeniä asteita väärässä. Gyroskooppi antaa liikkeen, ja kompassi hakee vain
- * niiden eron. Käsin kohdistettu suunta pitää, ja kompassi korjaa siitä enää gyroskoopin hidasta ryömintää.
- */
-export class YawFuser {
-  /** Kompassin virhe (°), joka on mitattu kohdistamalla. Lisätään kompassin lukemaan. */
-  bias = 0;
-  aligned = false;
-  private rel: number | null = null;
-  private offset: number | null = null;
-  private lastRel = -Infinity;
-  private lastAbs = -Infinity;
-  private abs: number | null = null;
-
-  get ready(): boolean { return this.rel !== null && this.offset !== null; }
-  get heading(): number { return normalizeDegrees((this.rel ?? 0) + (this.offset ?? 0)); }
-  /** Gyroskoopin suunnasta kartan suuntaan (°). */
-  get yaw(): number { return this.offset ?? 0; }
-
-  relative(h: number, t: number): void {
-    // Tauon jälkeen (näyttö kiinni, toinen sovellus) gyroskoopin nollakohta voi olla uusi: suunta haetaan kompassista uudelleen.
-    if (t - this.lastRel > 1.5) { this.offset = null; this.aligned = false; }
-    this.rel = h;
-    this.lastRel = t;
-  }
-
-  absolute(h: number, t: number): void {
-    const dt = Math.min(0.5, Math.max(0, t - this.lastAbs));
-    this.lastAbs = t;
-    this.abs = h;
-    if (this.rel === null) return;
-    const want = normalizeDegrees(h + this.bias - this.rel);
-    if (this.offset === null) { this.offset = want; return; }
-    const d = deltaAngleDegrees(this.offset, want);
-    // Kohdistuksen jälkeen iso ero on kompassin häiriö (auto, aita, voimalinja) eikä ryömintää.
-    if (this.aligned && Math.abs(d) > 20) return;
-    const tau = this.aligned ? 120 : Math.abs(d) > 25 ? 0.6 : 3;
-    this.offset = normalizeDegrees(this.offset + d * (1 - Math.exp(-dt / tau)));
-  }
-
-  /** Kääntää katselusuuntaa käsin (° myötäpäivään). */
-  turn(deg: number): void {
-    this.offset = normalizeDegrees((this.offset ?? 0) + deg);
-    this.aligned = true;
-  }
-
-  /** Kohdistus valmis: kompassin virhe talteen seuraavaa kertaa varten. */
-  align(): number {
-    this.aligned = true;
-    if (this.abs !== null) this.bias = deltaAngleDegrees(this.abs, this.heading);
-    return this.bias;
-  }
-
-  /** Takaisin pelkkään kompassiin. */
-  reset(): void {
-    this.bias = 0;
-    this.aligned = false;
-    this.offset = this.abs !== null && this.rel !== null ? normalizeDegrees(this.abs - this.rel) : null;
   }
 }
 

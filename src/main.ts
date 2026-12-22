@@ -301,10 +301,14 @@ towersRepo.subscribe(keys.roomId, (list) => {
 
 loc.onChange((s) => {
   maybeAutoArea();
-  if (heading instanceof DeviceHeadingProvider) heading.declination = declination(s.coord);
+  if (heading instanceof DeviceHeadingProvider) {
+    heading.declination = declination(s.coord);
+    if (heading.walked(s)) hud.showToast('🧭 Suunta korjattu kulkusuunnasta', 2500);
+  }
 });
 // Komentajan näkymän 📷 kohdistus korjaa myös kartan suuntanuolen.
 if (campaign) {
+  campaign.yaw = heading instanceof DeviceHeadingProvider ? heading.yaw : null;
   campaign.onHeadingOffset = (d) => { heading.calibrationOffset = d; };
   campaign.onSensors = () => { if (!simulated) heading.start(); refreshMenu(); };
 }
