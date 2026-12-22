@@ -140,3 +140,25 @@ test('tallennettu peli jatkuu', async () => {
   assert.equal(view.game!.s.phase, 'play');
   assert.equal(view.game!.castleOf(0)!.id, id);
 });
+
+test('käskyt kulkevat komentajalta: ilmoitus viestinviejästä, ja asetuksen voi ottaa pois', async () => {
+  await makeView();
+  press('n:1');
+  press('found:here');
+  const g = view.game!;
+  assert.equal(g.s.relay, true, 'oletuksena päällä');
+  pass(10);
+  const castle = g.castleOf(0)!, enemy = g.castleOf(1)!;
+  g.spawn('sword', 0, { x: castle.x - Math.sign(enemy.x || 1) * 300, y: castle.y });
+  press('a:army');
+  press('o:home');
+  assert.match(toasts().join(' '), /📯 \d+✅ 1🐎/u);
+  assert.equal(g.s.couriers!.length, 1);
+  assert.match(btn('g:all').textContent!, /📯1/u);
+  await makeView();
+  localStorage.clear();
+  await makeView();
+  press('relay:off');
+  press('found:here');
+  assert.equal(view.game!.s.relay, false);
+});

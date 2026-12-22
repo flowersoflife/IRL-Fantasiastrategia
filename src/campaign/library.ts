@@ -221,7 +221,12 @@ function upgrades(ctx: LibraryCtx): HTMLElement[] {
     const d = FORMATIONS[id];
     return step(d.icon, d.name, [d.info, h('div', { class: 'lib-l dim' }, `${BUILDINGS.warschool.icon} Sotakoulu${d.school > 1 ? ' ⬆️2' : ''} · ${d.groups.map((g) => GROUPS[g].icon).join(' ')} · nopeus ×${d.speed}`)], { cls: d.school > 1 ? 'up' : '' });
   });
+  const R = RULES.relay;
   return [
+    section('📯 Käskyjen kulku', h('div', { class: 'lib-grid' },
+      step('👑', 'Komentajan ääni', [`Joukot ${R.voice[0]}–${R.voice[R.voice.length - 1]} metrin sisällä kuulevat käskyn heti. Matka kasvaa käskyn kantaman mukana.`]),
+      step('🐎', 'Viestinviejä', ['Kaukaisille joukoille lähtee ratsastaja. Ne jatkavat vanhaa käskyä, kunnes hän on perillä. Vihollinen voi kaapata hänet, myös komentaja kävelemällä kohdalle.']),
+      step('🔥', 'Merkkitulet', [`Linna, pääkaupunki ja vartiotornit välittävät käskyn toisilleen ${R.link} metriin asti, kun komentaja on jonkin niistä lähellä. Tulen ympärillä käsky kuuluu ${R.post} metriin.`]))),
     section(`${BUILDINGS.smithy.icon} Paja`, h('div', { class: 'lib-grid' }, ...UPGRADE_IDS.map((id) => {
       const u = UPGRADES[id];
       return step(u.icon, u.name, [cost(u.cost), u.info, ...(f?.upgrades[id] ? [badge('✅', 'ok')] : [])]);

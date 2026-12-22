@@ -72,6 +72,8 @@ export function randomMap(size: number, rand: () => number, kind: MapKind = 'mix
 export interface SimOptions {
   seed: number; size?: number; map?: MapKind; scenario?: ScenarioId; maxTime?: number; dt?: number;
   factions?: { race: RaceId; style: BotStyle }[];
+  /** Käskyt kulkevat komentajalta 📯 (oletus päällä). */
+  relay?: boolean;
   /** Kutsutaan joka askeleen jälkeen ennen tapahtumien tyhjennystä (vianetsintään). */
   trace?: (game: Game, time: number) => void;
 }
@@ -89,6 +91,7 @@ export function runMatch(o: SimOptions): SimResult {
   const setups: FactionSetup[] = list.map((f) => ({ race: f.race, bot: true, style: f.style }));
   const state = newGame({ lat: 60, lon: 22 }, size, cells, relief, o.scenario ?? 'mixed', setups, 'bots');
   state.maxTime = o.maxTime ?? 2400;
+  state.relay = o.relay ?? true;
   const game = new Game(state, rand);
   game.autoStart();
   const bots = state.factions.map((f) => new Bot(game, f.id, rand));
