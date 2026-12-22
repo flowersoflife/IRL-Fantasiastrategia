@@ -4,7 +4,7 @@
 import earcut from 'earcut';
 import * as THREE from 'three';
 import type { Vec2 } from '../core/geo';
-import { chance, crag, facing, type Point } from '../map/crag';
+import { chance, crag, facing, toEdge, type Point } from '../map/crag';
 import { fantasyBuilding } from '../map/fantasyBuildings';
 import type { LandmarkKind } from '../map/landmarks';
 
@@ -66,6 +66,33 @@ export function rocksMesh(houses: readonly House[], ground: (x: number, y: numbe
     }
   }
   return solid(pos, col);
+}
+
+/** Kameranäkymän fantasiarakennus oikean talon päällä. top = katon huippu (m). */
+export interface Landmark { mesh: THREE.Mesh; ring: readonly Vec2[]; x: number; y: number; top: number }
+
+/** Fantasiarakennukset yksitellen, jotta pelaajan vieressä oleva voidaan piilottaa. */
+export function landmarks(houses: readonly House[], ground: (x: number, y: number) => number): Landmark[] {
+  let shared: THREE.Material | null = null;
+  return houses.flatMap((house) => {
+    const mesh = house.kind ? housesMesh([house], ground) : null;
+    if (!mesh) return [];
+    // Yksi yhteinen materiaali
+    if (shared) { (mesh.material as THREE.Material).dispose(); mesh.material = shared; } else shared = mesh.material as THREE.Material;
+    mesh.geometry.computeBoundingBox();
+    const b = mesh.geometry.boundingBox!;
+    return { mesh, ring: house.ring, x: (b.min.x + b.max.x) / 2, y: -(b.min.z + b.max.z) / 2, top: b.max.y };
+  });
+}
+
+/** Etäisyys talon seinään (m), sisällä 0. */
+export function toWall(ring: readonly Vec2[], p: Vec2): number {
+  let inside = false;
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  });
+  return inside ? 0 : toEdge(p, ring);
 }
 
 /** Kalliot ja rakennukset 3 × 3 lohkossa, jotta näkymän ulkopuoliset jäävät piirtämättä. */

@@ -28,7 +28,7 @@ import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
 import { WAVE_COLOR } from '../campaign/waves';
 import type { Dem } from '../map/dem';
 import type { Tree } from '../map/trees';
-import { housesMeshes, type House } from './houses';
+import { housesMeshes, landmarks, toWall, type House, type Landmark } from './houses';
 import { sightEdge } from '../campaign/sight';
 import { Shroud } from './shroud';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
@@ -58,8 +58,12 @@ const EYE = 1.6;
 const AR_CLEAR = 5;
 /** Linnan mittakaava AR:ssä: noin 28 m leveä ja 18 m korkea. Kartalla se on yli kaksi kertaa isompi, ja pelaaja seisoisi usein sen sisällä. */
 const AR_CASTLE = 0.6;
-/** AR: rakennus jää pois, kun pelaaja on sen sisällä tai näin lähellä seinää (m), jotta seinä ei peitä koko kuvaa. */
+/** AR: näin lähellä pelaajaa (m) ei ole seiniä, jotta seinä ei peitä koko kuvaa. */
 const AR_WALL = 3;
+/** AR: tätä pienemmäksi kutistuva rakennus jää pois (osuus täydestä koosta). */
+const AR_SMALL = 0.15;
+/** AR: kauempana olevat fantasiarakennukset jäävät piirtämättä (m). */
+const AR_FAR = 450;
 /** AR: hahmot lähellä miltei luonnollisen kokoisia, kaukana isompia, jotta ne erottuvat puhelimen ruudulta. */
 const arScale = (d: number) => (1.2 + 1.2 * Math.min(1, Math.max(0, (d - 15) / 65))) / FIG;
 /** Kameran lähtösuunta: niin loivasti, että taivaanranta ja vuoret näkyvät kuvan yläreunassa. */
@@ -431,6 +435,10 @@ export class World3D {
     this.controls.maxDistance = Math.max(1200, size * 2.4);
   }
 
+  /** AR: fantasiarakennukset oikeiden talojen päällä, ja samojen talojen omat muodot kohdistusta varten. */
+  private landmarks: Landmark[] = [];
+  private hidden: THREE.Object3D | null = null;
+
   /** AR: maanpinta, talot ja puut peittävät takanaan olevat, mutta niiltä näkyy kameran kuva. */
   private addOccluders(grid: Grid, detail: Detail): void {
     const f = this.f, k = f + 1, step = this.size / f, pos = new Float32Array(k * k * 3), idx: number[] = [];
@@ -444,14 +452,18 @@ export class World3D {
     geo.setIndex(idx);
     const ground = (x: number, y: number) => this.heightAt(x, y), first = (o: THREE.Object3D) => { o.renderOrder = -1; return o; };
     const land = occluderMaterial({ value: 0 }, '#000000'), wall = occluderMaterial(this.arNear, '#ff9a2e'), leaf = occluderMaterial(this.arNear, '#4ade80');
-    const { solid, edges } = houseOccluders(detail.houses ?? gridHouses(grid), ground);
+    // Fantasiarakennus piirretään oikean talon päälle ja peittää itse takanaan olevat. Kohdistuksessa sen tilalla näkyy talon oma muoto.
+    const houses = detail.houses ?? gridHouses(grid), { solid, edges } = houseOccluders(houses, ground, (h) => !h.kind);
+    this.landmarks = landmarks(houses, ground);
+    this.hidden = first(new THREE.Mesh(houseOccluders(houses, ground, (h) => !!h.kind).solid, wall));
+    this.hidden.visible = false;
     const all = detail.trees ?? gridTrees(grid), cap = this.mobile ? 16000 : 40000;
     const trees = all.length > cap ? [...all].sort((a, b) => b.h - a.h).slice(0, cap) : all;
     this.occluders = [wall, leaf];
     this.outline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: '#ffb347' }));
     this.outline.visible = false;
     this.terrain = new THREE.Group();
-    this.terrain.add(first(new THREE.Mesh(geo, land)), first(new THREE.Mesh(solid, wall)), ...treeOccluders(trees, this.size, ground, leaf).map(first), this.outline);
+    this.terrain.add(first(new THREE.Mesh(geo, land)), first(new THREE.Mesh(solid, wall)), ...treeOccluders(trees, this.size, ground, leaf).map(first), this.outline, this.hidden, ...this.landmarks.map((l) => l.mesh));
     this.world.add(this.terrain);
   }
 
@@ -459,6 +471,7 @@ export class World3D {
   setAligning(on: boolean, sun: { azimuth: number; altitude: number } | null = null): void {
     for (const m of this.occluders) showOccluder(m, on);
     if (this.outline) this.outline.visible = on;
+    if (this.hidden) this.hidden.visible = on;
     if (on && sun && !this.sunMark) {
       this.sunMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture('sun', () => emojiCanvas('☀️')), depthTest: false, transparent: true, sizeAttenuation: false }));
       this.sunMark.scale.set(0.09, 0.09, 1);
@@ -1034,7 +1047,7 @@ export class World3D {
     v.height = h.h;
     v.placed = false;
     v.modeled = true;
-    delete v.group.userData.reach;
+    v.group.userData = {};
   }
 
   /** Komentajan kävelykohde: kruunumerkki, rengas maassa ja katkoviiva komentajasta (eri kuin joukkojen 📍). */
@@ -1078,7 +1091,9 @@ export class World3D {
       label.center.set(0.5, 0);
       label.renderOrder = 10;
       label.scale.set(0.04, 0.04, 1);
-      label.position.set(p.x, this.heightAt(p.x, p.y) + 12 + Math.min(10, p.w), -p.y);
+      // Kameranäkymässä merkki on heti katon yläpuolella, jotta se kuuluu selvästi rakennukseen.
+      const roof = this.landmarks.find((l) => Math.hypot(l.x - p.x, l.y - p.y) < 4)?.top;
+      label.position.set(p.x, roof !== undefined ? roof + 1.5 : this.heightAt(p.x, p.y) + 12 + Math.min(10, p.w), -p.y);
       this.pieces.add(label);
       v = { label, key: '' };
       this.places.set(p.id, v);
@@ -1594,12 +1609,32 @@ export class World3D {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** AR: piilottaa rakennukset ja kohteet, joiden sisällä tai aivan vieressä pelaaja seisoo. */
+  /**
+   * AR: rakennus ei saa peittää koko kuvaa. Pelin rakennus tai kohde pienenee, kun pelaaja seisoisi muuten sen sisällä
+   * (oma linna on usein aivan vieressä), ja oikean talon päällä oleva jää pois, kun pelaaja on sisällä tai seinän vieressä.
+   */
   private clearView(): void {
-    const c = this.camera.position;
-    for (const { group } of [...this.buildings.values(), ...this.sites.values()]) {
-      group.userData.reach ??= reach(group);
-      group.visible = Math.hypot(group.position.x - c.x, group.position.z - c.z) > group.userData.reach + AR_WALL;
+    const c = this.camera.position, me = { x: c.x, y: -c.z };
+    const fit = (group: THREE.Group): number => {
+      const u = group.userData as { reach?: number; full?: number };
+      u.reach ??= reach(group);
+      u.full ??= group.scale.x;
+      const k = Math.min(1, (Math.hypot(group.position.x - c.x, group.position.z - c.z) - AR_WALL) / u.reach);
+      group.visible = k > AR_SMALL;
+      if (group.visible) group.scale.setScalar(u.full * k);
+      return Math.max(k, AR_SMALL);
+    };
+    for (const v of this.sites.values()) fit(v.group);
+    for (const v of this.buildings.values()) {
+      const k = fit(v.group), h = v.height * k;
+      v.group.position.y = this.heightAt(v.group.position.x, -v.group.position.z) - h * (1 - v.up);
+      v.label.position.y = v.group.position.y + h + 5 * k;
+    }
+    const aligning = !!this.outline?.visible;
+    for (const { mesh, ring, x, y } of this.landmarks) {
+      const far = Math.hypot(x - me.x, y - me.y);
+      // Raja on väljempi näkyvälle, jotta rakennus ei vilku GPS:n heiluessa.
+      mesh.visible = !aligning && far < AR_FAR && (far > 80 || toWall(ring, me) > (mesh.visible ? AR_WALL - 1 : AR_WALL));
     }
   }
 

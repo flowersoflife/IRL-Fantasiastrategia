@@ -156,6 +156,8 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   tai heti kosketuksen jälkeen. Kamera sammuu 8 s päästä laskemisesta. 📷 kytkee noston pois ja takaisin.
 - Oikea maasto, talot ja puut (samat aineistot kuin 3D-näkymässä) piirretään vain syvyyspuskuriin (`view3d/occluders.ts`), joten ne peittävät
   takanaan olevat. Metsään näkee silmän korkeudella noin 25 m. GPS:n virhettä (6–15 m) lähempänä olevat puut ja seinät eivät peitä.
+- Kartan fantasiarakennukset piirretään täysikokoisina oikeiden talojen päälle (alle 450 m päässä). Muut talot jäävät kameran kuvaan omina itsenään.
+  Rakennus katoaa, kun pelaaja on sisällä tai alle 3 m seinästä. Pelin omat rakennukset kutistuvat, jos pelaaja seisoisi muuten niiden sisällä.
 - Suunta: gyroskooppi antaa liikkeen ja kompassi pohjoisen (`YawFuser`), eranto lisätään (`attitude.ts`). Kompassi voi silti olla kymmeniä asteita väärässä,
   joten 🧭 Kohdista näyttää talot, puut ja auringon kuvan päällä, ja kuvaa vedetään sivulle, kunnes ne osuvat. Korjaus muistetaan ja siirtyy myös kartan nuoleen.
 - Rajat: GPS:n 5 m virhe siirtää 30 m päässä olevaa hahmoa noin 10° ja 200 m päässä noin 1,5°. Selain ei kerro kameran kuvakulmaa, joten se säädetään

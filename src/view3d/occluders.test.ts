@@ -23,6 +23,11 @@ describe('AR-peittäjät', () => {
       expect(north(mesh, { x: 0, y: 25 })).toBeNull();
     }
   });
+  it('valitut talot jäävät pois peittäjistä mutta eivät reunaviivoista', () => {
+    const o = houseOccluders([{ ring, h: 6, kind: 'inn' }, { ring, h: 6 }], flat, (h) => !h.kind), one = houseOccluders([{ ring, h: 6 }], flat);
+    expect(o.solid.attributes.position.count).toBe(one.solid.attributes.position.count);
+    expect(o.edges.attributes.position.count).toBe(2 * one.edges.attributes.position.count);
+  });
   it('puun latvus peittää, ja rungon vierestä näkee', () => {
     const mat = occluderMaterial({ value: 7 }, '#fff');
     mat.side = THREE.FrontSide;
