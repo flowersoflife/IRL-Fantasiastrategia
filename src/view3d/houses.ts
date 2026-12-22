@@ -1,17 +1,17 @@
-// Oikeat rakennukset fantasia-asussa: pohjan muoto, suunta ja koko kartasta, päällä harjakatto tai linnamainen kivitalo.
-// Talot yhdistetään lohkoittain (yksi piirtokutsu lohkoa kohden), värit ja ikkunat pisteväreinä.
+// Oikeat rakennukset fantasia-asussa: pohjan muoto, suunta ja koko kartasta. Tavallinen talo on rosoinen kallio (crag.ts),
+// ja skenaarion erikoispaikaksi merkitty (special) talo, jossa on harjakatto, tai linnamainen kivitalo.
+// Ne yhdistetään lohkoittain (yksi piirtokutsu lohkoa ja lajia kohden), värit pisteväreinä.
 import * as THREE from 'three';
 import type { Vec2 } from '../core/geo';
 import { hash } from '../campaign/squadLayer';
+import { chance, crag, facing, ringArea, type Point } from '../map/crag';
 
 /** Rakennus: ulkoreuna paikallisina metreinä (ei toistettua loppupistettä) ja korkeus. */
-export interface House { ring: Vec2[]; h: number }
+export interface House { ring: Vec2[]; h: number; /** Erikoispaikka: piirretään talona eikä kalliona. */ special?: boolean }
 
 const WALLS = ['#e9dcbc', '#dccaa4', '#cfc4b0', '#e2d2b8', '#b9a88e'];
 const ROOFS = ['#a5482c', '#8f3d28', '#b5673a', '#6a5a4c', '#7c6a3e'];
 const STONE = ['#a9a296', '#b7ac9b', '#968f86'];
-
-export const ringArea = (r: Vec2[]): number => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p.x * q.y - q.x * p.y; }, 0) / 2;
 
 export interface Box { cx: number; cy: number; ux: number; uy: number; long: number; wide: number }
 
@@ -98,6 +98,10 @@ export function housesMesh(houses: readonly House[], ground: (x: number, y: numb
       }
     }
   });
+  return solid(pos, col);
+}
+
+function solid(pos: number[], col: number[]): THREE.Mesh | null {
   if (!pos.length) return null;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -108,12 +112,38 @@ export function housesMesh(houses: readonly House[], ground: (x: number, y: numb
   return mesh;
 }
 
-/** Talot 3 × 3 lohkossa, jotta näkymän ulkopuoliset jäävät piirtämättä. */
+const ROCK = ['#a89c8e', '#988f88', '#b3a48e', '#8d8780'], MOSS = ['#8fae4c', '#7d9a45', '#a3b45c'];
+
+/** Talot rosoisina kallioina: tyvi tumma, laella sammalta loivissa kohdissa. */
+export function rocksMesh(houses: readonly House[], ground: (x: number, y: number) => number): THREE.Mesh | null {
+  const pos: number[] = [], col: number[] = [], c = new THREE.Color(), moss = new THREE.Color();
+  for (const { ring, h } of houses) {
+    if (!ring.length) continue;
+    let low = Infinity, high = -Infinity;
+    for (const p of ring) { const g = ground(p.x, p.y); low = Math.min(low, g); high = Math.max(high, g); }
+    // Tyvi rinteen alareunan alle, laki yläreunan mukaan
+    const lift = (p: Point) => (p[2] ? high + p[2] : low - 1.5), stone = ROCK[Math.floor(chance(ring[0].x, ring[0].y, 11) * ROCK.length)];
+    for (const f of crag(ring, h * 1.25 + 1)) {
+      const mx = (f.a[0] + f.b[0] + f.c[0]) / 3, my = (f.a[1] + f.b[1] + f.c[1]) / 3, r = chance(mx, my, 12), flat = facing(f)[2];
+      const green = f.top && flat > 0.72 ? Math.min(0.85, (flat - 0.72) * 3.5) * (chance(Math.round(mx / 7), Math.round(my / 7), 13) < 0.7 ? 1 : 0.15) : 0;
+      moss.set(MOSS[Math.floor(r * MOSS.length)]);
+      for (const p of [f.a, f.b, f.c]) {
+        c.set(stone).multiplyScalar(0.86 + r * 0.26).lerp(moss, green);
+        if (!p[2]) c.multiplyScalar(0.62);
+        pos.push(p[0], lift(p), -p[1]);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+  }
+  return solid(pos, col);
+}
+
+/** Kalliot ja talot 3 × 3 lohkossa, jotta näkymän ulkopuoliset jäävät piirtämättä. */
 export function housesMeshes(houses: readonly House[], size: number, ground: (x: number, y: number) => number): THREE.Mesh[] {
   const lots = new Map<number, House[]>(), lot = (v: number) => Math.min(2, Math.max(0, Math.floor((v / size + 0.5) * 3)));
   for (const h of houses) {
     const key = lot(h.ring[0].x) * 3 + lot(h.ring[0].y), list = lots.get(key);
     if (list) list.push(h); else lots.set(key, [h]);
   }
-  return [...lots.values()].flatMap((list) => housesMesh(list, ground) ?? []);
+  return [...lots.values()].flatMap((list) => [rocksMesh(list.filter((h) => !h.special), ground) ?? [], housesMesh(list.filter((h) => h.special), ground) ?? []].flat());
 }

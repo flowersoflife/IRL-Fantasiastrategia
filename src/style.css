@@ -46,6 +46,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .player-arrow { width: 60px; height: 60px; transition: transform .15s linear; }
 .player-arrow.no-heading svg .tip { display: none; }
 .leaflet-control-attribution { font-size: 10px; }
+@media (max-width: 480px) { .leaflet-control-attribution { font-size: 8.5px; } }
 
 .net { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 10px; z-index: 1000;
   font-size: 12px; padding: 4px 8px 4px 20px; border-radius: 12px; background: rgba(0,0,0,.65); color: #fff; pointer-events: none; }
