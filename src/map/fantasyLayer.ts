@@ -1,6 +1,8 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import L from 'leaflet';
-import { chance, crag, facing, ringArea, type Point } from './crag';
+import { chance, crag, facing, type Point } from './crag';
+import { fantasyBuilding } from './fantasyBuildings';
+import { footprints, type LandmarkKind } from './landmarks';
 import { loadGrove, TINT_MARGIN, TINT_N, type Grove } from './canopy';
 import { Cover, CoverTile, loadCover } from './landCover';
 import { loadRelief, ReliefTile } from './elevation';
@@ -19,8 +21,8 @@ const BUFFER = 4;
 const MAP_FONT = 'Cinzel';
 const PLACES = /^(city|town|village|hamlet|suburb|quarter|neighbourhood|island|islet|isolated_dwelling)$/;
 
-/** Talo kalliona: rajat tiilen yksikköinä, ääriviiva ja pinnat sävyittäin. */
-interface Rock { x0: number; y0: number; x1: number; y1: number; readonly art: { outline: Path2D; tones: [string, Path2D][] } }
+/** Talo kalliona tai fantasiarakennuksena: rajat tiilen yksikköinä, ääriviiva ja pinnat sävyittäin. */
+interface Rock { x0: number; y0: number; x1: number; y1: number; kind: LandmarkKind | null; /** Kuinka paljon katto nousee pohjan yläpuolelle kartalla. */ rise: number; readonly art: { outline: Path2D; tones: [string, Path2D][] } }
 
 interface Sheet {
   extent: number;
@@ -41,7 +43,6 @@ function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile |
   const s: Sheet = { extent: 4096, fill: {}, line: {}, shore: null, rocks: [], relief, cover, coverTint: cover && tint(cover), landTint: cover && tint(cover, false), labels: [] };
   for (const [name, layer] of Object.entries(tile.layers)) {
     s.extent = layer.extent;
-    const unit = tileMeters(ty, SOURCE_ZOOM) / s.extent;
     for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i), cls = String(f.properties.class ?? '');
       if (name === 'place' || name === 'water_name') {
@@ -56,12 +57,15 @@ function prepare(tile: VectorTile, cover: CoverTile | null, relief: ReliefTile |
       const group = f.type === 3 ? s.fill : s.line, path = (group[kind] ??= new Path2D());
       for (const l of f.loadGeometry()) {
         if (kind === 'water') addShore((s.shore ??= new Path2D()), l, s.extent);
-        if (kind === 'building') { const rock = rockOf(l.slice(0, -1), tx * s.extent, ty * s.extent, unit); if (rock) s.rocks.push(rock); }
         l.forEach((p, k) => (k ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));
         if (f.type === 3) path.closePath();
       }
     }
   }
+  const unit = tileMeters(ty, SOURCE_ZOOM) / s.extent;
+  for (const b of footprints(tile, tx, ty, unit)) s.rocks.push(rockOf(b.ring, tx * s.extent, ty * s.extent, unit, b.kind, b.h));
+  // Pohjoisesta etelään: lähempi rakennus peittää kauemman
+  s.rocks.sort((a, b) => a.y1 - b.y1);
   return s;
 }
 
@@ -86,20 +90,45 @@ function addShore(path: Path2D, ring: Ring, extent: number): void {
 /** Kallion sävyt varjosta valoon ja viimeisenä sammal. */
 const STONE = ['#645a52', '#81766b', '#9a8e7f', '#aea18d', '#c4b79f', '#98a066'];
 
-/** Talo kalliona. Sivujen rosot tehdään vasta, kun kallio tulee näkyviin. */
-function rockOf(ring: Ring, gx: number, gy: number, unit: number): Rock | null {
+/** Kartalla kaukaa näkyvä katon väri. */
+const ROOF: Record<LandmarkKind, string> = { temple: '#d9b27a', academy: '#7b5fa8', keep: '#a2503f', market: '#c0743f', inn: '#a5583a', tower: '#4d7f80' };
+/** Korkeus piirretään vinosti ylöspäin tässä suhteessa. */
+const LEAN = 0.6;
+
+/** Fantasiarakennus vinosti etelästä katsottuna: näkyvät pinnat kaukaa lähelle. */
+function drawing(world: Ring, h: number, kind: LandmarkKind, at: (p: Point) => [number, number]): Rock['art'] {
+  const outline = new Path2D(), tones: [string, Path2D][] = [];
+  world.forEach((p, i) => (i ? outline.lineTo(...at([p.x, p.y, 0])) : outline.moveTo(...at([p.x, p.y, 0]))));
+  outline.closePath();
+  for (const { pts, color } of fantasyBuilding(world, h, kind).sort((a, b) => a.depth - b.depth)) {
+    const [nx, ny, nz] = facing({ a: pts[0], b: pts[1], c: pts[2], top: false });
+    if (nz - ny * LEAN <= 0.01) continue;
+    const path = new Path2D(), light = 0.8 + nz * 0.16 + (ny * 0.5 - nx) * 0.24;
+    pts.forEach(([x, y, z], i) => { const q = at([x, y + z * LEAN, 0]); if (i) path.lineTo(...q); else path.moveTo(...q); });
+    path.closePath();
+    tones.push([shade(color, light), path]);
+  }
+  return { outline, tones };
+}
+
+/** Väri valoisuudella kerrottuna. */
+const shade = (hex: string, k: number) => `rgb(${[1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k))).join()})`;
+
+/** Talo kartalla. Pinnat tehdään vasta, kun talo tulee näkyviin. */
+function rockOf(ring: Ring, gx: number, gy: number, unit: number, kind: LandmarkKind | null, h: number): Rock {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of ring) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
-  // Reiät (sisäpihat) kiertävät toisin päin
-  if (ringArea(ring) * unit * unit < 6) return null;
   let art: Rock['art'] | null = null;
   return {
-    x0, y0, x1, y1,
+    // Korkeat osat ulottuvat pohjasta ylöspäin
+    x0, y0: kind ? y0 - 24 / unit : y0, x1, y1, kind, rise: ((Math.min(h, 10) + 3) * LEAN) / unit,
     get art() {
       if (art) return art;
       const tones = STONE.map(() => new Path2D()), outline = new Path2D(), used = new Set<number>();
       const at = ([x, y]: Point): [number, number] => [x / unit - gx, -y / unit - gy];
-      const facets = crag(ring.map((p) => ({ x: (p.x + gx) * unit, y: -(p.y + gy) * unit })), 5);
+      const world = ring.map((p) => ({ x: (p.x + gx) * unit, y: -(p.y + gy) * unit }));
+      if (kind) return (art = drawing(world, h, kind, at));
+      const facets = crag(world, 5);
       let pen = false;
       for (const f of facets) {
         const [nx, ny, nz] = facing(f), light = nz * 0.62 + (ny - nx) * 0.55, r = chance(f.a[0] + f.b[0], f.c[1], 21);
@@ -343,7 +372,9 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
   stroke(s.line.highway, 8.4 * zoom, '#e6bd74');
   stroke(s.line.highway, 1.2 * zoom, 'rgba(120,76,34,.6)', [7 * zoom, 6 * zoom]);
 
-  // Talot rosoisina kallioina: varjo, lohkopinnat (valo luoteesta) ja muste
+  /** Rakennusten taakse jäävä ala: puu ei saa kasvaa katolla. */
+  const behind = new Path2D();
+  // Talot rosoisina kallioina ja fantasiarakennuksina: varjo, lohkopinnat (valo luoteesta) ja muste
   if (z >= 15 && s.fill.building) {
     const lift = 3.2 * zoom / k, edge = 8 / k, x0 = ox / k - edge, y0 = oy / k - edge, x1 = (ox + SIZE) / k + edge, y1 = (oy + SIZE) / k + edge;
     const seen = s.rocks.filter((r) => r.x1 > x0 && r.x0 < x1 && r.y1 > y0 && r.y0 < y1);
@@ -357,11 +388,14 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
       fill(s.fill.building, STONE[1]);
       c.translate(-0.8 / k, -0.8 / k);
       fill(s.fill.building, STONE[3]);
+      for (const r of seen) if (r.kind) fill(r.art.outline, ROOF[r.kind]);
       units();
     } else for (const r of seen) {
-      fill(r.art.outline, STONE[1]);
-      for (const [color, path] of r.art.tones) fill(path, color);
-      stroke(r.art.outline, 1.5, INK);
+      if (!r.kind) fill(r.art.outline, STONE[1]);
+      else stroke(r.art.outline, 1.5, INK);
+      for (const [color, path] of r.art.tones) { fill(path, color); if (r.kind) stroke(path, 0.55 * zoom, INK); }
+      if (!r.kind) stroke(r.art.outline, 1.5, INK);
+      else for (const up of [0.5, 1]) behind.addPath(r.art.outline, new DOMMatrix().translate(0, -up * r.rise));
     }
   }
 
@@ -377,7 +411,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.lineWidth = reach / k;
     c.setLineDash([]);
-    return [s.line.road, s.line.highway, s.line.river].some((p) => p && c.isPointInStroke(p, ux, uy)) || [w, s.fill.building].some((p) => p && c.isPointInPath(p, ux, uy));
+    return [s.line.road, s.line.highway, s.line.river].some((p) => p && c.isPointInStroke(p, ux, uy)) || [w, s.fill.building, behind].some((p) => p && c.isPointInPath(p, ux, uy));
   };
   if (grove) {
     // Oikeat puut paikoillaan. Kaukaa ne eivät mahdu vierekkäin, joten jokaisesta ruudusta piirretään vain korkein.

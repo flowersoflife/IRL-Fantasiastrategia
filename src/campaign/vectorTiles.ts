@@ -1,7 +1,8 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import { GameArea } from '../core/gameArea';
-import { toLocalMeters, type GeoCoordinate, type Vec2 } from '../core/geo';
+import { toLocalMeters, type GeoCoordinate } from '../core/geo';
 import type { House } from '../view3d/houses';
+import { footprints } from '../map/landmarks';
 import { loadCanopy } from '../map/canopy';
 import { Cover, loadCover } from '../map/landCover';
 import { canopyShare } from '../map/trees';
@@ -112,23 +113,13 @@ export async function fetchHouses(center: GeoCoordinate, size: number): Promise<
 }
 
 export function tileHouses(tile: VectorTile, x: number, y: number, center: GeoCoordinate): House[] {
-  const out: House[] = [], layer = tile.layers.building;
-  for (let i = 0; layer && i < layer.length; i++) {
-    const f = layer.feature(i), given = Number(f.properties.render_height) || 5;
-    if (f.type !== 3) continue;
-    for (const line of f.loadGeometry()) {
-      const pts = line.slice(0, -1);
-      let area = 0, cx = 0, cy = 0;
-      pts.forEach((p, k) => { const q = pts[(k + 1) % pts.length]; area += p.x * q.y - q.x * p.y; cx += p.x / pts.length; cy += p.y / pts.length; });
-      // Reiät kiertävät toisin päin. Tiilen rajalla oleva talo on molemmissa tiilissä: se otetaan siitä, jossa sen keskus on.
-      if (area <= 0 || cx < 0 || cy < 0 || cx >= layer.extent || cy >= layer.extent) continue;
-      const ring: Vec2[] = pts.map((p) => toLocalMeters(center, toGeo(x + p.x / layer.extent, y + p.y / layer.extent)));
-      // 5 m on kartan oletus, kun korkeutta ei tiedetä: silloin koko ratkaisee.
-      const big = Math.abs(area) * ((40075016.686 * Math.cos((center.lat * Math.PI) / 180)) / 2 ** Z / layer.extent) ** 2 / 2;
-      out.push({ ring, h: given === 5 ? (big < 45 ? 2.6 : big < 260 ? 4.2 : 6) : Math.max(2.6, given) });
-    }
-  }
-  return out;
+  const extent = tile.layers.building?.extent ?? 4096, unit = (40075016.686 * Math.cos((center.lat * Math.PI) / 180)) / 2 ** Z / extent;
+  return footprints(tile, x, y, unit).flatMap(({ ring, h, kind }) => {
+    const cx = ring.reduce((s, p) => s + p.x, 0) / ring.length, cy = ring.reduce((s, p) => s + p.y, 0) / ring.length;
+    // Tiilen rajalla oleva talo on molemmissa tiilissä: se otetaan siitä, jossa sen keskus on.
+    if (cx < 0 || cy < 0 || cx >= extent || cy >= extent) return [];
+    return [{ ring: ring.map((p) => toLocalMeters(center, toGeo(x + p.x / extent, y + p.y / extent))), h, kind }];
+  });
 }
 
 async function mapTerrain(center: GeoCoordinate, size: number): Promise<Grid> {
