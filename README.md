@@ -201,6 +201,12 @@ Siirto: ☰ → Aseta pelialue tähän (kaksi painallusta); muutos näkyy kaikil
 
 ## Karttalähteet
 
+☰ → Karttapohja → **Ilmakuva**: tarkka ilmakuva 2D-karttana, ja 3D-näkymässä se levitetään korkeusmallin päälle (`src/map/aerial.ts`,
+`photoMaterial` tiedostossa `src/view3d/scenery.ts`). Kuva on Esrin World Imagery -palvelusta ilman avainta, enintään zoom 19; jos tarkinta tiiltä
+ei ole, käytetään karkeampaa. 3D:ssä koko alueen kuva on yksi tekstuuri (puhelin 3072 px, tietokone 4096 px, 1 km alueella noin 0,3 m/pikseli).
+Esrin ehdot: ilmainen käyttö edellyttää maksutonta ArcGIS-kehittäjätiliä, ei tuloja sovelluksesta ja alle miljoona tiiltä kuussa.
+MML:n avoin WMTS-ortokuva on selaimen projektiossa enintään zoom 16 (Suomessa noin 1,2 m/pikseli).
+
 Oletus on pergamenttikartta, joka piirretään OpenStreetMapin vektoritiedoista (`src/map/fantasyLayer.ts`).
 Metsät, pellot ja kosteikot tulevat Suomessa SYKEn CORINE-maanpeitekartasta 2024 (20 m, CC BY 4.0, `src/map/landCover.ts`), koska OpenStreetMapista ne puuttuvat monin paikoin. Tavallisen katukartan saa valikosta. MML:n ilmakuva ja maastokartta saa käyttöön asettamalla `VITE_MML_API_KEY`
 tiedostoon `.env.local` (ei versionhallintaan).

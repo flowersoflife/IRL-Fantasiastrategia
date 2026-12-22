@@ -22,7 +22,7 @@ import { CELL, T, type Grid } from '../campaign/terrain';
 import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
 import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
-import { HAZE, mountains, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
+import { HAZE, mountains, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
 
 /** Korkeuserojen liioittelu: Suomessa maasto on matalaa, joten mäet korostetaan. */
@@ -265,8 +265,16 @@ export class World3D {
   // Maasto
   // ---------------------------------------------------------------------------------------------
 
-  /** Maasto ruudukosta ja korkeuksista (ruutujen keskipisteet riveittäin etelästä pohjoiseen, metriä). */
-  setTerrain(grid: Grid, heights: Float32Array | null): void {
+  /** Ilmakuvan leveys pikseleinä: 1 km alueella noin 30 cm pikselit, puhelimella muistia kuluu noin 50 Mt. */
+  get photoPixels(): number {
+    return Math.min(this.mobile ? 3072 : 4096, this.renderer.capabilities.maxTextureSize);
+  }
+
+  /**
+   * Maasto ruudukosta ja korkeuksista (ruutujen keskipisteet riveittäin etelästä pohjoiseen, metriä).
+   * photo = alueen ilmakuva pinnaksi. Piirretty pinta näkyy, kunnes kuva on latautunut, tai jos sitä ei saada.
+   */
+  setTerrain(grid: Grid, heights: Float32Array | null, photo: Promise<HTMLCanvasElement | null> | null = null): void {
     this.clearWorld();
     const n = (this.n = grid.n), size = (this.size = grid.size);
     const raw = heights && heights.length === n * n && heights.every((v) => isFinite(v)) ? heights : new Float32Array(n * n);
@@ -315,7 +323,13 @@ export class World3D {
     this.world.add(mesh);
     this.world.add(this.skirt());
     this.addRocks(grid);
-    this.addTrees(grid);
+    this.addTrees(grid, !!photo);
+    void photo?.then((canvas) => {
+      if (!canvas || this.terrain !== mesh) return;
+      const old = mesh.material as THREE.Material;
+      mesh.material = photoMaterial(canvas, grid, size, this.waterTime, tex.anisotropy);
+      old.dispose();
+    });
 
     this.world.add(sea(size, -9, this.waterTime), mountains(size));
 
@@ -387,12 +401,13 @@ export class World3D {
   /**
    * Metsät: 1–3 puuta per ruutu, sijainti, koko ja laji vaihtelevat. Puut ovat kevyitä kerrosmuotoja (flora.ts);
    * tietokoneella lähimmät vaihtuvat Kingdoms of Magicin malleihin (updateTrees). Niityillä pensaita ja kukkia, pelloilla paaleja.
+   * Ilmakuvan päällä vain metsät, ja puut tummempina kuvan sävyyn.
    */
-  private addTrees(grid: Grid): void {
+  private addTrees(grid: Grid, photo: boolean): void {
     const lots = new Map<string, TreeSpot[]>(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const put = (kind: Plant, x: number, y: number, w: number, h: number, turn: number, color: string, sp: number, fade: number) => {
       const lot = (v: number) => Math.min(PATCHES - 1, Math.max(0, Math.floor((v / this.size + 0.5) * PATCHES)));
-      const key = `${kind}|${lot(x)}|${lot(y)}`, tone = 0.86 + hash(Math.round(x * 7 + y * 131) & 0xffff) * 0.28;
+      const key = `${kind}|${lot(x)}|${lot(y)}`, tone = (0.86 + hash(Math.round(x * 7 + y * 131) & 0xffff) * 0.28) * (photo ? 0.72 : 1);
       const pos = new THREE.Vector3(x, this.heightAt(x, y) - 0.2, -y);
       const spot = { x: pos.x, z: pos.z, m: new THREE.Matrix4().compose(pos, q.setFromAxisAngle(up, turn), new THREE.Vector3(w, h, w)), sp, fade, color: new THREE.Color(color).multiplyScalar(tone) };
       const list = lots.get(key);
@@ -400,6 +415,8 @@ export class World3D {
     };
     grid.cells.forEach((c, i) => {
       const p = grid.center(i), at = (k: number) => (hash(i * 13 + k) - 0.5) * 0.8 * CELL, turn = hash(i * 31) * 6.28;
+      // Ilmakuvassa niityt ja pellot näkyvät sellaisinaan.
+      if (photo && c !== T.FOREST) return;
       if (c === T.OPEN) {
         const r = hash(i * 43 + 7), meadow = hash(Math.floor(p.x / 60) * 71 + Math.floor(p.y / 60) * 13 + 5000);
         if (r < 0.1) put('bush', p.x + at(1), p.y + at(2), 2.6 + hash(i * 3) * 2.4, 2.6 + hash(i * 5) * 1.6, turn, hash(i * 9) < 0.5 ? '#7fb045' : '#9cbc4c', -1, 0);

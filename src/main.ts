@@ -101,6 +101,7 @@ const hud = new Hud(hudRoot, {
   cycleTiles: () => {
     tileIndex = (tileIndex + 1) % TILE_SOURCES.length;
     mapView.setTileSource(TILE_SOURCES[tileIndex]);
+    campaign?.setPhoto(TILE_SOURCES[tileIndex]);
     try { localStorage.setItem('tornipeli.tiles', TILE_SOURCES[tileIndex].id); } catch { /* ei tallennusta */ }
     refreshMenu();
   },
@@ -160,6 +161,7 @@ const campaign = solo
   : null;
 
 // Kehitysversiossa näkymä konsoliin (window.__cv) testausta varten.
+campaign?.setPhoto(TILE_SOURCES[tileIndex]);
 if (import.meta.env.DEV && campaign) (window as unknown as { __cv: CampaignView }).__cv = campaign;
 
 function fitArea() {
