@@ -130,13 +130,15 @@ Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selit
   Uusi rakennus: lisää piirros `ART`-taulukkoon; ilman piirrosta näkyy pelkkä kuvake.
 - Kevyenä pysyminen: sumu piirretään puolikkaalla tarkkuudella, ei koko ruudun sekoitustiloja (`mix-blend-mode`), ja jatkuvat
   animaatiot käyttävät vain `transform`-ominaisuutta. 3D:ssä rakennuksen osat yhdistetään materiaaleittain, ja puhelimella
-  tarkkuus on enintään 1,5-kertainen. 3D-maaston pinta, taivas ja meri: `src/view3d/scenery.ts`.
+  tarkkuus on enintään 1,5-kertainen. 3D-maaston pinta (peltotilkut, tien reunat), taivas, meri ja vuoret: `src/view3d/scenery.ts`.
+  3D-kasvit: `src/view3d/flora.ts`; ne piirretään lohkoittain, joten näkymän ulkopuoliset jäävät pois. Puhelimella koko alueen
+  varjot piirretään kerran yhteen kuvaan ja uudestaan vain, kun rakennus nousee, valmistuu tai katoaa (`stale`).
 
 ### 3D-näkymä
 
 🏔️-nappi (oikealla ylhäällä) vaihtaa kartan 3D-näkymään ja 🗺️ takaisin; valinta muistetaan laitteella.
 Maasto piirretään korkeusmallista (AWS Terrarium, Suomessa ArcticDEM) korkeuserot 1,7-kertaisina, ja pinnan väri
-tulee pelin omasta maastoruudukosta. Talot ovat kalliopylväitä ja metsät kuusia, joten 3D näyttää juuri sen,
+tulee pelin omasta maastoruudukosta. Talot ovat kalliopylväitä ja metsät puita, joten 3D näyttää juuri sen,
 minkä mukaan joukot liikkuvat. Joukkojen hahmot piirretään instansseina (kilvet muodostelman mukaan, legioonalla
 katto), ja kaukaa joukot näkyvät kuvakkeina. Hiiren vasen veto siirtää, oikea veto kääntää ja rulla zoomaa;
 napautus toimii kuten kartalla (rakentaminen, valinta, kävely). ◎ keskittää komentajaan. Koodi: `src/view3d/world3d.ts`
@@ -146,7 +148,7 @@ Hahmot, kylät, kaupungintalot, pääkaupungit ja puut ovat Kingdoms of Magicin 
 (`public/models/`, `src/view3d/models.ts`). Mallit ladataan vasta, kun 3D avataan (yhteensä noin 2,5 Mt, sen jälkeen
 välimuistista); siihen asti näkyvät yksinkertaiset muodot. Mallien siniset kankaat ja katot värjätään valtakunnan
 värillä, ja jokaisen hahmon jaloissa on värirengas. Jokaisesta mallista on kolme tarkkuutta: kaukaiset hahmot ja
-puut piirretään kevyempinä, kaukaisimmat puut kartioina (vaihto liukuu puittain, ei terävää rajaa; metsässä 1–3 puuta per ruutu), ja puhelimella käytetään aina kevyempää tasoa ilman varjoja.
+puut piirretään kevyempinä, kaukaisimmat puut kevyinä kerrosmuotoina (`flora.ts`; vaihto liukuu puittain, metsässä 1–3 puuta per ruutu). Puhelimella hahmot ovat aina kevyempiä ja kaikki puut kerrosmuotoja.
 Mallit pakataan Kingdoms of Magic -reposta komennolla `node tools/pack-models.mjs <kingdoms-of-magic/public/models>`
 (kääntää mallit kulkusuuntaan, tekee tarkkuustasot ja pienentää tekstuurit 256 px:iin).
 
