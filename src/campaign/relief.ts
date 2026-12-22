@@ -1,10 +1,11 @@
 // Korkeuserot: kukkulat ja vuoret korkeusmallista.
 //
-// Korkeudet tulevat AWS:n avoimista Terrarium-korkeustiilistä (Mapzen, ei avainta, CORS sallittu).
-// Suomessa lähde on ArcticDEM (5 m). Se on pintamalli, joten puusto nostaa sitä hieman: siksi korkeuksia
-// tasoitetaan ennen luokittelua. Myöhemmin tarkempi lähde voi olla MML:n 2 m maanpintamalli (vaatii avaimen).
+// Korkeudet tulevat Mapterhornin tarkasta maanpintamallista (dem.ts, Suomessa 2 m, ei puita eikä taloja).
+// Jos sitä ei saada, käytetään AWS:n avoimia Terrarium-tiiliä. Se on pintamalli, joten puusto nostaa sitä hieman:
+// siksi korkeuksia tasoitetaan ennen luokittelua.
 
 import { fromLocalMeters, type GeoCoordinate } from '../core/geo';
+import { loadDem } from '../map/dem';
 import { CELL } from './terrain';
 
 export const RELIEF = { FLAT: 0, HILL: 1, MOUNTAIN: 2 } as const;
@@ -20,6 +21,12 @@ const URL_OF = (x: number, y: number) => `https://elevation-tiles-prod.s3.amazon
 /** Hakee korkeuden (metriä merenpinnasta) jokaisen ruudun keskeltä. Ruudut riveittäin etelästä pohjoiseen. */
 export async function fetchHeights(center: GeoCoordinate, size: number): Promise<Float32Array> {
   const n = Math.round(size / CELL), world = 2 ** Z;
+  try {
+    const dem = await loadDem(center, size);
+    return Float32Array.from({ length: n * n }, (_, i) => dem.at({ x: ((i % n) + 0.5) * CELL - (n * CELL) / 2, y: (Math.floor(i / n) + 0.5) * CELL - (n * CELL) / 2 }));
+  } catch (e) {
+    console.warn('Tarkkaa korkeusmallia ei saatu, käytetään karkeampaa', e);
+  }
   const px = (c: GeoCoordinate) => ({
     x: ((c.lon + 180) / 360) * world * 256,
     y: ((1 - Math.asinh(Math.tan((c.lat * Math.PI) / 180)) / Math.PI) / 2) * world * 256,

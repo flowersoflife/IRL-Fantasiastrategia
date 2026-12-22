@@ -1,7 +1,10 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import { GameArea } from '../core/gameArea';
-import type { GeoCoordinate } from '../core/geo';
+import { toLocalMeters, type GeoCoordinate, type Vec2 } from '../core/geo';
+import type { House } from '../view3d/houses';
+import { loadCanopy } from '../map/canopy';
 import { Cover, loadCover } from '../map/landCover';
+import { canopyShare } from '../map/trees';
 import { loadTile } from '../map/vectorSource';
 import { buildGrid, fetchFromOverpass, T, type BaseTerrain, type Grid, type OsmElement } from './terrain';
 
@@ -84,7 +87,51 @@ async function coverTerrain(center: GeoCoordinate, size: number): Promise<BaseTe
   }
 }
 
+/** Latvuston osuus, josta ruutu on metsää, ja osuus, jonka alla metsä on hakattu aukeaksi. */
+const WOODED = 0.4, CLEARED = 0.1;
+
+/** Metsän rajat laserkeilatusta latvustosta: pelin metsä on siellä, missä puut oikeasti ovat. */
+export function applyCanopy(g: Grid, share: Float32Array): Grid {
+  g.cells.forEach((c, i) => {
+    if ((c === T.OPEN || c === T.FIELD) && share[i] >= WOODED) g.cells[i] = T.FOREST;
+    else if (c === T.FOREST && share[i] < CLEARED) g.cells[i] = T.OPEN;
+  });
+  g.refreshDensity();
+  return g;
+}
+
 export async function fetchTerrain(center: GeoCoordinate, size: number): Promise<Grid> {
+  const canopy = loadCanopy(center, size), grid = await mapTerrain(center, size), c = await canopy;
+  return c ? applyCanopy(grid, canopyShare(c, grid.n)) : grid;
+}
+
+/** Alueen rakennukset: jokainen ulkoreuna omana talonaan, korkeus metreinä. */
+export async function fetchHouses(center: GeoCoordinate, size: number): Promise<House[]> {
+  const parts = await Promise.all(tilesFor(center, size).map(async ({ x, y }) => tileHouses(await loadTile(Z, x, y), x, y, center)));
+  return parts.flat().filter((b) => b.ring.some((p) => Math.abs(p.x) < size / 2 && Math.abs(p.y) < size / 2));
+}
+
+export function tileHouses(tile: VectorTile, x: number, y: number, center: GeoCoordinate): House[] {
+  const out: House[] = [], layer = tile.layers.building;
+  for (let i = 0; layer && i < layer.length; i++) {
+    const f = layer.feature(i), given = Number(f.properties.render_height) || 5;
+    if (f.type !== 3) continue;
+    for (const line of f.loadGeometry()) {
+      const pts = line.slice(0, -1);
+      let area = 0, cx = 0, cy = 0;
+      pts.forEach((p, k) => { const q = pts[(k + 1) % pts.length]; area += p.x * q.y - q.x * p.y; cx += p.x / pts.length; cy += p.y / pts.length; });
+      // Reiät kiertävät toisin päin. Tiilen rajalla oleva talo on molemmissa tiilissä: se otetaan siitä, jossa sen keskus on.
+      if (area <= 0 || cx < 0 || cy < 0 || cx >= layer.extent || cy >= layer.extent) continue;
+      const ring: Vec2[] = pts.map((p) => toLocalMeters(center, toGeo(x + p.x / layer.extent, y + p.y / layer.extent)));
+      // 5 m on kartan oletus, kun korkeutta ei tiedetä: silloin koko ratkaisee.
+      const big = Math.abs(area) * ((40075016.686 * Math.cos((center.lat * Math.PI) / 180)) / 2 ** Z / layer.extent) ** 2 / 2;
+      out.push({ ring, h: given === 5 ? (big < 45 ? 2.6 : big < 260 ? 4.2 : 6) : Math.max(2.6, given) });
+    }
+  }
+  return out;
+}
+
+async function mapTerrain(center: GeoCoordinate, size: number): Promise<Grid> {
   const cover = coverTerrain(center, size);
   try {
     const parts = await Promise.all(

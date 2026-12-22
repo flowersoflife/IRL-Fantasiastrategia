@@ -46,7 +46,8 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   hyökkää vasta 40 / 30 / 20 m päästä (harva / tavallinen / tiheä metsä). Taika tai isku paljastaa 8 s, samoin 👁️. Kukkulalta
   komentaja näkee 1,5× ja vuorelta 2× kauemmas, ja taiat kantavat 1,25× ja 1,5×. Yläpalkin 👑 kertoo voimassa olevat edut.
 - Pelaaja on komentaja: rakennuttaa käskyn kantaman sisälle ja käskee joukkoja, kaikkia tai lajeittain.
-- Korkeuserot: AWS:n avoimet Terrarium-korkeustiilet (Suomessa ArcticDEM 5 m) luokitellaan kukkuloiksi ja vuoriksi.
+- Korkeuserot: Mapterhornin maanpintamalli (`src/map/dem.ts`, Suomessa Maanmittauslaitoksen 2 m, ei avainta; varalla AWS Terrarium) luokitellaan kukkuloiksi ja vuoriksi.
+- Metsän rajat: Metsäkeskuksen laserkeilattu latvusmalli (`src/map/canopy.ts`, 1 m, CC BY 4.0): ruutu on metsää, kun vähintään 40 % siitä on latvustoa.
   Kulkusuunta ratkaisee: ylämäki hidastaa kaikkia joukkoja (10 % nousu ≈ 0,67×, jyrkimmillään 0,4×) ja alamäki
   nopeuttaa (enintään +25 %). Kukkula antaa +1 ja vuori +2 puolustusta, ja korkealta ammutaan kauemmas ja helpommin.
 - Resurssit (Kingdoms of Magicin tapaan): kulta 💰, hakut 🔨, ruoka 🌾 ja mana 🔮. Linna, maatila ja puunhakkuu keräävät
@@ -137,8 +138,12 @@ Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selit
 ### 3D-näkymä
 
 🏔️-nappi (oikealla ylhäällä) vaihtaa kartan 3D-näkymään ja 🗺️ takaisin; valinta muistetaan laitteella.
-Maasto piirretään korkeusmallista (AWS Terrarium, Suomessa ArcticDEM) korkeuserot 1,7-kertaisina, ja pinnan väri
-tulee pelin omasta maastoruudukosta. Talot ovat kalliopylväitä ja metsät puita, joten 3D näyttää juuri sen,
+Maasto piirretään oikeasta maanpinnasta (2 m malli) korkeuserot 1,7-kertaisina, ja pinnan väri
+tulee pelin omasta maastoruudukosta. Pinta on puhelimella noin 5 m ja tietokoneella 2,5 m ruutuina, ja pienemmät muodot (ojat, kivet)
+näkyvät valaistuksessa (`normalTexture`). Puut ovat oikeita: jokainen latvusmallin huippu on puu oikealla paikallaan ja oikean korkuisena
+(`src/map/trees.ts`), mutta laji on arvottu. Rakennukset ovat kartan pohjan muotoisia fantasiataloja (`src/view3d/houses.ts`); korkeus on arvio,
+jos OpenStreetMap ei tiedä sitä. Jos jokin lähde ei vastaa, käytetään arvottuja puita, kalliopylväitä tai karkeampaa pintaa.
+Puhelimella piirtotarkkuus laskee itsestään, jos kuvataajuus jää alle noin 22:n. Näin 3D näyttää juuri sen,
 minkä mukaan joukot liikkuvat. Joukkojen hahmot piirretään instansseina (kilvet muodostelman mukaan, legioonalla
 katto), ja kaukaa joukot näkyvät kuvakkeina. Hiiren vasen veto siirtää, oikea veto kääntää ja rulla zoomaa;
 napautus toimii kuten kartalla (rakentaminen, valinta, kävely). ◎ keskittää komentajaan. Koodi: `src/view3d/world3d.ts`

@@ -21,8 +21,11 @@ import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH
 import { CELL, T, type Grid } from '../campaign/terrain';
 import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
 import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
+import type { Dem } from '../map/dem';
+import type { Tree } from '../map/trees';
+import { housesMeshes, type House } from './houses';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
-import { HAZE, mountains, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
+import { HAZE, mountains, normalTexture, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
 
 /** Korkeuserojen liioittelu: Suomessa maasto on matalaa, joten mäet korostetaan. */
@@ -45,6 +48,9 @@ const MAX_FIGS = 6000;
 const VIEW = new THREE.Vector3(0, 190, 450);
 /** Aurinko katsottuun kohtaan nähden: matalalla lännessä, joten varjot ovat pitkiä. */
 const SUN = new THREE.Vector3(-700, 470, 90);
+
+/** Oikean maailman tarkat tiedot. Puuttuva tieto korvataan pelin ruudukosta päätellyllä. */
+export interface Detail { dem?: Dem | null; trees?: Tree[] | null; houses?: House[] | null }
 
 export interface Sync {
   /** Kenen näkökulmasta (alue, kantama ja liput). null = kaikki. */
@@ -91,6 +97,8 @@ interface TreeSpot { x: number; z: number; m: THREE.Matrix4; sp: number; fade: n
 /** Kasvit piirretään lohkoittain, jotta näkymän ulkopuoliset jäävät piirtämättä. */
 interface Patch { mesh: THREE.InstancedMesh; kind: Plant; spots: TreeSpot[] }
 const PATCHES = 4;
+/** Maanpinta jaetaan sivultaan näin moneen lohkoon. */
+const BLOCKS = 6;
 /** Ruudun puiden paikat (ruudun leveyksinä keskeltä). */
 const TREE_SLOTS: [number, number][] = [[-0.22, -0.2], [0.24, -0.08], [-0.02, 0.26]];
 
@@ -174,13 +182,15 @@ export class World3D {
   private readonly world = new THREE.Group();
   private readonly pieces = new THREE.Group();
   private readonly fxGroup = new THREE.Group();
-  private terrain: THREE.Mesh | null = null;
+  private terrain: THREE.Group | null = null;
   private readonly skyDome = sky(7000);
   /** Veden väreiden kello (s). */
   private readonly waterTime = { value: 0 };
 
   private n = 0;
   private size = 0;
+  /** Pinnan ruutuja sivulla: oikealla maanpintamallilla tiheämpi kuin pelin ruudukko. */
+  private f = 0;
   private corner = new Float32Array(1);
 
   private readonly squads = new Map<number, SquadState>();
@@ -210,6 +220,9 @@ export class World3D {
   private readonly plants = plantMaterial(this.waterTime);
   private treeKey = '';
   private disposed = false;
+  private lastFrame = 0;
+  /** Peräkkäisiä hitaita kuvia (nopeat kuvat vähentävät). */
+  private slow = 0;
   /** Puhelin: varjokuva pitää piirtää uudestaan. */
   private stale = true;
   private down: { x: number; y: number; t: number; button: number } | null = null;
@@ -272,9 +285,10 @@ export class World3D {
 
   /**
    * Maasto ruudukosta ja korkeuksista (ruutujen keskipisteet riveittäin etelästä pohjoiseen, metriä).
+   * detail = oikea maanpinta, puut ja rakennukset; ilman niitä pinta on ruudukon tarkkuinen ja puut arvotaan metsiin.
    * photo = alueen ilmakuva pinnaksi. Piirretty pinta näkyy, kunnes kuva on latautunut, tai jos sitä ei saada.
    */
-  setTerrain(grid: Grid, heights: Float32Array | null, photo: Promise<HTMLCanvasElement | null> | null = null): void {
+  setTerrain(grid: Grid, heights: Float32Array | null, detail: Detail = {}, photo: Promise<HTMLCanvasElement | null> | null = null): void {
     this.clearWorld();
     const n = (this.n = grid.n), size = (this.size = grid.size);
     const raw = heights && heights.length === n * n && heights.every((v) => isFinite(v)) ? heights : new Float32Array(n * n);
@@ -302,33 +316,54 @@ export class World3D {
       corner[j * m + i] = !k ? -9 : wet ? low : s / k;
     }
 
-    const pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx: number[] = [];
-    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
-      const v = j * m + i;
-      pos.set([-size / 2 + i * CELL, corner[v], size / 2 - j * CELL], v * 3);
-      uv.set([i / n, j / n], v * 2);
-      if (i < n && j < n) idx.push(v, v + 1, v + m, v + 1, v + m + 1, v + m);
+    this.f = n;
+    if (detail.dem) this.refine(grid, detail.dem, min);
+    const f = this.f, step = size / f, k = f + 1;
+    const pos = new Float32Array(k * k * 3), uv = new Float32Array(k * k * 2), blocks: number[][] = Array.from({ length: BLOCKS * BLOCKS }, () => []);
+    for (let j = 0; j <= f; j++) for (let i = 0; i <= f; i++) {
+      const v = j * k + i;
+      pos.set([-size / 2 + i * step, this.corner[v], size / 2 - j * step], v * 3);
+      uv.set([i / f, j / f], v * 2);
+      if (i < f && j < f) blocks[Math.floor((j * BLOCKS) / f) * BLOCKS + Math.floor((i * BLOCKS) / f)].push(v, v + 1, v + k, v + 1, v + k + 1, v + k);
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(idx);
+    geo.setIndex(blocks.flat());
     geo.computeVertexNormals();
     geo.setAttribute('color', new THREE.BufferAttribute(slopeColors(geo.attributes.normal.array), 3));
     const tex = terrainTexture(grid);
     tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-    const mesh = new THREE.Mesh(geo, terrainMaterial(tex, size, this.waterTime));
-    mesh.receiveShadow = true;
+    const relief = detail.dem ? normalTexture(detail.dem, size, EXAGGERATION) : null, shaded = <M extends THREE.MeshLambertMaterial>(mat: M): M => {
+      if (relief) { mat.normalMap = relief; mat.normalMapType = THREE.ObjectSpaceNormalMap; }
+      return mat;
+    };
+    // Lohkoina, jotta näkymän ulkopuolinen maa jää piirtämättä. Pisteet ovat yhteiset.
+    const mesh = new THREE.Group(), paint = shaded(terrainMaterial(tex, size, this.waterTime)), dot = new THREE.Vector3();
+    for (const list of blocks) {
+      const part = new THREE.BufferGeometry(), box = new THREE.Box3();
+      for (const [name, a] of Object.entries(geo.attributes)) part.setAttribute(name, a);
+      part.setIndex(list);
+      for (const v of list) box.expandByPoint(dot.fromBufferAttribute(geo.attributes.position, v));
+      part.boundingBox = box;
+      part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const m = new THREE.Mesh(part, paint);
+      m.receiveShadow = true;
+      mesh.add(m);
+    }
+    paint.addEventListener('dispose', () => { if (this.terrain !== mesh) relief?.dispose(); });
     this.terrain = mesh;
     this.world.add(mesh);
     this.world.add(this.skirt());
-    this.addRocks(grid);
-    this.addTrees(grid, !!photo);
+    const houses = detail.houses && housesMeshes(detail.houses, size, (x, y) => this.heightAt(x, y));
+    if (houses) this.world.add(...houses); else if (!detail.houses) this.addRocks(grid);
+    this.addTrees(grid, !!photo, detail.trees ?? null);
     void photo?.then((canvas) => {
       if (!canvas || this.terrain !== mesh) return;
-      const old = mesh.material as THREE.Material;
-      mesh.material = photoMaterial(canvas, grid, size, this.waterTime, tex.anisotropy);
-      old.dispose();
+      const next = shaded(photoMaterial(canvas, grid, size, this.waterTime, tex.anisotropy));
+      next.addEventListener('dispose', () => relief?.dispose());
+      for (const m of mesh.children) (m as THREE.Mesh).material = next;
+      paint.dispose();
     });
 
     this.world.add(sea(size, -9, this.waterTime), mountains(size));
@@ -343,18 +378,35 @@ export class World3D {
     this.controls.maxDistance = Math.max(1200, size * 2.4);
   }
 
+  /** Tarkka pinta oikeasta maanpintamallista: puhelimella noin 5 m, tietokoneella 2,5 m välein. Pienemmät muodot näkyvät valossa (normalTexture). */
+  private refine(grid: Grid, dem: Dem, min: number): void {
+    const { n, size } = this, f = Math.min(this.mobile ? 256 : 512, Math.round(size / (this.mobile ? 5 : 2.5))), k = f + 1, out = new Float32Array(k * k);
+    const cell = (i: number, j: number) => grid.cells[Math.min(n - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
+    for (let j = 0; j <= f; j++) for (let i = 0; i <= f; i++) {
+      const cx = (i / f) * n, cy = (j / f) * n, v = j * k + i;
+      if (cell(Math.floor(cx - 1e-6), Math.floor(cy - 1e-6)) === T.OUT && cell(Math.floor(cx), Math.floor(cy)) === T.OUT) { out[v] = -9; continue; }
+      // Veden osuus lähimmistä neljästä ruudusta: ranta laskee loivasti veteen
+      const x = cx - 0.5, y = cy - 0.5, x0 = Math.floor(x), y0 = Math.floor(y);
+      let wet = 0;
+      for (let q = 0; q < 4; q++) if (cell(x0 + (q & 1), y0 + (q >> 1)) === T.WATER) wet += (q & 1 ? x - x0 : 1 - x + x0) * (q >> 1 ? y - y0 : 1 - y + y0);
+      out[v] = (dem.at({ x: (i / f - 0.5) * size, y: (j / f - 0.5) * size }) - min) * EXAGGERATION - 1.5 * wet;
+    }
+    this.f = f;
+    this.corner = out;
+  }
+
   /** Maaston korkeus paikallisessa pisteessä (m, liioiteltuna). */
   heightAt(x: number, y: number): number {
-    const n = this.n;
+    const n = this.f, step = this.size / n;
     if (!n) return 0;
-    const fx = Math.min(n - 1e-3, Math.max(0, (x + this.size / 2) / CELL)), fy = Math.min(n - 1e-3, Math.max(0, (y + this.size / 2) / CELL));
+    const fx = Math.min(n - 1e-3, Math.max(0, (x + this.size / 2) / step)), fy = Math.min(n - 1e-3, Math.max(0, (y + this.size / 2) / step));
     const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, m = n + 1, c = this.corner;
     const a = c[j * m + i], b = c[j * m + i + 1], d = c[(j + 1) * m + i], e = c[(j + 1) * m + i + 1];
     return (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v;
   }
 
   private skirt(): THREE.Mesh {
-    const n = this.n, m = n + 1, h = this.size / 2, pos: number[] = [], idx: number[] = [];
+    const n = this.f, step = this.size / n, m = n + 1, h = this.size / 2, pos: number[] = [], idx: number[] = [];
     const edge = (pts: [number, number, number][]) => {
       const base = pos.length / 3;
       for (const [x, y, z] of pts) pos.push(x, y, z, x, -9, z);
@@ -363,7 +415,7 @@ export class World3D {
         idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
       }
     };
-    const at = (i: number, j: number): [number, number, number] => [-h + i * CELL, this.corner[j * m + i], h - j * CELL];
+    const at = (i: number, j: number): [number, number, number] => [-h + i * step, this.corner[j * m + i], h - j * step];
     const south: [number, number, number][] = [], north: [number, number, number][] = [], west: [number, number, number][] = [], east: [number, number, number][] = [];
     for (let i = 0; i <= n; i++) { south.push(at(i, 0)); north.push(at(n - i, n)); }
     for (let j = 0; j <= n; j++) { east.push(at(n, j)); west.push(at(0, n - j)); }
@@ -401,9 +453,10 @@ export class World3D {
   /**
    * Metsät: 1–3 puuta per ruutu, sijainti, koko ja laji vaihtelevat. Puut ovat kevyitä kerrosmuotoja (flora.ts);
    * tietokoneella lähimmät vaihtuvat Kingdoms of Magicin malleihin (updateTrees). Niityillä pensaita ja kukkia, pelloilla paaleja.
+   * real = oikeat puut: paikka ja korkeus laserkeilauksesta, laji arvottu (sitä aineisto ei kerro).
    * Ilmakuvan päällä vain metsät, ja puut tummempina kuvan sävyyn.
    */
-  private addTrees(grid: Grid, photo: boolean): void {
+  private addTrees(grid: Grid, photo: boolean, real: Tree[] | null): void {
     const lots = new Map<string, TreeSpot[]>(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const put = (kind: Plant, x: number, y: number, w: number, h: number, turn: number, color: string, sp: number, fade: number) => {
       const lot = (v: number) => Math.min(PATCHES - 1, Math.max(0, Math.floor((v / this.size + 0.5) * PATCHES)));
@@ -428,7 +481,7 @@ export class World3D {
         if (hash(i * 47 + 3) < 0.035) put('hay', p.x + at(1), p.y + at(2), 3, 3, turn, '#f0c65a', -1, 0);
         return;
       }
-      if (c !== T.FOREST) return;
+      if (c !== T.FOREST || real) return;
       // Kukin puu omalla kolmanneksellaan ruutua, jotta ne eivät mene päällekkäin.
       for (let k = 0; k < 3; k++) {
         if (k && hash(i * 17 + k * 7 + 9) < (k === 1 ? 0.2 : 0.6)) continue;
@@ -439,6 +492,16 @@ export class World3D {
         const t = TREES[sp], s = hash(i * 23 + k), hgt = t.plant === 'round' ? 7.5 + s * 4 : 8.5 + s * 7;
         put(t.plant, x, y, t.plant === 'round' ? hgt * 1.1 : 8 + s * 3.5, hgt, hash(i * 31 + k) * Math.PI * 2, t.colors[Math.floor(hash(i * 53 + k) * t.colors.length)], sp, hash(i * 41 + k * 11 + 3));
       }
+    });
+    // Liian monesta puusta jätetään pois matalimmat.
+    const cap = this.mobile ? 16000 : 40000, chosen = real && real.length > cap ? [...real].sort((a, b) => b.h - a.h).slice(0, cap) : real;
+    chosen?.forEach((t, i) => {
+      const c = grid.type(t);
+      if (c === T.WATER || c === T.HOUSE || c === T.ROAD || c === T.OUT) return;
+      let r = hash(i * 29 + 1), sp = 0;
+      while (sp < TREES.length - 1 && r > TREES[sp].share) { r -= TREES[sp].share; sp++; }
+      const k = TREES[sp], crown = 2.2 + 0.17 * t.h;
+      put(k.plant, t.x, t.y, crown / (k.plant === 'round' ? 0.62 : 0.72) * (k.plant === 'round' ? 1.15 : 1), t.h, hash(i * 31) * Math.PI * 2, k.colors[Math.floor(hash(i * 53) * k.colors.length)], sp, hash(i * 41 + 3));
     });
     this.treeKey = '';
     const shapes = new Map<Plant, THREE.BufferGeometry>();
@@ -529,7 +592,10 @@ export class World3D {
       this.world.remove(o);
       disposeDeep(o);
     }
+    const old = this.terrain?.children[0] as THREE.Mesh | undefined;
     this.terrain = null;
+    // Pinnan tekstuurit (ilmakuva, valaistus) vapautuvat materiaalin mukana.
+    (old?.material as THREE.Material | undefined)?.dispose();
     for (const p of this.patches) p.mesh.dispose();
     this.patches = [];
     for (const p of this.treeParts.values()) { p.count = 0; p.flush(); }
@@ -1185,14 +1251,34 @@ export class World3D {
     if (!this.terrain) return null;
     const r = this.canvas.getBoundingClientRect();
     this.ray.setFromCamera(new THREE.Vector2((at.x / r.width) * 2 - 1, -(at.y / r.height) * 2 + 1), this.camera);
-    const hit = this.ray.intersectObject(this.terrain, false)[0];
-    return hit ? { x: hit.point.x, y: -hit.point.z } : null;
+    return this.hitGround(this.ray.ray);
+  }
+
+  /** Säteen osuma maanpintaan. Korkeudet luetaan taulukosta, joten tiheäkin pinta on nopea (kolmioita ei käydä läpi). */
+  private hitGround({ origin: o, direction: d }: THREE.Ray): Vec2 | null {
+    const h = this.size / 2, step = Math.max(1, (this.size / this.f) * 0.6);
+    const above = (t: number) => o.y + d.y * t - this.heightAt(o.x + d.x * t, -o.z - d.z * t);
+    let t0 = 0, t1 = 6000;
+    for (const [p, v] of [[o.x, d.x], [o.z, d.z]]) {
+      if (Math.abs(v) < 1e-9) { if (Math.abs(p) > h) return null; continue; }
+      const a = (-h - p) / v, b = (h - p) / v;
+      t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+    }
+    if (t0 >= t1 || above(t0) < 0) return null;
+    for (let t = t0 + step; t < t1 + step; t += step) {
+      if (above(Math.min(t, t1)) > 0) continue;
+      let a = t - step, b = Math.min(t, t1);
+      for (let k = 0; k < 12; k++) { const m = (a + b) / 2; if (above(m) > 0) a = m; else b = m; }
+      return { x: o.x + d.x * b, y: -o.z - d.z * b };
+    }
+    return null;
   }
 
   render(): void {
     if (this.disposed) return;
     const now = performance.now();
     this.controls.update();
+    this.keepPace(now);
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
     this.updateTrees();
@@ -1220,6 +1306,20 @@ export class World3D {
     this.skyDome.position.copy(this.camera.position);
     this.waterTime.value = (now / 1000) % 1000;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Jos puhelin ei jaksa (alle noin 22 kuvaa sekunnissa), piirtotarkkuutta lasketaan portaittain. */
+  private keepPace(now: number): void {
+    const dt = now - this.lastFrame;
+    this.lastFrame = now;
+    // Pitkä tauko on taustalla oloa tai latausta, ei hidasta piirtoa.
+    if (!this.mobile || !this.terrain || dt > 400) { this.slow = 0; return; }
+    this.slow = dt > 45 ? this.slow + 1 : Math.max(0, this.slow - 2);
+    const ratio = this.renderer.getPixelRatio();
+    if (this.slow < 50 || ratio <= 0.8) return;
+    this.slow = 0;
+    this.renderer.setPixelRatio(Math.max(0.8, ratio * 0.8));
+    this.fit();
   }
 
   private clampTarget(): void {

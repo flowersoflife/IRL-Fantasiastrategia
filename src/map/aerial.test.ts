@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { mercatorPx, photoZoom, pieceOf } from './aerial';
+import { photoZoom, pieceOf } from './aerial';
+import { mercatorPx } from './mercator';
 
 const missing = (from: number) => async (z: number, x: number, y: number) => {
   if (z >= from) throw new Error('404');

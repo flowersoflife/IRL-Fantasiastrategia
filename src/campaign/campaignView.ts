@@ -8,6 +8,9 @@ import { FogLayer } from './fogLayer';
 import { openLibrary } from './library';
 import { FxLayer } from './fxLayer';
 import { fetchElevation, fetchHeights } from './relief';
+import { loadCanopy } from '../map/canopy';
+import { loadDem } from '../map/dem';
+import { findTrees } from '../map/trees';
 import {
   BUILDINGS, decodeGround, encodeGround, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
   type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId, HORSE_MODES,
@@ -17,13 +20,13 @@ import { SCENARIOS, type Site } from './scenario';
 import { Sfx } from './sfx';
 import { SquadLayer } from './squadLayer';
 import { applyShape, CELL, Grid } from './terrain';
-import { fetchTerrain } from './vectorTiles';
+import { fetchHouses, fetchTerrain } from './vectorTiles';
 import { clock, meter, Tips, Toasts } from './viewKit';
 import { MapPieces } from './viewMap';
 import { AREA_SIZES, Panels, type AreaCfg, type BotSetup, type Host, type Pick, type Rival, type SoloSetup } from './viewPanels';
 import { aerialCanvas } from '../map/aerial';
 import type { TileSource } from '../map/tileSources';
-import type { World3D } from '../view3d/world3d';
+import type { Detail, World3D } from '../view3d/world3d';
 
 /** Moottorin askel (s peliaikaa). */
 const STEP = 0.25;
@@ -93,7 +96,7 @@ export class CampaignView implements Host {
   /** 3D-näkymä (ladataan vasta, kun se avataan). */
   private w3d: World3D | null = null;
   private w3dCells: Uint8Array | null = null;
-  private heights: { key: string; h: Float32Array | null } | null = null;
+  private scene: { key: string; heights: Float32Array | null; detail: Detail } | null = null;
   /** Ilmakuva 3D-maaston pinnaksi (null = pelin oma piirretty pinta). */
   private photo: TileSource | null = null;
   private readonly credit = h('div', { class: 'cv-credit hidden' });
@@ -1126,16 +1129,21 @@ export class CampaignView implements Host {
     const grid = this.game?.grid ?? (this.flat ? new Grid(a.sizeMeters, this.flat.cells, this.flat.relief, this.flat.ground) : null);
     if (!grid) return;
     const key = `${a.center.lat},${a.center.lon},${a.sizeMeters}`;
-    if (this.heights?.key !== key) {
-      const h = await fetchHeights(a.center, a.sizeMeters).catch((e) => { console.warn('Korkeusmallia ei saatu 3D:hen', e); return null; });
-      this.heights = { key, h };
+    if (this.scene?.key !== key) {
+      const miss = (what: string) => (e: unknown) => { console.warn(`${what} ei saatu 3D:hen`, e); return null; };
+      const [heights, dem, canopy, houses] = await Promise.all([
+        fetchHeights(a.center, a.sizeMeters).catch(miss('Korkeusmallia')), loadDem(a.center, a.sizeMeters).catch(() => null),
+        loadCanopy(a.center, a.sizeMeters), fetchHouses(a.center, a.sizeMeters).catch(miss('Rakennuksia')),
+      ]);
+      this.scene = { key, heights, detail: { dem, houses, trees: canopy && findTrees(canopy) } };
     }
     if (this.w3d !== w || this.w3dCells === grid.cells) return;
     this.w3dCells = grid.cells;
     const photo = this.photo;
-    w.setTerrain(grid, this.heights.h, photo && aerialCanvas(photo, a.center, a.sizeMeters, w.photoPixels));
-    this.credit.textContent = photo?.attribution.replace('&copy;', '©') ?? '';
-    this.credit.classList.toggle('hidden', !photo);
+    w.setTerrain(grid, this.scene.heights, this.scene.detail, photo && aerialCanvas(photo, a.center, a.sizeMeters, w.photoPixels));
+    const { dem, trees, houses } = this.scene.detail;
+    this.credit.textContent = [photo?.attribution.replace('&copy;', '©'), dem && 'Mapterhorn, Maanmittauslaitos', trees && 'Metsäkeskus', houses && '© OpenStreetMap'].filter(Boolean).join(' · ');
+    this.credit.classList.toggle('hidden', !this.credit.textContent);
     w.clearPieces();
     const g = this.game;
     if (g) w.setSquads(this.spritesOf(g), STEP);
