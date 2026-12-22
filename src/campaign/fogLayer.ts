@@ -1,10 +1,36 @@
 // Näkyvyys 🌫️: tumma sumu kartan päällä, omien näköpisteiden kohdalla kirkkaat reiät pehmeillä reunoilla.
+// Sumu on pehmeää, joten kangas piirretään puolikkaalla tarkkuudella: raahaus pysyy kevyenä puhelimellakin.
 // Kangas on kartan päällä (karttapaneelin yllä, napien alla) eikä ota napautuksia.
 import L from 'leaflet';
 import type { Vec2 } from '../core/geo';
 import type { Eye } from './rules';
 
+/** Kankaan tarkkuus CSS-pikseliä kohden. */
+const SCALE = 0.5;
+const PUFF = 256;
+
+/** Saumattomasti toistuva pilvikuvio. */
+function clouds(): HTMLCanvasElement {
+  const t = document.createElement('canvas');
+  t.width = t.height = PUFF;
+  const c = t.getContext('2d')!;
+  c.fillStyle = 'rgb(58, 52, 62)';
+  c.fillRect(0, 0, PUFF, PUFF);
+  for (let i = 0; i < 90; i++) {
+    const a = Math.sin(i * 127.1) * 43758.5, b = Math.sin(i * 311.7) * 24634.6, x = (a - Math.floor(a)) * PUFF, y = (b - Math.floor(b)) * PUFF, r = 18 + (i % 7) * 7;
+    for (const dx of [-PUFF, 0, PUFF]) for (const dy of [-PUFF, 0, PUFF]) {
+      const g = c.createRadialGradient(x + dx, y + dy - r * 0.2, 0, x + dx, y + dy, r);
+      g.addColorStop(0, i % 3 ? 'rgba(150, 142, 152, .26)' : 'rgba(26, 20, 30, .3)');
+      g.addColorStop(1, 'rgba(90, 80, 92, 0)');
+      c.fillStyle = g;
+      c.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
+    }
+  }
+  return t;
+}
+
 export class FogLayer {
+  private pattern: CanvasPattern | null = null;
   private readonly canvas: HTMLCanvasElement;
   private eyes: Eye[] | null = null;
   private outline: Vec2[] = [];
@@ -25,7 +51,7 @@ export class FogLayer {
   }
 
   private draw(): void {
-    const c = this.canvas, size = this.map.getSize(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const c = this.canvas, size = this.map.getSize(), dpr = SCALE;
     if (!this.eyes) { c.style.display = 'none'; return; }
     c.style.display = '';
     if (c.width !== Math.round(size.x * dpr) || c.height !== Math.round(size.y * dpr)) {
@@ -38,20 +64,26 @@ export class FogLayer {
     x.clearRect(0, 0, size.x, size.y);
     const pt = (p: Vec2) => this.map.latLngToContainerPoint(this.ll(p));
     x.globalCompositeOperation = 'source-over';
-    x.fillStyle = 'rgba(28, 22, 16, 0.55)';
+    // Pilvet kulkevat kartan mukana.
+    this.pattern ??= x.createPattern(clouds(), 'repeat');
+    const at = this.map.latLngToContainerPoint(this.ll({ x: 0, y: 0 }));
+    this.pattern?.setTransform(new DOMMatrix([1.4, 0, 0, 1.4, at.x, at.y]));
+    x.globalAlpha = 0.74;
+    x.fillStyle = this.pattern ?? 'rgb(58, 52, 62)';
     if (this.outline.length >= 3) {
       x.beginPath();
       this.outline.forEach((p, i) => { const q = pt(p); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
       x.closePath();
       x.fill();
     } else x.fillRect(0, 0, size.x, size.y);
+    x.globalAlpha = 1;
     // Metriä pikseleinä nykyisellä zoomilla.
     const o = pt({ x: 0, y: 0 }), m = Math.max(0.01, Math.hypot(pt({ x: 100, y: 0 }).x - o.x, pt({ x: 100, y: 0 }).y - o.y) / 100);
     x.globalCompositeOperation = 'destination-out';
     for (const e of this.eyes) {
       const q = pt(e), r = e.r * m;
       if (q.x < -r || q.y < -r || q.x > size.x + r || q.y > size.y + r) continue;
-      const grad = x.createRadialGradient(q.x, q.y, r * 0.75, q.x, q.y, r);
+      const grad = x.createRadialGradient(q.x, q.y, r * 0.68, q.x, q.y, r);
       grad.addColorStop(0, 'rgba(0,0,0,1)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       x.fillStyle = grad;

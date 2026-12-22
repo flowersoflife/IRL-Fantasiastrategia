@@ -21,6 +21,7 @@ self.addEventListener('activate', (e) => {
 function isTile(url) {
   if (url.hostname === 'tiles.openfreemap.org') return url.pathname.endsWith('.pbf');
   if (url.hostname === 'paikkatiedot.ymparisto.fi') return true;
+  if (url.hostname === 'elevation-tiles-prod.s3.amazonaws.com') return true;
   return /tile\.openstreetmap\.org|tile\.opentopomap\.org|arcgisonline\.com|maanmittauslaitos\.fi/.test(url.hostname);
 }
 

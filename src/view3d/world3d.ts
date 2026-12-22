@@ -21,6 +21,7 @@ import { drawnCount, formationSlots, hash, LOOKS, SH_BACK, SH_FRONT, SH_LEFT, SH
 import { CELL, T, type Grid } from '../campaign/terrain';
 import { FIREBALL_FALL, flightTime } from '../campaign/fxTiming';
 import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
+import { HAZE, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
 
 /** Korkeuserojen liioittelu: Suomessa maasto on matalaa, joten mäet korostetaan. */
@@ -70,18 +71,6 @@ const TINT: Partial<Record<FigureKind, string>> = {
 const FLY_HEIGHT: Partial<Record<FigureKind, number>> = { wasp: 10, rainbow: 14, dragon: 26 };
 /** Lisäkoko hahmon perusmuodon päälle. */
 const EXTRA: Partial<Record<FigureKind, number>> = { dragon: 6, wasp: 1.2, wolf: 0.85 };
-
-const PALETTE: number[][] = [];
-PALETTE[T.OPEN] = [150, 172, 98];
-PALETTE[T.ROAD] = [204, 178, 128];
-PALETTE[T.PATH] = [181, 156, 108];
-PALETTE[T.FIELD] = [216, 198, 112];
-PALETTE[T.FOREST] = [62, 100, 52];
-PALETTE[T.WETLAND] = [112, 126, 88];
-PALETTE[T.DITCH] = [86, 146, 172];
-PALETTE[T.WATER] = [58, 108, 156];
-PALETTE[T.HOUSE] = [128, 118, 106];
-PALETTE[T.OUT] = [64, 82, 60];
 
 interface SquadState {
   sp: SquadSprite;
@@ -178,6 +167,9 @@ export class World3D {
   private readonly pieces = new THREE.Group();
   private readonly fxGroup = new THREE.Group();
   private terrain: THREE.Mesh | null = null;
+  private readonly skyDome = sky(7000);
+  /** Veden väreiden kello (s). */
+  private readonly waterTime = { value: 0 };
 
   private n = 0;
   private size = 0;
@@ -191,9 +183,9 @@ export class World3D {
   private readonly flags = new Map<string, THREE.Object3D>();
   private readonly rings = new THREE.Group();
   private ringKey = '';
-  private range: THREE.Line | null = null;
-  private spell: THREE.Line | null = null;
-  private voices: THREE.Line[] = [];
+  private range: THREE.Mesh | null = null;
+  private spell: THREE.Mesh | null = null;
+  private voices: THREE.Mesh[] = [];
   private voiceKey = '';
   private player: THREE.Sprite | null = null;
   private goal: THREE.Group | null = null;
@@ -219,7 +211,8 @@ export class World3D {
     this.mobile = matchMedia('(pointer: coarse)').matches;
     this.shadows = !this.mobile;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    // Puhelimella hieman harvempi tarkkuus: pikseleitä 44 % vähemmän, ja varjostimelle jää varaa.
+    this.renderer.setPixelRatio(Math.min(this.mobile ? 1.5 : 2, devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -227,13 +220,13 @@ export class World3D {
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
-    this.scene.background = new THREE.Color('#a9c7dd');
-    this.scene.fog = new THREE.Fog('#a9c7dd', 1400, 4200);
+    this.scene.background = new THREE.Color(HAZE);
+    this.scene.fog = new THREE.Fog(HAZE, 900, 4200);
     this.camera = new THREE.PerspectiveCamera(45, 1, 2, 9000);
     this.camera.position.set(0, 420, 380);
 
-    this.scene.add(new THREE.HemisphereLight('#dfefff', '#5b5137', 1.25));
-    this.sun = new THREE.DirectionalLight('#fff1d6', 2.1);
+    this.scene.add(new THREE.HemisphereLight('#dbe7ff', '#6b5636', 1.2));
+    this.sun = new THREE.DirectionalLight('#ffe2b0', 2.6);
     this.sun.position.set(-500, 700, 300);
     if (this.shadows) {
       this.sun.castShadow = true;
@@ -241,7 +234,7 @@ export class World3D {
       this.sun.shadow.bias = -0.0004;
       this.sun.shadow.normalBias = 0.6;
     }
-    this.scene.add(this.sun, this.sun.target, this.world, this.pieces, this.fxGroup, this.rings);
+    this.scene.add(this.skyDome, this.sun, this.sun.target, this.world, this.pieces, this.fxGroup, this.rings);
 
     this.controls = new MapControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
@@ -308,10 +301,10 @@ export class World3D {
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const tex = new THREE.CanvasTexture(terrainCanvas(grid));
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+    geo.setAttribute('color', new THREE.BufferAttribute(slopeColors(geo.attributes.normal.array), 3));
+    const tex = terrainTexture(grid);
+    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    const mesh = new THREE.Mesh(geo, terrainMaterial(tex, size, this.waterTime));
     mesh.receiveShadow = true;
     this.terrain = mesh;
     this.world.add(mesh);
@@ -319,10 +312,7 @@ export class World3D {
     this.addRocks(grid);
     this.addTrees(grid);
 
-    const table = new THREE.Mesh(new THREE.CircleGeometry(size * 4, 48), new THREE.MeshLambertMaterial({ color: '#40523c' }));
-    table.rotation.x = -Math.PI / 2;
-    table.position.y = -9;
-    this.world.add(table);
+    this.world.add(sea(size, -9));
 
     const s = size * 0.62;
     Object.assign(this.sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 10, far: 2600 });
@@ -709,7 +699,7 @@ export class World3D {
         mat.map = new THREE.CanvasTexture(buildingLabel(d.icon, color, wip, prog, hp < 0.995 || wip ? prog : -1, lvl));
         mat.map.colorSpace = THREE.SRGBColorSpace;
         mat.needsUpdate = true;
-        const sz = b.type === 'castle' ? 0.06 : 0.042;
+        const sz = b.type === 'castle' ? 0.044 : 0.034;
         v.label.scale.set(sz, sz * 1.25, 1);
       }
       v.label.position.set(b.x, v.group.position.y + v.height * v.group.scale.y + 6, -b.y);
@@ -856,10 +846,10 @@ export class World3D {
       for (const [b, r] of zones) this.rings.add(this.ring(b, r, '#fff3c4', o.placing ? 0.95 : 0.6));
     }
     const f = o.fid !== null ? g.f(o.fid) : null;
-    const show = (cur: THREE.Line | null, r: number, color: string): THREE.Line | null => {
+    const show = (cur: THREE.Mesh | null, r: number, color: string): THREE.Mesh | null => {
       if (cur) { this.pieces.remove(cur); disposeDeep(cur); }
       if (!f || r <= 0) return null;
-      const line = this.ring(f.commander, r, color, 0.95);
+      const line = this.ring(f.commander, r, color, 0.9, true);
       this.pieces.add(line);
       return line;
     };
@@ -875,14 +865,27 @@ export class World3D {
     }
   }
 
-  /** Maaston myötäinen rengas. */
-  private ring(c: Vec2, r: number, color: string, opacity: number): THREE.Line {
-    const pts: THREE.Vector3[] = [];
-    for (let k = 0; k <= 72; k++) {
-      const a = (k / 72) * Math.PI * 2, x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r;
-      pts.push(new THREE.Vector3(x, this.heightAt(x, y) + 0.8, -y));
+  /** Maaston myötäinen rengas nauhana (viivat ovat WebGL:ssä aina yhden pikselin levyisiä). dashes = katkoviiva. */
+  private ring(c: Vec2, r: number, color: string, opacity: number, dashes = false): THREE.Mesh {
+    const n = dashes ? 96 : 72, w = dashes ? 0.7 : 0.5, pos: number[] = [], idx: number[] = [];
+    for (let k = 0; k <= n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      for (const q of [r - w, r + w]) {
+        const x = c.x + Math.cos(a) * q, y = c.y + Math.sin(a) * q;
+        pos.push(x, this.heightAt(x, y) + 0.9, -y);
+      }
+      if (k < n && !(dashes && k % 3 === 2)) idx.push(2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 1, 2 * k + 3, 2 * k + 2);
     }
-    return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    const key = `ring|${color}|${opacity}`;
+    let mat = this.mats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
+      this.mats.set(key, mat);
+    }
+    return new THREE.Mesh(geo, mat);
   }
 
   private syncFlags(orders: Record<string, Order> | null): void {
@@ -1132,6 +1135,8 @@ export class World3D {
     const t = this.controls.target;
     this.sun.position.set(t.x - 500, t.y + 700, t.z + 300);
     this.sun.target.position.copy(t);
+    this.skyDome.position.copy(this.camera.position);
+    this.waterTime.value = (now / 1000) % 1000;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1276,41 +1281,6 @@ function blur(n: number, v: Float32Array): Float32Array {
   return out;
 }
 
-/** Maaston väripinta ruudukosta: pehmeät rajat ja hieman kohinaa, pohjoinen ylhäällä. */
-function terrainCanvas(grid: Grid): HTMLCanvasElement {
-  const n = grid.n, small = document.createElement('canvas');
-  small.width = small.height = n;
-  const sctx = small.getContext('2d')!, img = sctx.createImageData(n, n);
-  grid.cells.forEach((type, i) => {
-    const o = ((n - 1 - Math.floor(i / n)) * n + (i % n)) * 4, c = PALETTE[type] ?? PALETTE[T.OPEN], v = 0.94 + hash(i) * 0.12;
-    img.data.set([c[0] * v, c[1] * v, c[2] * v, 255], o);
-  });
-  sctx.putImageData(img, 0, 0);
-  const W = Math.min(2048, n * 12), big = document.createElement('canvas');
-  big.width = big.height = W;
-  const ctx = big.getContext('2d')!;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(small, 0, 0, W, W);
-  // Tiet ja polut terävinä viivoina pehmeän pohjan päälle.
-  const px = W / n;
-  grid.cells.forEach((type, i) => {
-    if (type !== T.ROAD && type !== T.PATH) return;
-    const c = PALETTE[type], cx = (i % n + 0.5) * px, cy = (n - 1 - Math.floor(i / n) + 0.5) * px;
-    ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-    ctx.beginPath();
-    ctx.arc(cx, cy, px * (type === T.ROAD ? 0.42 : 0.3), 0, Math.PI * 2);
-    ctx.fill();
-  });
-  // Kohina: ruohotupsuja ja varjoja.
-  for (let k = 0; k < W * W / 90; k++) {
-    const x = hash(k * 2 + 1) * W, y = hash(k * 2 + 7) * W, light = hash(k * 3 + 5) > 0.5;
-    ctx.fillStyle = light ? 'rgba(255,255,240,0.06)' : 'rgba(20,30,10,0.07)';
-    ctx.fillRect(x, y, 2 + hash(k) * 3, 2 + hash(k + 9) * 3);
-  }
-  return big;
-}
-
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",system-ui,sans-serif';
 
 function emojiCanvas(icon: string): HTMLCanvasElement {
@@ -1355,13 +1325,7 @@ function iconCanvas(icon: string, color: string, big: boolean): HTMLCanvasElemen
   const c = document.createElement('canvas');
   c.width = c.height = 96;
   const ctx = c.getContext('2d')!;
-  ctx.beginPath();
-  ctx.arc(48, 46, 40, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,248,230,0.92)';
-  ctx.fill();
-  ctx.lineWidth = big ? 9 : 7;
-  ctx.strokeStyle = color;
-  ctx.stroke();
+  medal(ctx, 48, color, big ? '#ffe39a' : undefined);
   ctx.font = `48px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1369,22 +1333,30 @@ function iconCanvas(icon: string, color: string, big: boolean): HTMLCanvasElemen
   return c;
 }
 
+/** Pergamenttimerkki valtakunnan värisellä renkaalla ja musteen reunalla, sama kuin 2D-kartalla. */
+function medal(ctx: CanvasRenderingContext2D, y: number, color: string, fill = '#f8e9c2'): void {
+  ctx.beginPath();
+  ctx.arc(48, y, 40, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#2e1c12';
+  ctx.stroke();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+
 function buildingLabel(icon: string, color: string, wip: boolean, prog: number, bar: number, lvl: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = 96; c.height = 120;
   const ctx = c.getContext('2d')!;
-  ctx.beginPath();
-  ctx.roundRect(8, 8, 80, 80, 18);
-  ctx.fillStyle = wip ? 'rgba(255,240,200,0.75)' : 'rgba(255,248,230,0.92)';
-  ctx.fill();
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = color;
-  ctx.stroke();
-  ctx.font = `50px ${EMOJI_FONT}`;
+  medal(ctx, 48, color, wip ? 'rgba(248,233,194,0.75)' : '#f8e9c2');
+  ctx.font = `44px ${EMOJI_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.globalAlpha = wip ? 0.6 : 1;
-  ctx.fillText(icon, 48, 52);
+  ctx.fillText(icon, 48, 51);
   ctx.globalAlpha = 1;
   if (lvl > 1) {
     ctx.beginPath();
@@ -1427,7 +1399,7 @@ function siteLabel(icon: string, extra: string, taken?: boolean): HTMLCanvasElem
 
 /** Rakennuksen pienoismalli yksinkertaisista kappaleista; katto valtakunnan väriä. */
 function buildingModel(type: BuildingType, color: string, mat: (c: string) => THREE.Material): { group: THREE.Group; height: number } {
-  const g = new THREE.Group(), stone = mat('#b8ab93'), wood = mat('#8b5a2b'), roof = mat(color), dark = mat('#3b3530');
+  const g = new THREE.Group(), stone = mat('#b8ab93'), wood = mat('#8b5a2b'), roof = mat(`#${new THREE.Color(color).lerp(new THREE.Color('#4a3a30'), 0.28).getHexString()}`), dark = mat('#3b3530');
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, ry = 0) => {
     const o = new THREE.Mesh(geo, m);
     o.position.set(x, y, z);
@@ -1435,23 +1407,56 @@ function buildingModel(type: BuildingType, color: string, mat: (c: string) => TH
     g.add(o);
     return o;
   };
+  const glow = mat('#ffd98a'), plaster = mat('#dcc394');
+  /** Harjakattotalo: ovi ja valaistut ikkunat etelään, piippu katolla. */
   const house = (x: number, z: number, w: number, d: number, h: number, ry = 0) => {
-    add(new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0), stone, x, 0, z, ry);
-    add(new THREE.ConeGeometry(Math.hypot(w, d) / 2 * 1.05, h * 0.75, 4).rotateY(Math.PI / 4).scale(w / Math.max(w, d), 1, d / Math.max(w, d)).translate(0, h + h * 0.375, 0), roof, x, 0, z, ry);
+    const top = h * 0.8, gable = new THREE.BufferGeometry();
+    const e = 0.5, W = w / 2 + e, D = d / 2 + e, y0 = h - 0.25, y1 = h + top;
+    const tri = (...p: number[][]) => p.flat();
+    gable.setAttribute('position', new THREE.Float32BufferAttribute([
+      ...tri([-W, y0, D], [W, y0, D], [W, y1, 0], [-W, y0, D], [W, y1, 0], [-W, y1, 0]),
+      ...tri([W, y0, -D], [-W, y0, -D], [-W, y1, 0], [W, y0, -D], [-W, y1, 0], [W, y1, 0]),
+      ...tri([W, y0, D], [W, y0, -D], [W, y1, 0], [-W, y0, -D], [-W, y0, D], [-W, y1, 0]),
+      ...tri([-W, y0, -D], [W, y0, -D], [W, y0, D], [-W, y0, -D], [W, y0, D], [-W, y0, D]),
+    ], 3));
+    gable.computeVertexNormals();
+    add(new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0), plaster, x, 0, z, ry);
+    add(gable, roof, x, 0, z, ry);
+    add(new THREE.BoxGeometry(1.1, h * 0.55, 0.3).translate(-w * 0.2, h * 0.275, d / 2 + 0.05), dark, x, 0, z, ry);
+    add(new THREE.BoxGeometry(1, 1, 0.3).translate(w * 0.22, h * 0.55, d / 2 + 0.05), glow, x, 0, z, ry);
+    add(new THREE.BoxGeometry(0.8, h * 0.7, 0.8).translate(w * 0.28, h + top * 0.75, -d * 0.18), stone, x, 0, z, ry);
+  };
+  /** Pyöreä torni: sakarat, jyrkkä katto ja valaistut ikkunat. */
+  const turret = (x: number, z: number, r: number, h: number, cap: number) => {
+    add(new THREE.CylinderGeometry(r, r * 1.12, h, 10).translate(0, h / 2, 0), stone, x, 0, z);
+    add(new THREE.CylinderGeometry(r * 1.25, r * 1.05, 1.4, 10).translate(0, h, 0), stone, x, 0, z);
+    add(new THREE.ConeGeometry(r * 1.35, cap, 10).translate(0, h + 0.7 + cap / 2, 0), roof, x, 0, z);
+    for (const a of [0.4, 2.2, 4.1]) add(new THREE.BoxGeometry(0.7, 1.4, 0.4).translate(0, h * 0.72, r * 1.04), glow, x, 0, z, a);
+  };
+  const merlons = (x: number, z: number, len: number, y: number, ry: number, n: number) => {
+    for (let k = 0; k < n; k++) add(new THREE.BoxGeometry(len / n / 1.8, 1.2, 1).translate((k + 0.5 - n / 2) * (len / n), y + 0.6, 0), stone, x, 0, z, ry);
   };
   let height = 12;
   switch (type) {
     case 'castle': {
-      for (const [x, z] of [[-11, -11], [11, -11], [-11, 11], [11, 11]]) {
-        add(new THREE.CylinderGeometry(2.8, 3.1, 12, 10).translate(0, 6, 0), stone, x, 0, z);
-        add(new THREE.ConeGeometry(3.6, 6, 10).translate(0, 15, 0), roof, x, 0, z);
+      for (const [x, z] of [[-11, -11], [11, -11], [-11, 11], [11, 11]]) turret(x, z, 2.8, 12, 7.5);
+      for (const [x, z, ry] of [[0, -11, 0], [0, 11, 0], [-11, 0, Math.PI / 2], [11, 0, Math.PI / 2]]) {
+        add(new THREE.BoxGeometry(19, 7, 1.8).translate(0, 3.5, 0), stone, x, 0, z, ry);
+        merlons(x, z, 17, 7, ry, 6);
       }
-      for (const [x, z, ry] of [[0, -11, 0], [0, 11, 0], [-11, 0, Math.PI / 2], [11, 0, Math.PI / 2]]) add(new THREE.BoxGeometry(19, 7, 1.8).translate(0, 3.5, 0), stone, x, 0, z, ry);
-      add(new THREE.BoxGeometry(4, 5, 0.5).translate(0, 2.5, 0), dark, 0, 0, 11.7);
+      // Porttitorni, viirit ja päätorni kulmatorneineen
+      add(new THREE.BoxGeometry(6.5, 9, 3.4).translate(0, 4.5, 0), stone, 0, 0, 11.4);
+      merlons(0, 12.6, 6.5, 9, 0, 3);
+      add(new THREE.BoxGeometry(3.4, 5, 0.5).translate(0, 2.5, 0), dark, 0, 0, 13.2);
+      for (const x of [-5.6, 5.6]) add(new THREE.BoxGeometry(1.8, 4, 0.3).translate(0, 4.4, 0), roof, x, 0, 12.1);
       add(new THREE.BoxGeometry(10, 15, 10).translate(0, 7.5, 0), stone);
-      add(new THREE.ConeGeometry(8, 8, 4).rotateY(Math.PI / 4).translate(0, 19, 0), roof);
-      add(new THREE.CylinderGeometry(0.15, 0.15, 8).translate(0, 26, 0), wood);
-      add(new THREE.BoxGeometry(0.2, 2.2, 3.6).translate(0, 28.5, 1.8), roof);
+      for (const [x, z, ry] of [[0, -4.6, 0], [0, 4.6, 0], [-4.6, 0, Math.PI / 2], [4.6, 0, Math.PI / 2]]) merlons(x, z, 10, 15, ry, 4);
+      for (const x of [-2.4, 2.4]) add(new THREE.BoxGeometry(1.3, 2.4, 0.4).translate(0, 11, 0), glow, x, 0, 5.05);
+      add(new THREE.ConeGeometry(6, 9, 4).rotateY(Math.PI / 4).translate(0, 19.5, 0), roof);
+      turret(-4.6, -4.6, 1.5, 18, 5);
+      turret(4.6, -4.6, 1.5, 18, 5);
+      add(new THREE.CylinderGeometry(0.18, 0.18, 7).translate(0, 26, 0), wood);
+      add(new THREE.BoxGeometry(4, 2.4, 0.2).translate(2, 28, 0), roof);
       height = 30;
       break;
     }
@@ -1463,8 +1468,7 @@ function buildingModel(type: BuildingType, color: string, mat: (c: string) => TH
       height = 8;
       break;
     case 'mages':
-      add(new THREE.CylinderGeometry(2.4, 3, 16, 10).translate(0, 8, 0), stone);
-      add(new THREE.ConeGeometry(3.4, 8, 10).translate(0, 20, 0), roof);
+      turret(0, 0, 2.6, 16, 8);
       add(new THREE.OctahedronGeometry(1).translate(0, 25, 0), mat('#b48cff'));
       height = 26;
       break;
@@ -1516,11 +1520,31 @@ function buildingModel(type: BuildingType, color: string, mat: (c: string) => TH
       add(new THREE.BoxGeometry(0.2, 1.6, 2.6).translate(0, 7, 1.3), roof, 5, 0, 5);
       height = 10;
       break;
+    case 'tower':
+      turret(0, 0, 2.6, 13, 4.5);
+      height = 19;
+      break;
     default:
       house(0, 0, 7, 6, 4);
       height = 8;
   }
-  return { group: g, height };
+  return { group: mergeByMaterial(g), height };
+}
+
+/** Yhdistää saman materiaalin osat yhdeksi verkoksi: rakennus maksaa muutaman piirtokutsun, vaikka osia on kymmeniä. */
+function mergeByMaterial(g: THREE.Group): THREE.Group {
+  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>(), out = new THREE.Group();
+  for (const ch of g.children as THREE.Mesh[]) {
+    ch.updateMatrix();
+    const flat = ch.geometry.index ? ch.geometry.toNonIndexed() : ch.geometry.clone();
+    flat.deleteAttribute('uv');
+    const list = byMat.get(ch.material as THREE.Material) ?? [];
+    list.push(flat.applyMatrix4(ch.matrix));
+    byMat.set(ch.material as THREE.Material, list);
+    ch.geometry.dispose();
+  }
+  for (const [m, list] of byMat) out.add(new THREE.Mesh(mergeGeometries(list)!, m));
+  return out;
 }
 
 function disposeDeep(o: THREE.Object3D): void {
