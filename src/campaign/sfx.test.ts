@@ -53,7 +53,7 @@ test('jokaisella tapahtumalla on järkevä ääni', () => {
   assert.equal(soundOf({ ...at, kind: 'shot', weapon: 'sting' }), 'buzz');
   assert.equal(soundOf({ ...at, kind: 'spell', spell: 'chainLightning' }), 'lightning');
   assert.equal(soundOf({ ...at, kind: 'spell', spell: 'jotainUutta' }), 'spell');
-  for (const k of ['die', 'build', 'level', 'capture', 'treasure', 'elim', 'horn'] as const) assert.ok(soundOf({ ...at, kind: k }), k);
+  for (const k of ['die', 'build', 'level', 'capture', 'treasure', 'elim', 'horn', 'gate', 'roar'] as const) assert.ok(soundOf({ ...at, kind: k }), k);
 });
 
 test('ilman AudioContextia kaikki on hiljaista eikä mikään heitä', () => {

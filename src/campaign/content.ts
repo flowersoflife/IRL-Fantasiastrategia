@@ -291,6 +291,21 @@ export const RULES = {
     obelisk: { short: 180, normal: 300, long: 600 }, crown: { short: 120, normal: 240, long: 480 }, points: { short: 60, normal: 100, long: 160 },
     village: 1, site: 2, place: 1, treasure: 5, kill: 0.2, conquer: 15,
   },
+  /**
+   * Loputtomat aallot (waves.ts). Ensimmäinen lähtee first sekunnin kohdalla ja seuraavat gap sekunnin välein; portaalit
+   * aukeavat warn sekuntia ennen, far–near metrin päähän linnasta, vähintään apart metriä toisistaan ja clear metriä komentajasta.
+   * Aallossa n on hirviöitä budget × growth^(n−1) pisteellä (price), kukin laji aallosta from alkaen, sekä pomot (bosses,
+   * viimeisen luetellun jälkeen endless). tier = kokeneisuus aallosta tierFrom alkaen, +1 joka tierEvery aalto.
+   */
+  waves: {
+    first: 150, gap: 85, warn: 25, rush: 6, rushGold: 0.6, far: 360, near: 130, apart: 150, clear: 110, drip: 1.2, bossPause: 5, max: 70, light: 100,
+    budget: 5, growth: 1.3, bossHp: 16, tierFrom: 6, tierEvery: 2, tierHp: 0.25,
+    from: { goblin: 1, orc: 2, wolf: 3, ogre: 4, rainbow: 6, dragonling: 8 } as Partial<Record<UnitType, number>>,
+    price: { goblin: 1, orc: 1.6, wolf: 1.8, rainbow: 3, ogre: 4, dragonling: 5 } as Partial<Record<UnitType, number>>,
+    bosses: { 3: ['ogre'], 5: ['dragon'], 7: ['giant'], 9: ['drake'], 10: ['dragon', 'drake'] } as Record<number, UnitType[]>,
+    lastListed: 10, endless: ['dragon', 'giant', 'drake'] as UnitType[],
+    prize: { gold: 25, hammers: 15, xp: 15 }, prizePer: { gold: 10, hammers: 5, xp: 5 },
+  },
   /** Kylä: komentajan on oltava näin lähellä, ja kylät vähintään näin kaukana omista linnasta ja kylistä. */
   villageAt: 20, villageGap: 110,
   /** Muut rakennukset vain linnan tai kylän lähelle. */

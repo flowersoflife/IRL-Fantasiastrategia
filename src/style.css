@@ -426,3 +426,41 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 #hud > .update { position: absolute; z-index: 7; top: calc(env(safe-area-inset-top, 0px) + 98px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: max-content; max-width: 94vw; padding: 6px 6px 6px 14px; border-radius: 14px; background: rgba(43, 27, 15, .95); border: 1px solid rgba(193, 144, 63, .8); color: #ffe9b8; font-size: 15px; white-space: nowrap; }
 .update .btn { height: 40px; padding: 0 14px; font-size: 15px; background: #2f8f4e; }
 #hud.ar-on > .update { display: none; }
+
+/* Loputtomat aallot: rivi yläreunassa, pomon saapuminen, portaali kartalla ja tulos. */
+.cv-wave { padding: 0 3px 0 0; gap: 2px; }
+.cv-wave button { font: inherit; color: inherit; background: none; border: 0; }
+.cv-wave-main { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 2px 4px 2px 10px; }
+.cv-wave-main > b { font-family: Cinzel, Georgia, serif; font-size: 13px; }
+.cv-wave-main small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.cv-wave-foes { display: flex; font-size: 20px; line-height: 1; }
+.cv-wave-foes .boss { filter: drop-shadow(0 0 4px #ff5cf4); transform: scale(1.2); }
+.cv-wave .cv-meter { margin: 0; width: 54px; }
+.cv-wave-where:empty { display: none; }
+.cv-wave-call { flex: none; min-width: 34px; height: 26px; border-radius: 11px; font-size: 16px; }
+.cv-wave-call:disabled { opacity: .35; }
+.cv-wave.soon { border-color: #d946ef; }
+.cv-wave.danger { border-color: #ff5cf4; background: rgba(82, 14, 60, .9); animation: cv-wave-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes cv-wave-pulse { to { box-shadow: 0 0 12px 2px rgba(255, 92, 244, .75); } }
+.cv-boss { position: absolute; z-index: 4; top: calc(env(safe-area-inset-top, 0px) + 112px); left: 8px; right: 8px; margin: 0 auto; width: fit-content; max-width: calc(100% - 16px); box-sizing: border-box; display: flex; align-items: center; gap: 12px;
+  padding: 8px 18px 8px 10px; border: 2px solid #d946ef; border-radius: 18px; color: #ffeccd; text-align: left; font: inherit; pointer-events: auto; cursor: pointer;
+  background: radial-gradient(circle at 12% 50%, rgba(170, 40, 30, .95), rgba(48, 10, 44, .94) 62%); box-shadow: 0 0 26px rgba(217, 70, 239, .6), 0 6px 18px rgba(0, 0, 0, .5); }
+.cv-boss.hidden { display: none; }
+.cv-boss.in { animation: cv-boss-in .55s cubic-bezier(.2, 1.6, .4, 1) both, cv-boss-shake .5s linear .5s; }
+.cv-boss-ic { font-size: 62px; line-height: 1; filter: drop-shadow(0 0 10px #ff9a3c); }
+.cv-boss-t { display: flex; flex-direction: column; gap: 2px; }
+.cv-boss-t b { font: 700 clamp(17px, 5.4vw, 28px)/1.12 Cinzel, Georgia, serif; text-transform: uppercase; letter-spacing: .02em; text-shadow: 0 2px 0 #2b0a12, 0 0 14px rgba(255, 140, 60, .7); }
+.cv-boss-t small { font-size: 13px; }
+@keyframes cv-boss-in { from { opacity: 0; transform: scale(1.7); } to { opacity: 1; transform: none; } }
+@keyframes cv-boss-shake { 0%, 100% { transform: none; } 20% { transform: translate(-5px, 2px); } 40% { transform: translate(5px, -2px); } 60% { transform: translate(-3px, 1px); } 80% { transform: translate(3px, 0); } }
+.cv-gate { pointer-events: none; }
+.cv-gate i, .cv-gate b { position: absolute; inset: 0; border-radius: 50%; }
+.cv-gate i { background: conic-gradient(#3b0764, #d946ef, #581c87, #f5b8ff, #3b0764, #a21caf, #3b0764); box-shadow: 0 0 18px 6px rgba(217, 70, 239, .65); animation: cv-gate-spin 1.6s linear infinite; }
+.cv-gate b { inset: 13px; background: radial-gradient(circle, #12021c 35%, rgba(88, 28, 135, .2)); }
+@keyframes cv-gate-spin { to { transform: rotate(-360deg); } }
+.cv-wave-end { text-align: center; padding: 2px 4px 6px; }
+.cv-wave-big { font: 700 34px/1.1 Cinzel, Georgia, serif; color: #ffd98a; }
+.cv-wave-stats { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 18px; }
+.cv-wave-stats span { display: grid; justify-items: center; }
+.cv-wave-stats b { font-size: 15px; } .cv-wave-stats small { font-size: 11px; color: var(--mute); }
+@media (prefers-reduced-motion: reduce) { .cv-boss.in, .cv-wave.danger, .cv-gate i { animation: none; } }

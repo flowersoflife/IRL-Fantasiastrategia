@@ -23,14 +23,16 @@ test.runIf(enabled)('bottiottelut', async () => {
     if (mode === 'races') factions = RACE_IDS.map((race) => ({ race, style: 'balanced' as BotStyle }));
     // Kannattaako pidemmälle rakentaminen: sama tyyli, linna enintään tasolle 1, 2 tai 3 (rodut ja paikat kiertävät).
     else if (mode === 'tiers') factions = [0, 1, 2].map((i) => ({ race: RACE_IDS[(i + Math.floor((from + k) / 3)) % 3], style: (process.env.SIM_STYLES ?? 'balanced') as BotStyle, castle: 1 + ((i + from + k) % 3) }));
+    // Loputtomat aallot: yksi botti kerrallaan, tyylit, rodut ja kartat kiertävät.
+    else if (mode === 'waves') factions = [{ race: RACE_IDS[(from + k) % 3], style: BOT_STYLE_IDS[Math.floor((from + k) / 3) % BOT_STYLE_IDS.length] }];
     else if (mode === 'fixed') factions = (process.env.SIM_STYLES ?? 'balanced,balanced,balanced').split(',').map((s, i) => ({ race: RACE_IDS[i % 3], style: s as BotStyle }));
     else {
       const r = seeded(seed * 31), pick = BOT_STYLE_IDS.map((x) => [r(), x] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, 3);
       factions = pick.map((style, i) => ({ race: RACE_IDS[(i + from + k) % 3], style }));
     }
-    const r = runMatch({ seed, map: MAP_KINDS[(from + k) % MAP_KINDS.length], factions, relay, goal: process.env.SIM_GOAL as GoalId | undefined, length: process.env.SIM_LENGTH as GoalLength | undefined, places: Number(process.env.SIM_PLACES ?? 0), maxTime: Number(process.env.SIM_MAX ?? 2400) });
+    const r = runMatch({ seed, waves: mode === 'waves', map: MAP_KINDS[(from + k) % MAP_KINDS.length], factions, relay, goal: process.env.SIM_GOAL as GoalId | undefined, length: process.env.SIM_LENGTH as GoalLength | undefined, places: Number(process.env.SIM_PLACES ?? 0), maxTime: Number(process.env.SIM_MAX ?? 2400) });
     results.push(r);
-    console.log(`#${from + k} ${r.map.padEnd(6)} ${Math.round(r.time / 60)} min ${r.reason.padEnd(8)} ` + r.factions.map((f) => `${f.place}.${f.style}/${f.race} k${f.kills} L${f.level} v${f.villages} a${f.army}`).join(' | ') + ` (${r.ms} ms)`);
+    console.log(`#${from + k} ${r.map.padEnd(6)} ${Math.round(r.time / 60)} min ${r.reason.padEnd(8)} ${r.wave ? `aalto ${r.wave} ` : ''}` + r.factions.map((f) => `${f.place}.${f.style}/${f.race} k${f.kills} L${f.level} v${f.villages} a${f.army}`).join(' | ') + ` (${r.ms} ms)`);
   }
   // SIM_JSON: tulokset tiedostoon, jotta rinnakkaiset ajot voi laskea yhteen (tools/sim.mjs).
   if (process.env.SIM_JSON) (await import('node:fs')).writeFileSync(process.env.SIM_JSON, JSON.stringify(results));

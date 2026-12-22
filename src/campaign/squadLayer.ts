@@ -14,6 +14,9 @@ const TILT = 0.8;
 export const LOD_PPM = 1.18;
 /** Yhden joukon hahmojen enimmäismäärä piirrossa (suuremmat joukot skaalataan tähän). */
 export const MAX_DRAW = 16;
+/** Aallon pomo piirretään näin paljon tavallista isompana: 3D:ssä ja kartalla, jossa hahmot ovat muuten pikkuruisia. */
+export const BOSS_SIZE = 1.7;
+const BOSS_FLAT = 2.8;
 /** Kuinka kauan kaatuneen joukon häivytys ja ilmestyminen kestävät (ms). */
 const FADE_OUT = 650, FADE_IN = 300;
 /** Tätä pidempi hyppy (m) näytetään siirtona eikä liukumana. */
@@ -791,6 +794,8 @@ interface SquadState extends Motion {
   fighting: boolean; fly: boolean; selected: boolean;
   face: number; moving: boolean; w0: number; wseg: number; alpha: number;
   born: number; dead: number; gen: number; scrY: number;
+  /** Pomon kunto 0–1, tai −1. */
+  boss: number;
 }
 
 /** Jaettu palettiindeksi: sama väri saa saman numeron. */
@@ -952,7 +957,7 @@ export class SquadLayer extends L.Layer {
     return Object.assign(m, {
       id: sp.id, k: KIND_CODE[figure(sp)] ?? 0, kind: figure(sp), n: sp.n, max: sp.max, color: sp.color, c: this.paint(sp.color), icon: sp.icon,
       form, formPrev: form, formT0: 0, fighting: sp.fighting, fly: sp.fly, selected: !!sp.selected,
-      face: Math.cos(sp.hd) < 0 ? -1 : 1, moving: false, w0: hash(sp.id) * 4, wseg: 0, alpha: 1, born: now, dead: 0, gen: 0, scrY: 0,
+      face: Math.cos(sp.hd) < 0 ? -1 : 1, moving: false, w0: hash(sp.id) * 4, wseg: 0, alpha: 1, born: now, dead: 0, gen: 0, scrY: 0, boss: sp.boss ?? -1,
     });
   }
 
@@ -970,7 +975,7 @@ export class SquadLayer extends L.Layer {
     s.wseg = s.moving ? Math.min(dist / LOOKS[s.kind].stride, (dur / 1000) * 4) : 0;
     const c = Math.cos(sp.hd);
     if (c > 0.2) s.face = 1; else if (c < -0.2) s.face = -1;
-    s.n = sp.n; s.max = sp.max; s.icon = sp.icon; s.fighting = sp.fighting; s.fly = sp.fly; s.selected = !!sp.selected;
+    s.n = sp.n; s.max = sp.max; s.icon = sp.icon; s.fighting = sp.fighting; s.fly = sp.fly; s.selected = !!sp.selected; s.boss = sp.boss ?? -1;
     if (sp.color !== s.color) { s.color = sp.color; s.c = this.paint(sp.color); }
     const after = drawnCount(s.kind, s.n, s.max);
     if (after < before) this.casualties(s, before, after, now);
@@ -1130,6 +1135,7 @@ export class SquadLayer extends L.Layer {
     this.sortOrder();
     if (this.ppm < LOD_PPM) anim = this.drawBanners(now);
     else anim = this.drawFigures(now, figureHeightPx(this.ppm));
+    this.drawBosses(now);
     const puffs = this.drawPuffs(now);
     return interp || fades || puffs ? 1 : live && anim ? 2 : 0;
   }
@@ -1211,7 +1217,7 @@ export class SquadLayer extends L.Layer {
     const look = LOOK_BY_CODE[s.k], cnt = drawnCount(s.kind, s.n, s.max);
     if (!cnt) return -1;
     const maxD = drawnMax(s.kind, Math.max(s.max, s.n)), form = s.fly ? 0 : s.form;
-    const tab = TABLES[form][maxD], size = base * look.size, unit = base * 1.3 * look.spacing;
+    const tab = TABLES[form][maxD], size = base * look.size * (s.boss >= 0 ? BOSS_FLAT : 1), unit = base * 1.3 * look.spacing;
     const cx = this.sx(s), cy = this.sy(s), R = RADIUS[form][maxD] * unit + size * 1.3, lift = look.lift * size;
     if (cx < -R || cx > this.w + R || cy + R < 0 || cy - R - lift - size > this.h) return -1;
     if (s.selected && this.nRings < 128) {
@@ -1501,6 +1507,24 @@ export class SquadLayer extends L.Layer {
       anim = true;
     }
     return anim;
+  }
+
+  /** Pomon kuntopalkki ja sykkivä rengas. Näkymän ulkopuolella olevasta kertoo yläreunan rivi. */
+  private drawBosses(now: number): void {
+    const ctx = g, lod = this.ppm < LOD_PPM;
+    for (const s of this.order) {
+      if (s.boss < 0 || s.dead) continue;
+      const x = this.sx(s), y = s.scrY;
+      if (x < -80 || x > this.w + 80 || y < -80 || y > this.h + 120) continue;
+      const look = LOOK_BY_CODE[s.k], size = figureHeightPx(this.ppm) * look.size * BOSS_FLAT, r = lod ? 16 : size * 0.85, u = (now / 1100) % 1;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * (0.8 + u * 0.7), r * (0.8 + u * 0.7) * TILT * 0.6, 0, 0, TAU);
+      ctx.lineWidth = 3; ctx.strokeStyle = `rgba(217,70,239,${(0.9 * (1 - u)).toFixed(2)})`; ctx.stroke();
+      const w = lod ? 40 : Math.max(46, size * 1.4), top = y - (lod ? BANNER_H + 14 : size * (look.lift + 1.25) + 12);
+      ctx.fillStyle = '#2e1c12'; ctx.fillRect(x - w / 2 - 2, top - 2, w + 4, 9);
+      ctx.fillStyle = '#5b2a2a'; ctx.fillRect(x - w / 2, top, w, 5);
+      ctx.fillStyle = '#e63bd0'; ctx.fillRect(x - w / 2, top, w * s.boss, 5);
+    }
   }
 
   private banner(s: SquadState): HTMLCanvasElement {

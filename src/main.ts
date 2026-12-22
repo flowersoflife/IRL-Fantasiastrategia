@@ -155,7 +155,7 @@ const hud = new Hud(hudRoot, {
   },
 }, solo, bots);
 const campaign = solo
-  ? new CampaignView(mapView.map, hudRoot, `irl-strategia.${GAME_ID}`, { mode: bots ? 'bots' : 'solo', bar: hud.slot, fitArea })
+  ? new CampaignView(mapView.map, hudRoot, `irl-strategia.${GAME_ID}`, { mode: bots ? 'bots' : 'solo', bar: hud.slot, fitArea, recenter: () => mapView.recenter() })
   : null;
 
 // Kehitysversiossa näkymä konsoliin (window.__cv) testausta varten.

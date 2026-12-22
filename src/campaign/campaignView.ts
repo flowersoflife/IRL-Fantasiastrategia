@@ -23,6 +23,8 @@ import { voiceAreas } from './relay';
 import { makePlaces, placeAt, shownPlaces, type Place } from './places';
 import { SCENARIOS, type Site } from './scenario';
 import { goalStrip } from './viewGoal';
+import { alertText, BossBanner, waveStrip } from './viewWaves';
+import { bossesOf, newWaves } from './waves';
 import { GOALS, LENGTHS } from './victory';
 import { Sfx } from './sfx';
 import { SquadLayer } from './squadLayer';
@@ -62,6 +64,8 @@ export interface ViewOptions {
   bar?: HTMLElement;
   /** Koko pelialue näkyviin. */
   fitArea?: () => void;
+  /** Kartta takaisin pelaajan kohdalle ja seuraamaan. */
+  recenter?: () => void;
 }
 
 /**
@@ -148,7 +152,9 @@ export class CampaignView implements Host {
     this.mode = opts.mode ?? 'solo';
     this.tips = new Tips(root);
     root.classList.add('cv-root');
-    root.append(this.top, this.toasts.el);
+    root.append(this.top, this.toasts.el, this.boss.el);
+    // Kosketus vapauttaa kameran, joka katsoo pomoa.
+    document.addEventListener('pointerdown', () => { this.watch = null; }, true);
     this.panels = new Panels(this, root);
     this.bar = opts.bar ?? root.appendChild(h('div', { class: 'bar cv-own-bar' }));
     this.soloCfg = loadSolo();
@@ -396,7 +402,7 @@ export class CampaignView implements Host {
   // ---------- Asetukset ----------
 
   private soloSetups(cfg: SoloSetup): FactionSetup[] {
-    return [{ race: cfg.race, bot: false }, ...cfg.rivals.map((r) => ({ race: r.race, bot: true, style: pickStyle(r) }))];
+    return [{ race: cfg.race, bot: false }, ...(cfg.play === 'waves' ? [] : cfg.rivals).map((r) => ({ race: r.race, bot: true, style: pickStyle(r) }))];
   }
 
   saveSetup(): void {
@@ -417,8 +423,9 @@ export class CampaignView implements Host {
     state.fog = cfg.fog;
     state.horse = cfg.horse;
     state.relay = cfg.relay;
-    state.goal = cfg.goal;
+    state.goal = cfg.play === 'waves' ? 'conquest' : cfg.goal;
     state.goalLength = cfg.length;
+    if (cfg.play === 'waves') state.waves = newWaves();
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
     let spot = here ? this.findSpot(g, 0, 'castle') : at ?? this.randomSpot(g);
@@ -431,7 +438,7 @@ export class CampaignView implements Host {
     }
     const err = g.whyNotBuild(0, 'castle', spot);
     if (err) return this.toast(err);
-    if (cfg.bots === 'manual' && !spots && cfg.rivals.length) {
+    if (cfg.play !== 'waves' && cfg.bots === 'manual' && !spots && cfg.rivals.length) {
       this.picking = null;
       return this.pick({ kind: 'botspot', cfg, own: spot, spots: [] });
     }
@@ -443,6 +450,7 @@ export class CampaignView implements Host {
     this.w3d?.setGhost(null, null, false);
     this.saveSetup();
     this.begin(g);
+    if (g.s.waves) return this.toast(`🏰🚧 Ensimmäinen aalto tulee ${clock(RULES.waves.first)} kuluttua`, 5000);
     this.toast(`🏰🚧 ${g.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ')}`, 4000);
   }
 
@@ -586,7 +594,7 @@ export class CampaignView implements Host {
       const fog = this.fogOf(g);
       const sprites = this.spritesOf(g, fog);
       let ev = g.fx.splice(0);
-      if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || Game.seen(fog.eyes, e) && !this.betrays(g, fog.fid, e));
+      if (fog) ev = ev.filter((e) => e.side === fog.fid || e.kind === 'elim' || e.kind === 'gate' || e.kind === 'roar' || Game.seen(fog.eyes, e) && !this.betrays(g, fog.fid, e));
       this.ar?.world.setSquads(sprites, STEP * steps);
       if (this.ar?.on) {
         this.w3d?.setSquads(sprites, STEP * steps);
@@ -605,6 +613,8 @@ export class CampaignView implements Host {
       }
     }
     this.events(g);
+    this.waveAlerts(g);
+    if (this.watch) this.watchCam(g, real);
     this.sinceUi += real;
     if (this.sinceUi >= 0.25) {
       this.sinceUi = 0;
@@ -734,6 +744,48 @@ export class CampaignView implements Host {
     const p = f.alive && !f.commander.down ? f.commander : g.castleOf(f.id);
     if (p && this.w3d) this.w3d.focus(p);
     else if (p) this.map.panTo(this.ll(p), { animate: true, duration: 0.5 });
+  }
+
+  // ---------- Loputtomat aallot ----------
+
+  private readonly boss = new BossBanner();
+  /** Kamera katsoo kohdetta (pomo tai portaali) hetken ja palaa sitten komentajaan. */
+  private watch: { at: () => Vec2 | null; left: number; since: number; cur: Vec2 | null } | null = null;
+
+  /** Aaltojen ilmoitukset: pomo saapuu isona, muut tavallisina ilmoituksina. */
+  private waveAlerts(g: Game): void {
+    if (!g.alerts.length) return;
+    const from = g.f(Math.max(0, this.fid)).commander;
+    for (const a of g.alerts.splice(0)) {
+      const text = alertText(g, a, from);
+      if (text) this.toast(text, 4200);
+      else if (a.kind === 'boss') this.boss.show(a, from, this.ar?.on ? null : () => this.lookAt(() => g.s.units.find((u) => u.id === a.id && u.hp > 0) ?? bossesOf(g)[0] ?? null));
+    }
+  }
+
+  private lookAt(at: () => Vec2 | null): void {
+    if (this.ar?.on) return;
+    this.watch = { at, left: 9, since: 1, cur: null };
+    // Kartta ei saa seurata pelaajaa katselun aikana (sama kuin käsin raahatessa).
+    if (!this.w3d) this.map.fire('dragstart');
+  }
+
+  private watchCam(g: Game, dt: number): void {
+    const w = this.watch!, p = g.over ? null : w.at();
+    w.left -= dt;
+    if (!p || w.left <= 0) {
+      this.watch = null;
+      if (!this.recenter()) this.opts.recenter?.();
+      return;
+    }
+    if (this.w3d) {   // liukuu kohteeseen ja seuraa sitä
+      const c = (w.cur ??= this.w3d.listener().p), k = Math.min(1, dt * 3.5);
+      w.cur = { x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k };
+      this.w3d.focus(w.cur);
+    } else if ((w.since += dt) >= 0.6) {
+      w.since = 0;
+      this.map.panTo(this.ll(p), { animate: true, duration: 0.6 });
+    }
   }
 
   private save(): void {
@@ -1373,6 +1425,10 @@ export class CampaignView implements Host {
     const g = this.game, out: Mark[] = [], castle = g && this.fid >= 0 ? g.castleOf(this.fid) : null;
     if (castle) out.push({ id: 'castle', icon: '🏰', p: castle });
     for (const s of g?.s.sites ?? []) if (s.kind === 'obelisk' && s.awake) out.push({ id: `s${s.id}`, icon: '🗼', p: s });
+    if (g?.s.waves && !g.over) {
+      for (const q of g.s.waves.gates) out.push({ id: `g${q.id}`, icon: '🌪️', p: q });
+      for (const u of bossesOf(g)) out.push({ id: `b${u.id}`, icon: UNITS[u.type].icon, p: u });
+    }
     return out;
   }
 
@@ -1590,7 +1646,7 @@ export class CampaignView implements Host {
 
   /** Voittotavan rivi yläpalkin alle (ei valloituksessa). */
   private goalRow(g: Game, fid: number | null) {
-    const goal = goalStrip(g, fid, this.tips);
+    const goal = g.s.waves && fid !== null ? waveStrip(g, fid, { tips: this.tips, toast: (t, ms) => this.toast(t, ms), look: (at) => this.lookAt(at) }) : goalStrip(g, fid, this.tips);
     if (goal) this.top.firstElementChild!.after(goal.el);
     return goal;
   }
@@ -1724,6 +1780,7 @@ function loadGoal(v: Record<string, unknown>): GoalSetup {
 function loadSolo(): SoloSetup {
   const v = readJson('irl-strategia.asetukset') ?? {};
   return {
+    play: v.play === 'waves' ? 'waves' : 'war',
     scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as SoloSetup['scenario']) : 'mixed',
     ...loadGoal(v),
     race: RACE_IDS.includes(v.race as SoloSetup['race']) ? (v.race as SoloSetup['race']) : 'human',

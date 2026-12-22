@@ -45,6 +45,7 @@ export class MapPieces {
   private readonly buildings = new Map<number, Piece>();
   private readonly sites = new Map<number, Piece>();
   private readonly places = new Map<number, Piece>();
+  private readonly gates = new Map<number, L.Marker>();
   private readonly flags = new Map<string, L.Marker>();
   private areaKey = '';
   private goal: L.Marker | null = null;
@@ -81,6 +82,7 @@ export class MapPieces {
     this.buildings.clear();
     this.sites.clear();
     this.places.clear();
+    this.gates.clear();
     this.flags.clear();
     this.goal = null;
     this.areaKey = '';
@@ -97,6 +99,7 @@ export class MapPieces {
     }
     for (const [id, p] of this.buildings) if (!seen.has(id)) { p.m.remove(); this.buildings.delete(id); }
     for (const site of s.sites) this.site(g, site);
+    this.drawGates(s.waves?.gates ?? []);
     const near = shownPlaces(g, o.fid), ids = new Set(near.map((p) => p.id));
     for (const [id, p] of this.places) if (!ids.has(id)) { p.m.remove(); this.places.delete(id); }
     for (const p of near) this.place(g, p, o.fid);
@@ -113,6 +116,15 @@ export class MapPieces {
     this.drawVoice(g, o);
     this.drawFlags(g, f ? f.orders : null, f ? f.id : null);
     this.drawGoal(f && !f.commander.down ? o.goal ?? null : null, f, o.route);
+  }
+
+  /** Aaltojen portaalit: pyörivä violetti pyörre, kunnes aalto on tullut ulos. */
+  private drawGates(list: { id: number; x: number; y: number }[]): void {
+    for (const q of list) {
+      if (this.gates.has(q.id)) continue;
+      this.gates.set(q.id, L.marker(this.ll(q), { icon: L.divIcon({ className: 'cv-gate', html: '<i></i><b></b>', iconSize: [64, 64] }), pane: PANE, interactive: false, keyboard: false }).addTo(this.layer));
+    }
+    for (const [id, m] of this.gates) if (!list.some((q) => q.id === id)) { m.remove(); this.gates.delete(id); }
   }
 
   /** 📯 Kuuluvuusalueet ja omien viestinviejien reitit joukkojen luo. */
