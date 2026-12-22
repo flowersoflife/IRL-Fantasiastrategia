@@ -162,7 +162,7 @@ siirtää heti. Liike päivittyy joka kuvassa ilman GPS-kohinaa. Uusi peli toise
 (esim. Livonsaari) ja napauta kohtaa kartalla: alue asettuu siihen. Koko (0,6–2 km) ja muoto (⬛ neliö, ▬ leveä, ▮ korkea,
 ⚪ pyöreä) valitaan paneelista, ja aluetta voi siirtää raahaamalla (tai ✥-kahvasta). ✏️ oma muoto alkaa nykyisen alueen
 kulmista: kulmia raahataan, napautus lisää kulman lähimmälle sivulle ja ↩️ poistaa viimeksi lisätyn (enintään 2 km).
-Sama valinta avautuu GPS:llä ☰ → 📍 Alue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: ☰ → 🖥️ Simulaatio.
+Sama valinta avautuu GPS:llä ☰ → 📍 Alue tähän. Muodon ulkopuoli on reunaa (🚫), jossa ei kuljeta. Takaisin oikeaan GPS:ään: tilarivin **Kytke päälle** (puhelin) tai ☰ → 📡 Kytke GPS.
 
 **Aloitusasetukset** (ennen linnaa): 🌫️ näkyvyys (sumu: viholliset näkyvät vain omien joukkojen, rakennusten ja
 komentajan näkölinjalla; 👁️ = kaikki näkyy), oma linna 📍 tähän (tietokonetilassa napsautus kävelee komentajan) / 👆 kartalta (napautus näyttää 🏰-paikan) / 🎲 arvottu (arvonta ja kaukainen valinta
@@ -268,7 +268,9 @@ Saapuvat viestit tarkistetaan (`net/validate.ts`). Testipeleihin riittää; laaj
 
 ## Simulaatiotila
 
-Avaa `?sim=1` tai valitse ☰ → 📡 GPS (vaihtuu simulaatioon). Liiku W/A/S/D, käänny Q/E, Shift juoksee.
+Avaa `?sim=1` tai valitse ☰ → 📡 GPS päällä ja vahvista toisella painalluksella. Puhelimella yläreunassa lukee silloin
+koko ajan "GPS pois päältä", ja viereinen **Kytke päälle** palauttaa GPS:n (myös ☰ → 📡 Kytke GPS). GPS-pelillä ja simulaatiolla
+on omat tallennuksensa, joten GPS-peli jatkuu siitä, mihin se jäi. Jos selain on evännyt sijaintiluvan, tilarivin **Korjaa** näyttää ohjeen. Liiku W/A/S/D, käänny Q/E, Shift juoksee.
 Puhelimella näytön nuolinapit. Pitkä painallus / hiiren oikea nappi kartalla siirtää pelaajan.
 
 ## Pelialue
