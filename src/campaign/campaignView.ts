@@ -10,7 +10,7 @@ import { FxLayer } from './fxLayer';
 import { fetchElevation, fetchHeights } from './relief';
 import {
   BUILDINGS, decodeGround, encodeGround, Game, GROUPS, newGame, RACE_IDS, RACES, RULES, SPELLS, TERRAIN_VERSION, UNITS, XP_LEVELS,
-  type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId,
+  type Building, type BuildingType, type CampaignState, type Eye, type FactionSetup, type Group, type Order, type SpellId, HORSE_MODES,
 } from './rules';
 import { voiceAreas } from './relay';
 import { SCENARIOS, type Site } from './scenario';
@@ -346,6 +346,7 @@ export class CampaignView implements Host {
     if (!old || !a || !this.pos) return;
     const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo', old.grid.ground);
     state.fog = cfg.fog;
+    state.horse = cfg.horse;
     state.relay = cfg.relay;
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
@@ -672,7 +673,7 @@ export class CampaignView implements Host {
   }
 
   /** Tietokonetila (main.ts asettaa): hiirikävely ja aloituspaikan valinta kartalta. */
-  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void; target?(): GeoCoordinate | null; teleport?(c: GeoCoordinate): void } | null = null;
+  desktop: { walkTo(c: GeoCoordinate): void; chooseStart(): void; target?(): GeoCoordinate | null; teleport?(c: GeoCoordinate): void; ride?(on: boolean): void } | null = null;
   private startCb: ((c: GeoCoordinate) => void) | null = null;
   /** Seuraava karttanapsautus valitsee aloituspaikan. */
   chooseStartOnMap(cb: (c: GeoCoordinate) => void): void {
@@ -1252,6 +1253,7 @@ export class CampaignView implements Host {
     const hp = chip('❤️', () => `Komentajan kunto: kaatuminen = häviö\nEnimmäisvauhti ${kmh()} km/h: nopeammin liikkuessasi komentaja jää jälkeen`);
     const kmh = () => Math.round(g.commanderPace(fid) * 3.6);
     const lag = chip('👑🐢', () => `Komentaja jäi jälkeen\nEnimmäisvauhti ${kmh()} km/h. Komentaja kulkee lyhintä reittiä luoksesi: hidasta tai odota.\nRakennat ja taiot komentajan luota.`, 'low');
+    const horse = chip('🐎', () => `Komentajan hevonen: enimmäisvauhti ${kmh()} km/h\nMatkasta saa intoa, manaa ja kokemusta enintään kävelyvauhtia.`);
     const army = chip('⚔️', () => 'Joukkoja');
     const castle = chip('🏰', () => 'Linnan kunto: menetys = häviö');
     const post = chip('👑', () => this.stationTip(g, fid));
@@ -1265,7 +1267,7 @@ export class CampaignView implements Host {
     });
     this.top.replaceChildren(
       h('div', { class: 'cv-top-row' }, gold.el, ham.el, food.el, mana.el, sound),
-      h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, lag.el, army.el, castle.el, rivals),
+      h('div', { class: 'cv-top-row' }, lvl.el, fire.el, hp.el, horse.el, lag.el, army.el, castle.el, rivals),
       h('div', { class: 'cv-top-row' }, post.el),
     );
     this.top.className = 'cv-top solo';
@@ -1287,6 +1289,8 @@ export class CampaignView implements Host {
       fire.el.classList.toggle('low', iv < RULES.into.bad);
       set(hp, x.commander.down ? '☠️' : `${Math.ceil(x.commander.hp)}`);
       hp.el.classList.toggle('low', !x.commander.down && x.commander.hp < g.commanderMaxHp(fid) * 0.4);
+      horse.el.style.display = x.horse ? '' : 'none';
+      this.desktop?.ride?.(!!x.horse);
       const behind = play ? g.lagging(fid) : null;
       lag.el.style.display = behind ? '' : 'none';
       if (behind) set(lag, `${Math.round(behind.left)} m`);
@@ -1427,6 +1431,7 @@ function loadSolo(): SoloSetup {
     race: RACE_IDS.includes(v.race as SoloSetup['race']) ? (v.race as SoloSetup['race']) : 'human',
     rivals: rivals(v.rivals, 1, 3, [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }]),
     fog: v.fog !== false,
+    horse: HORSE_MODES.includes(v.horse as SoloSetup['horse']) ? (v.horse as SoloSetup['horse']) : 'stable',
     relay: v.relay !== false,
     own: v.own === 'map' || v.own === 'random' ? v.own : 'here',
     bots: ['random', 'together', 'manual'].includes(v.bots as string) ? (v.bots as SoloSetup['bots']) : 'far',

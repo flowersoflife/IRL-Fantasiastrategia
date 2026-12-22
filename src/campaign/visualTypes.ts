@@ -28,6 +28,8 @@ export interface SquadSprite {
   fighting: boolean;
   /** Lentää: piirretään varjo ja korkeampana. */
   fly: boolean;
+  /** Komentaja ratsailla: piirretään ratsastajana. */
+  mounted?: boolean;
   /** Valittu (korostus). */
   selected?: boolean;
 }

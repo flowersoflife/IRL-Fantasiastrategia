@@ -72,6 +72,9 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 - Komentajan enimmäisvauhti 👑🐢: 7 km/h (tietokonetilassa 13 km/h, napsautuskävely pysyy mukana). Jos liikut nopeammin ja väliä
   tulee 20 m, komentaja irtoaa sinusta ja kulkee omaa vauhtiaan lyhintä kuljettavaa reittiä luoksesi (katkoviiva kartalla).
   Käskyn kantama, taiat, into ja kokemus lasketaan komentajasta. Kun puhelin on taskussa, komentaja kävelee perässä samaa vauhtia.
+- Komentajan hevonen 🐎 pyöräilijälle: enimmäisvauhti 22 km/h. Aloitusasetuksissa sovitaan, mistä sen saa: 🐴 talli (rakenna
+  Ratsutalli, hae hevonen omasta linnasta; oletus), 🗺️ kartalta (kaksi hevoslaidunta / pyöräparkkia), 🐎 heti alusta tai
+  🚶 ei hevosta. Hevosella intoa, manaa ja kokemusta kertyy ajassa enintään kävelyn verran. Botit kävelevät aina.
 - Muodostelmat (⚔️ sotakoulu): kilpimuuri 🛡️ suojaa takana olevia nuolilta, legioona 🦅 antaa tiiviille joukolle
   +1 hyökkäys, puolustus ja panssari, kiila (sotakoulu taso 2) iskee ensin. Yksi yksikkö piirretään jopa kuutena hahmona.
 - Lisää Kingdoms of Magicista: katapultti 🪨 (piirityspaja), jättiampiainen 🐝 (pesä), ritari 🏇, legioonalainen 🦅,
