@@ -8,12 +8,14 @@ import { DuelGuest, DuelHost } from './duelSession';
 import { Game, newGame, RULES } from './rules';
 import { Grid } from './terrain';
 
+vi.setConfig({ testTimeout: 20_000 });   // viestit kulkevat oikeassa ajassa, ja julkaisupalvelin on hidas
+
 const area = new GameArea({ lat: 60.403456, lon: 25.105678 }, 1000);
 /** Oikea kello, jota voi siirtää eteenpäin. */
 let skip = 0;
 const now = () => Date.now() + skip;
 /** Pakkaus ja salaus ovat asynkronisia: annetaan viestien kulkea. */
-const settle = () => new Promise((r) => setTimeout(r, 60));
+const settle = () => new Promise((r) => setTimeout(r, 200));
 
 function hostGame(bots = 0): Game {
   const setups = [{ race: 'human' as const, bot: false }, { race: 'orc' as const, bot: false }, ...Array.from({ length: bots }, () => ({ race: 'elf' as const, bot: true, style: 'balanced' }))];
@@ -127,7 +129,7 @@ test('kadonnut käsky lähtee uudelleen', async () => {
   await settle();
   assert.equal(g.f(GUEST_FID).gold, 1000);
   lost.mockRestore();
-  await new Promise((ok) => setTimeout(ok, 1100));   // kaverin seuraava merkki
+  await new Promise((ok) => setTimeout(ok, 1500));   // kaverin seuraava merkki
   assert.equal(g.f(GUEST_FID).gold, 1000 - RULES.trade.gold);
 });
 
