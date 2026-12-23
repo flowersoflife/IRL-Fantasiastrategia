@@ -28,12 +28,12 @@ import type { FigureKind, Fx, SquadSprite } from '../campaign/visualTypes';
 import { WAVE_COLOR } from '../campaign/waves';
 import type { Dem } from '../map/dem';
 import type { Tree } from '../map/trees';
-import { housesMeshes, landmarks, toWall, type House, type Landmark } from './houses';
+import { housesMeshes, landmarks, toWall, trimBase, type House, type Landmark } from './houses';
 import { sightEdge } from '../campaign/sight';
 import { Shroud } from './shroud';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
 import { HAZE, mountains, normalTexture, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
-import { drift, Floating, spiritLift } from './floating';
+import { DECK, deckOf, drift, Floating, overHouse, spiritLift } from './floating';
 import { Wonder } from './wonder';
 import { gridHouses, gridTrees, houseOccluders, occluderMaterial, showOccluder, treeOccluders } from './occluders';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
@@ -66,6 +66,8 @@ const AR_WALL = 3;
 const AR_SMALL = 0.15;
 /** AR: kauempana olevat fantasiarakennukset jäävät piirtämättä (m). */
 const AR_FAR = 450;
+/** Leijuvien saarten tunnukset: kohteet ja oikeiden talojen päällä olevat (rakennuksilla oma tunnuksensa). */
+const SITE_ISLE = 1e6, HOUSE_ISLE = 2e6;
 /** AR: hahmot lähellä miltei luonnollisen kokoisia, kaukana isompia, jotta ne erottuvat puhelimen ruudulta. */
 const arScale = (d: number) => (1.2 + 1.2 * Math.min(1, Math.max(0, (d - 15) / 65))) / FIG;
 /** Kameran lähtösuunta: niin loivasti, että taivaanranta ja vuoret näkyvät kuvan yläreunassa. */
@@ -119,7 +121,7 @@ interface SquadState {
   x: number; y: number; hd: number; speed: number;
 }
 
-interface BuildingView { group: THREE.Group; label: THREE.Sprite; key: string; type: BuildingType; height: number; modeled: boolean; up: number; placed: boolean }
+interface BuildingView { group: THREE.Group; label: THREE.Sprite; key: string; type: BuildingType; height: number; modeled: boolean; up: number; placed: boolean; /** Leijuvan pihan korkeus maasta (m), maassa 0. */ deck: number }
 /** fade = puun oma kynnys (0–1): malleista kevyisiin puihin vaihdetaan vähitellen eikä yhdellä terävällä rajalla. */
 interface TreeSpot { x: number; z: number; m: THREE.Matrix4; sp: number; fade: number; color: THREE.Color }
 /** Kasvit piirretään lohkoittain, jotta näkymän ulkopuoliset jäävät piirtämättä. */
@@ -142,7 +144,7 @@ const FLOWERS = ['#ffffff', '#ff6b5e', '#ffd84a', '#b78bff', '#6fb6ff'];
 const HALLS: Partial<Record<BuildingType, { name: ModelName; h: number }>> = {
   village: { name: 'hall1', h: 14 }, hall: { name: 'hall2', h: 17 }, capitol: { name: 'hall3', h: 22 },
 };
-interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null; tower?: ObeliskModel }
+interface SiteView { group: THREE.Group; label: THREE.Sprite; ring: THREE.Mesh; key: string; spin: THREE.Object3D | null; tower?: ObeliskModel; deck: number; labelY: number; reach?: THREE.Object3D; reachY?: number }
 /** Aallon portaali: pystyssä oleva pyörre, valopylväs ja rengas maassa. */
 interface GateView { group: THREE.Group; swirls: THREE.Object3D[]; born: number }
 interface Effect { update(t: number): boolean; obj: THREE.Object3D }
@@ -231,7 +233,7 @@ export class World3D {
   private readonly far = new Map<number, THREE.Sprite>();
   private readonly buildings = new Map<number, BuildingView>();
   private readonly sites = new Map<number, SiteView>();
-  private readonly places = new Map<number, { label: THREE.Sprite; key: string }>();
+  private readonly places = new Map<number, { label: THREE.Sprite; key: string; /** Merkin korkeus maassa olevan rakennuksen yllä ja rakennuksen numero (landmarks). */ y: number; house: number }>();
   private readonly flags = new Map<string, THREE.Object3D>();
   private readonly rings = new THREE.Group();
   private ringKey = '';
@@ -1007,7 +1009,7 @@ export class World3D {
         label.center.set(0.5, 0);
         label.renderOrder = 11;
         this.pieces.add(group, label);
-        v = { group, label, key: '', type: b.type, height: height * big, modeled: false, up: 1, placed: false };
+        v = { group, label, key: '', type: b.type, height: height * big, modeled: false, up: 1, placed: false, deck: 0 };
         this.buildings.set(b.id, v);
         this.clearPlants(b.x, -b.y, b.type === 'castle' ? 25 : 9);
       }
@@ -1152,10 +1154,10 @@ export class World3D {
       label.renderOrder = 10;
       label.scale.set(0.04, 0.04, 1);
       // Kameranäkymässä merkki on heti katon yläpuolella, jotta se kuuluu selvästi rakennukseen.
-      const roof = this.landmarks.find((l) => Math.hypot(l.x - p.x, l.y - p.y) < 4)?.top;
+      const house = this.landmarks.findIndex((l) => Math.hypot(l.x - p.x, l.y - p.y) < 4), roof = this.landmarks[house]?.top;
       label.position.set(p.x, roof !== undefined ? roof + 1.5 : this.heightAt(p.x, p.y) + 12 + Math.min(10, p.w), -p.y);
       this.pieces.add(label);
-      v = { label, key: '' };
+      v = { label, key: '', y: label.position.y, house };
       this.places.set(p.id, v);
     }
     if (v.key === key) return;
@@ -1226,8 +1228,9 @@ export class World3D {
       group.add(ring);
       group.position.set(site.x, this.heightAt(site.x, site.y), -site.y);
       group.traverse((ch) => { ch.castShadow = true; });
+      let reach: THREE.Object3D | undefined;
       if (tower) {   // hallinnan raja maaston pinnassa
-        const reach = this.ring(site, RULES.goal.reach, '#ffe39a', 0.8, true);
+        reach = this.ring(site, RULES.goal.reach, '#ffe39a', 0.8, true);
         reach.position.copy(group.position).negate();
         group.add(reach);
       }
@@ -1236,7 +1239,7 @@ export class World3D {
       label.renderOrder = 11;
       label.position.set(site.x, group.position.y + (tower ? OBELISK_HEIGHT + 3 : 11), -site.y);
       this.pieces.add(group, label);
-      v = { group, label, ring, key: '', spin, tower };
+      v = { group, label, ring, key: '', spin, tower, deck: 0, labelY: label.position.y, reach, reachY: reach?.position.y };
       this.sites.set(site.id, v);
     }
     const key = `${owner}|${guards}|${site.taken ? 1 : 0}${site.awake ? 1 : 0}${site.contested ? 1 : 0}`;
@@ -1441,10 +1444,10 @@ export class World3D {
     if (this.effects.length > 400) for (const fx of this.effects.splice(0, this.effects.length - 400)) { this.fxGroup.remove(fx.obj); }
   }
 
-  /** Kuinka korkealla maasta kohta p:n osumat näkyvät (m): leijuvan linnan taistelu käydään saarella. */
+  /** Kuinka korkealla maasta kohta p:n osumat näkyvät (m): leijuvan rakennuksen taistelu käydään saarella. */
   private deckAt(p: Vec2): number {
-    if (this.floating?.on) for (const [id, v] of this.buildings) {
-      if (v.type === 'castle' && Math.hypot(v.group.position.x - p.x, -v.group.position.z - p.y) < 6) return this.floating.deck(id);
+    if (this.floating?.on) for (const v of [...this.buildings.values(), ...this.sites.values()]) {
+      if (Math.hypot(v.group.position.x - p.x, -v.group.position.z - p.y) < 6) return v.deck;
     }
     return 0;
   }
@@ -1702,37 +1705,67 @@ export class World3D {
       if (group.visible) group.scale.setScalar(u.full * k);
       return Math.max(k, AR_SMALL);
     };
-    for (const v of this.sites.values()) { fit(v.group); v.group.position.y = this.lowest(v.group); }
     const air = this.floating?.on ? this.floating : null, islands = new Set<number>();
+    // Leijuva on pään yläpuolella, joten se ei peitä kuvaa läheltäkään eikä sitä tarvitse kutistaa.
+    const hang = (key: number, group: THREE.Group, r: number, deck: number, grow = 1, flat?: number): number => {
+      const u = group.userData as { full?: number }, { x, z } = group.position, up = deck + air!.sway(key, r);
+      group.visible = true;
+      group.scale.setScalar((u.full ?? 1) * grow);
+      group.position.y = this.heightAt(x, -z) + up;
+      air!.island(key, x, group.position.y, z, r, r, 0, flat);
+      islands.add(key);
+      return up;
+    };
+    for (const [id, v] of this.sites) {
+      fit(v.group);
+      v.deck = 0;
+      if (air) { const r = v.tower ? 10.5 : 8; v.deck = hang(SITE_ISLE + id, v.group, r, deckOf(r)); } else v.group.position.y = this.lowest(v.group);
+      v.label.position.y = v.labelY + v.deck;
+      // Hallinnan raja pysyy maassa
+      if (v.reach) v.reach.position.y = v.reachY! - v.deck;
+    }
     for (const [id, v] of this.buildings) {
-      if (air && v.type === 'castle') {
-        // Linna on pään yläpuolella, joten se ei peitä kuvaa läheltäkään. Keskeneräinen kasvaa saaren päällä.
-        fit(v.group);
-        const u = v.group.userData as { reach?: number; full?: number }, { x, z } = v.group.position, y = this.heightAt(x, -z) + air.deck(id);
-        v.group.visible = true;
-        v.group.scale.setScalar((u.full ?? 1) * v.up);
-        v.group.position.y = y;
-        v.label.position.y = y + v.height * v.up + 5;
-        air.island(id, x, y, z, u.reach ?? 14);
-        islands.add(id);
+      const k = fit(v.group), h = v.height * k;
+      v.deck = 0;
+      if (air) {
+        // Keskeneräinen kasvaa saaren päällä
+        const r = (v.group.userData as { reach?: number }).reach ?? 8;
+        v.deck = hang(id, v.group, r, v.type === 'castle' ? DECK : deckOf(r), v.up, v.type === 'castle' ? 1 : undefined);
+        v.label.position.y = v.group.position.y + v.height * v.up + (v.type === 'castle' ? 5 : 2);
         continue;
       }
-      const k = fit(v.group), h = v.height * k;
       v.group.position.y = this.lowest(v.group) - h * (1 - v.up);
       v.label.position.y = v.group.position.y + h + 5 * k;
     }
-    air?.keepIslands(islands);
     // Ihmettelytilassa linnat ja tuli ovat talojen paikalla, ja kattomerkit jäisivät niiden sisään
     const aligning = !!this.outline?.visible, wonder = this.wonder?.mode !== 'off';
-    for (const v of this.places.values()) v.label.visible = !wonder;
-    // Puu leikkaisi linnaan reiän, joka osuisi GPS:n virheen takia väärään kohtaan ja paljastaisi oikean talon
-    for (const t of this.arTrees) t.visible = aligning || !wonder;
-    for (const { mesh, shade, ring, x, y } of this.landmarks) {
+    for (const v of this.places.values()) { v.label.visible = !wonder; v.label.position.y = v.y; }
+    // Leijuvan alta näkyy oikea talo, joka peittää takanaan olevat
+    if (this.hidden) this.hidden.visible = aligning || (!!air && !wonder);
+    // Puu leikkaisi linnaan reiän, joka osuisi GPS:n virheen takia väärään kohtaan ja paljastaisi oikean talon. Leijuvassa tilassa reikä paljastaisi heiton.
+    for (const t of this.arTrees) t.visible = aligning || !(wonder || air);
+    this.landmarks.forEach((l, i) => {
+      const { mesh, shade, ring, x, y, h, floor, base } = l;
       const far = Math.hypot(x - me.x, y - me.y);
-      shade.visible = far < 150;
+      shade.visible = !air && far < 150;
+      mesh.position.y = 0;
+      trimBase(l, !!air);
+      if (air) {
+        mesh.visible = !aligning && !wonder && far < AR_FAR;
+        if (!mesh.visible) return;
+        // Ellipsin muotoinen saari on hieman pohjaa isompi, jotta kulmat pysyvät sen päällä
+        const key = HOUSE_ISLE + i, rx = base.a * 1.3, rz = base.b * 1.3, r = Math.min(rx, rz);
+        mesh.position.y = overHouse(h, r) + air.sway(key, r);
+        air.island(key, base.x, floor + mesh.position.y, -base.y, rx, rz, base.turn);
+        islands.add(key);
+        const label = this.places.size ? [...this.places.values()].find((v) => v.house === i) : undefined;
+        if (label) label.label.position.y = label.y + mesh.position.y;
+        return;
+      }
       // Raja on väljempi näkyvälle, jotta rakennus ei vilku GPS:n heiluessa.
       mesh.visible = !aligning && !wonder && far < AR_FAR && (far > 80 || toWall(ring, me) > (mesh.visible ? AR_WALL - 1 : AR_WALL));
-    }
+    });
+    air?.keepIslands(islands);
   }
 
   /** Jos puhelin ei jaksa (alle noin 22 kuvaa sekunnissa), piirtotarkkuutta lasketaan portaittain. */

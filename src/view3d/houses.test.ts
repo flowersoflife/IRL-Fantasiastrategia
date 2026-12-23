@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { housesMesh, housesMeshes, landmarks, rocksMesh, toWall } from './houses';
+import { footprint, housesMesh, housesMeshes, landmarks, rocksMesh, toWall, trimBase } from './houses';
 
 const ring = [[36, -14], [44, -14], [44, 0], [36, 0]].map(([x, y]) => ({ x, y }));
 
@@ -40,4 +40,25 @@ test('rinteessä kameranäkymän rakennus on kulmien keskikorkeudella ja tyvi ul
   assert.ok(Math.abs(map.geometry.boundingBox!.max.y - l.top - 1) < 1e-3);
   assert.ok(l.mesh.geometry.boundingBox!.min.y < 9);
   assert.equal(l.mesh.children[0], l.shade);
+});
+
+test('vinon talon pohja mitataan sen oman seinän suunnassa', () => {
+  const t = 0.5, c = Math.cos(t), s = Math.sin(t), at = (u: number, v: number) => ({ x: 40 + u * c - v * s, y: -20 + u * s + v * c });
+  const f = footprint([at(-10, -4), at(10, -4), at(10, 4), at(-10, 4)]);
+  assert.ok(Math.abs(f.a - 10) < 1e-6);
+  assert.ok(Math.abs(f.b - 4) < 1e-6);
+  assert.ok(Math.abs(f.x - 40) < 1e-6);
+  assert.ok(Math.abs(f.y + 20) < 1e-6);
+  assert.ok(Math.abs(Math.sin(f.turn - t) - 0) < 1e-6);
+});
+
+test('leijuvan rakennuksen seinät loppuvat lattiaan ja palautuvat maahan', () => {
+  const ring = [{ x: 0, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 8 }, { x: 0, y: 8 }], [l] = landmarks([{ ring, h: 4, kind: 'inn' }], (x) => x / 3);
+  const low = () => { const p = l.mesh.geometry.getAttribute('position'); let v = Infinity; for (let i = 0; i < p.count; i++) v = Math.min(v, p.getY(i)); return v; };
+  const before = low();
+  assert.ok(before < l.floor - 1);
+  trimBase(l, true);
+  assert.ok(low() >= l.floor - 0.21);
+  trimBase(l, false);
+  assert.equal(low(), before);
 });

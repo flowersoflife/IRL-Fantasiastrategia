@@ -69,7 +69,35 @@ export function rocksMesh(houses: readonly House[], ground: (x: number, y: numbe
 }
 
 /** Kameranäkymän fantasiarakennus oikean talon päällä. top = katon huippu (m). */
-export interface Landmark { mesh: THREE.Mesh; shade: THREE.Mesh; ring: readonly Vec2[]; x: number; y: number; top: number }
+export interface Landmark {
+  mesh: THREE.Mesh; shade: THREE.Mesh; ring: readonly Vec2[]; x: number; y: number; top: number;
+  /** Oikean talon korkeus ja lattian korkeus (m) sekä pohjan mitat pisimmän seinän suunnassa, leijuvaa saarta varten. */
+  h: number; floor: number; base: Footprint;
+}
+/** Leijuvan rakennuksen seinät loppuvat lattiaan. Maassa ne jatkuvat rinteen alareunan alle, mikä pistäisi saaren läpi. */
+export function trimBase({ mesh, floor }: Pick<Landmark, 'mesh' | 'floor'>, trim: boolean): void {
+  const geo = mesh.geometry, d = geo.userData as { full?: THREE.BufferAttribute; cut?: THREE.BufferAttribute };
+  d.full ??= geo.getAttribute('position') as THREE.BufferAttribute;
+  if (trim && !d.cut) {
+    d.cut = d.full.clone();
+    for (let i = 0; i < d.cut.count; i++) d.cut.setY(i, Math.max(floor - 0.2, d.cut.getY(i)));
+  }
+  const want = trim ? d.cut! : d.full;
+  if (geo.getAttribute('position') !== want) geo.setAttribute('position', want);
+}
+/** Pohjan keskikohta, puolikkaat mitat (m) ja pisimmän seinän suunta (rad). */
+export interface Footprint { x: number; y: number; a: number; b: number; turn: number }
+
+export function footprint(ring: readonly Vec2[]): Footprint {
+  let turn = 0, longest = 0;
+  ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length], len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len > longest) { longest = len; turn = Math.atan2(q.y - p.y, q.x - p.x); }
+  });
+  const c = Math.cos(turn), s = Math.sin(turn), us = ring.map((p) => p.x * c + p.y * s), vs = ring.map((p) => p.y * c - p.x * s);
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs), u = (u0 + u1) / 2, v = (v0 + v1) / 2;
+  return { x: u * c - v * s, y: u * s + v * c, a: (u1 - u0) / 2, b: (v1 - v0) / 2, turn };
+}
 
 /** Fantasiarakennukset yksitellen, jotta pelaajan vieressä oleva voidaan piilottaa. */
 export function landmarks(houses: readonly House[], ground: (x: number, y: number) => number): Landmark[] {
@@ -82,7 +110,7 @@ export function landmarks(houses: readonly House[], ground: (x: number, y: numbe
     mesh.geometry.computeBoundingBox();
     const b = mesh.geometry.boundingBox!, shade = contactShade(house.ring, ground);
     mesh.add(shade);
-    return { mesh, shade, ring: house.ring, x: (b.min.x + b.max.x) / 2, y: -(b.min.z + b.max.z) / 2, top: b.max.y };
+    return { mesh, shade, ring: house.ring, x: (b.min.x + b.max.x) / 2, y: -(b.min.z + b.max.z) / 2, top: b.max.y, h: house.h, floor: mean(house.ring.map((p) => ground(p.x, p.y))), base: footprint(house.ring) };
   });
 }
 
