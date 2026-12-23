@@ -37,6 +37,10 @@ export class MqttPubSub implements PubSub {
     this.client?.publish(topic, payload, { qos: 1, retain });
   }
 
+  publishLive(topic: string, payload: string): void {
+    if (this.client?.connected) this.client.publish(topic, payload, { qos: 0, retain: false });
+  }
+
   subscribe(filter: string, cb: (topic: string, payload: string) => void, onReady?: () => void): () => void {
     const sub = { filter, cb, onReady };
     this.subs.add(sub);

@@ -15,7 +15,12 @@ async function sha256(text: string): Promise<Uint8Array> {
 }
 
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+/** Paloina, koska koko kentän viesti on liian pitkä yhden kutsun parametreiksi. */
+function b64(b: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return btoa(s);
+}
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 export interface GameKeys {
@@ -36,9 +41,11 @@ export async function deriveGameKeys(gameCode: string): Promise<GameKeys> {
   return { roomId, key };
 }
 
-export async function encryptText(key: CryptoKey, text: string): Promise<string> {
+export const encryptText = (key: CryptoKey, text: string): Promise<string> => encryptBytes(key, enc.encode(text));
+
+export async function encryptBytes(key: CryptoKey, data: Uint8Array<ArrayBuffer>): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(text)));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data));
   const out = new Uint8Array(iv.length + ct.length);
   out.set(iv);
   out.set(ct, iv.length);
@@ -47,11 +54,16 @@ export async function encryptText(key: CryptoKey, text: string): Promise<string>
 
 /** Palauttaa null, jos viesti ei ole salattu tällä avaimella (väärä peli tai roskaa). */
 export async function decryptText(key: CryptoKey, payload: string): Promise<string | null> {
+  const pt = await decryptBytes(key, payload);
+  return pt && dec.decode(pt);
+}
+
+export async function decryptBytes(key: CryptoKey, payload: string): Promise<Uint8Array<ArrayBuffer> | null> {
   try {
     const raw = unb64(payload);
     if (raw.length < 13) return null;
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12));
-    return dec.decode(pt);
+    return new Uint8Array(pt);
   } catch {
     return null;
   }
@@ -74,6 +86,10 @@ export class EncryptedPubSub implements PubSub {
   publish(topic: string, payload: string, retain: boolean): void {
     if (payload === '') return this.inner.publish(topic, '', retain);
     encryptText(this.key, payload).then((p) => this.inner.publish(topic, p, retain));
+  }
+
+  publishLive(topic: string, payload: string): void {
+    encryptText(this.key, payload).then((p) => this.inner.publishLive(topic, p));
   }
 
   subscribe(filter: string, cb: (topic: string, payload: string) => void, onReady?: () => void): () => void {

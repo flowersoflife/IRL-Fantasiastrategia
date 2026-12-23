@@ -51,7 +51,7 @@ Symbolit ovat 3D-kuvakkeita yhdessä kuvassa (`src/assets/icons.webp`). Koodissa
 
 ## Strategiapeli (örkkejä vastaan)
 
-Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
+Kaksi ihmistä samassa pelissä: katso [Kaveripeli](#kaveripeli-). Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
 
 - Maasto: Suomessa SYKEn maanpeitekartta ja OpenStreetMap (OpenFreeMap, varalla Overpass) 10 m ruudukkona. Tie ja polku
   nopeuttavat joukkoja, pelto, metsä, suo ja oja hidastavat, metsä suojaa, ja vesi ja talot estävät kulun.
@@ -134,7 +134,22 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   Hyökkäys valittua vastustajaa vastaan vie joukot suoraan linnalle; pelkkä ⚔️ vie lähimmälle vihollisen rakennukselle.
 - Lisäksi 15 taikaa, linnan tasot, pajan päivitykset ja linnan kauppa 🏪 (kulta hakuiksi).
 - Peli etenee vain, kun näyttö on auki, ja tallentuu laitteelle. Komentajan kaatuminen tai linnan menetys on aina häviö.
-- Sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
+- Yksinpelissä sijaintia ei lähetetä pelipalvelimelle. Karttapalvelimet näkevät, minkä alueen kartta ja maasto haetaan.
+
+### Kaveripeli 👥
+
+Kaksi ihmistä, kumpikin oman valtakuntansa komentajana samalla alueella, ja halutessa 0–2 bottia. ☰ → 👥 (tai 👥 aloitusasetuksissa) luo
+pelin nykyiselle alueelle. Luoja on isäntä: hän valitsee asetukset, perustaa linnansa ja lähettää linkin (`?tila=kaveri&peli=koodi`).
+Kaveri saa kentän isännältä, valitsee valtakunnan ja linnan paikan (vähintään 100 m isännän linnasta), ja peli alkaa.
+
+- Isännän laite laskee pelin (`duelSession.ts`, `DuelHost`) ja lähettää tilan kaksi kertaa sekunnissa. Kaverin laite näyttää sen
+  (`RemoteGame`, `duel.ts`) ja lähettää sijaintinsa ja käskynsä. Isäntä tarkistaa jokaisen käskyn samoilla säännöillä kuin omansa.
+- Käskyn vaikutus näkyy kaverilla heti ennakkoon. Käskyt ja ilmoitukset lähetetään uudelleen, kunnes toinen on kuitannut ne.
+- Peli etenee vain, kun molempien näyttö on auki ja yhteys toimii. Tauon aikana kävelty matka lasketaan komentajille.
+- Isännän peli tallentuu hänen laitteelleen. Kumpikin voi ladata sivun uudelleen ja jatkaa samasta linkistä. 🔁 aloittaa uuden pelin samalla linkillä.
+- Yhteys kulkee HiveMQ:n ja EMQX:n kautta yhtä aikaa (`dualPubSub.ts`), joten toinen saa olla estetty. Viestit on pakattu ja salattu pelikoodilla.
+  Isossa taistelussa (noin 60 joukkoa) kaverille tulee noin 12 kt/s.
+- Kaverin laite saa koko pelin tilan, ja sumu piilottaa viholliset vasta näytöllä. Peli luottaa siihen, että kaveri ei huijaa.
 
 ### Käyttöliittymä (symbolit ensin)
 

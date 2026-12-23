@@ -268,6 +268,8 @@ export const RULES = {
    */
   vantage: { vision: [1, 1.5, 2], spell: [1, 1.25, 1.5] },
   hide: { spot: [0, 40, 30, 20], reveal: 8 },
+  /** Ihmispelaajan linnan vähimmäismatka muista linnoista (m). */
+  castleGap: 100,
   buildRange: [60, 100, 150, 220], rangeCost: [{ gold: 120 }, { gold: 160, hammers: 100 }, { gold: 250, hammers: 180, mana: 30 }] as Cost[],
   reviveRange: 35,
   /** Ampujat ja velhot lähitaistelussa: vihollinen range metrin sisällä hidastaa iskuja kertoimella slow. */

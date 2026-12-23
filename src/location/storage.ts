@@ -12,6 +12,7 @@ const KEYS = {
   sim: 'tornipeli.sim',
   simStart: 'tornipeli.simStart',
   lastGame: 'tornipeli.lastGame',
+  friend: 'tornipeli.kaveri',
 };
 
 function read<T>(key: string): T | null {
@@ -75,6 +76,17 @@ export const Storage = {
 
   loadLastGame: () => read<string>(KEYS.lastGame),
   saveLastGame: (code: string) => write(KEYS.lastGame, code),
+
+  /** Tällä laitteella luodun kaveripelin koodi (tämä laite on sen isäntä). */
+  loadFriendCode: () => read<string>(KEYS.friend),
+  saveFriendCode: (code: string) => write(KEYS.friend, code),
+  /** Poistaa pelin alueen ja strategiapelin tallennuksen. */
+  dropGame(game: string): void {
+    try {
+      localStorage.removeItem(`${KEYS.area}.${game}`);
+      localStorage.removeItem(`irl-strategia.${game}`);
+    } catch { /* ei tallennusta */ }
+  },
 
   loadSim: () => read<boolean>(KEYS.sim) ?? false,
   saveSim: (v: boolean) => write(KEYS.sim, v),

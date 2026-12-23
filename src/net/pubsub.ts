@@ -9,6 +9,8 @@ export interface PubSub {
   /** Palvelimen nimi tilariville (esim. "HiveMQ"). */
   readonly brokerName: string;
   onState(cb: (s: ConnectionState) => void): void;
+  /** Pelin jatkuva liikenne: lähetetään kerran, ja katkoksen aikana viesti jää pois (uudempi korvaa sen). */
+  publishLive(topic: string, payload: string): void;
   /** retain = palvelin muistaa viestin ja antaa sen myöhemmin liittyville. Tyhjä retained-viesti poistaa muistetun. */
   publish(topic: string, payload: string, retain: boolean): void;
   /**
@@ -41,6 +43,7 @@ export class MemoryBroker {
       state: 'online',
       brokerName: 'paikallinen',
       onState: () => {},
+      publishLive(topic, payload) { this.publish(topic, payload, false); },
       publish(topic, payload, retain) {
         if (retain) {
           if (payload === '') broker.retained.delete(topic);
