@@ -15,11 +15,12 @@ export function normalizeGameCode(raw: string | null | undefined): string | null
   return c.length >= 3 ? c : null;
 }
 
-export function gameLink(code: string, href = location.href): string {
+/** mode = moni (vanha tornipeli) tai kaveri (strategiapeli kahdelle). */
+export function gameLink(code: string, href = location.href, mode: 'moni' | 'kaveri' = 'moni'): string {
   const url = new URL(href);
   url.search = '';
   url.hash = '';
-  url.searchParams.set('tila', 'moni');
+  url.searchParams.set('tila', mode);
   url.searchParams.set('peli', code);
   return url.toString();
 }

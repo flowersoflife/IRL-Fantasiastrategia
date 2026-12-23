@@ -104,6 +104,8 @@ export interface CampaignState {
   waves?: Waves;
   /** Milloin peli tallennettiin (ms): komentaja on ehtinyt sen jälkeen kävellä pelaajan perässä. */
   savedAt?: number;
+  /** Kaveripeli (duel.ts): pelin tunniste, valtakunnan 1 pelaaja, hänen viimeisin toteutettu käskynsä ja bottien paikkatapa. */
+  duel?: { run: string; guest?: string; act: number; bots: BotStartMode };
 }
 
 /** Pelaaja, jota komentaja seuraa (ei tallenneta). credit = poissaolon aikana kertynyt matka (m), voimassa hetken. */
@@ -241,6 +243,9 @@ export class Game {
   private leads = new Map<number, Lead>();
   /** Enimmäisvauhdin kerroin (tietokonetilassa komentaja kulkee nopeammin). */
   paceScale = 1;
+  /** Kaveripelissä kaverin oma kerroin: toinen voi pelata puhelimella ja toinen tietokoneella. */
+  readonly paceOf = new Map<number, number>();
+  private pace(fid: number) { return this.paceOf.get(fid) ?? this.paceScale; }
   private readonly spatial: Spatial;
   /** Muodostelmien laskenta (ei tallenneta): joukon paikka rivissä, marssipisteet ja suunnat. */
   private slots = new Map<number, Vec2>();
@@ -396,7 +401,7 @@ export class Game {
   }
 
   /** Komentajan enimmäisvauhti (m/s): jalan tai hevosella. */
-  commanderPace(fid: number): number { return (this.f(fid).horse ? RULES.pace.horse : RULES.pace.max) * this.paceScale; }
+  commanderPace(fid: number): number { return (this.f(fid).horse ? RULES.pace.horse : RULES.pace.max) * this.pace(fid); }
 
   /** Komentaja nousee hevosen selkään. */
   private giveHorse(f: Faction): void {
@@ -489,7 +494,7 @@ export class Game {
       l.route.shift();
     }
     l.credit = Math.min(l.credit, move);
-    const moved = dist(c, at), walk = RULES.pace.max * this.paceScale * dt;
+    const moved = dist(c, at), walk = RULES.pace.max * this.pace(f.id) * dt;
     this.moveCommander(f.id, at, f.horse && !credited && moved > walk ? walk / moved : 1);
     if (l.lag && dist(c, l.p) < R.caught) {
       l.lag = false;
@@ -536,6 +541,11 @@ export class Game {
     // Kylän oma rakennusalue: sinne voi rakentaa, vaikka komentaja on kaukana (ei uusia kyliä).
     if (away > this.buildRange(fid) && (type === 'village' || !this.inVillageZone(fid, p))) return `📏 ${Math.round(away)}/${this.buildRange(fid)} m`;
     if (!this.grid.passable(this.grid.index(p))) return `⛔ ${this.grid.info(p).name}`;
+    if (type === 'castle') for (const b of s.buildings) {
+      if (b.type !== 'castle') continue;
+      if (dist(b, p) < RULES.castleGap) return `🏰↔️🏰 ${Math.round(dist(b, p))}/${RULES.castleGap} m`;
+      if (!this.reachable(b, p)) return '🏰🌊❌';
+    }
     if (s.buildings.some((b) => dist(b, p) < RULES.spacing)) return '↔️❌';
     if (d.max && s.buildings.filter((b) => b.side === fid && b.type === type).length >= d.max) return `${d.icon} ${d.max}/${d.max}`;
     if (type === 'village') {
@@ -638,7 +648,9 @@ export class Game {
     Object.assign(f.commander, { down: false, hp: this.commanderMaxHp(fid) });
     if (this.s.phase !== 'setup') return;
     if (this.s.mode === 'solo' && !f.bot) {
-      const st = this.botStarts;
+      // Kaveripelissä odotetaan, kunnes jokaisella ihmisellä on linna.
+      if (this.s.factions.some((o) => !o.bot && !this.castleOf(o.id))) return;
+      const st: BotStarts = this.s.duel ? { mode: this.s.duel.bots } : this.botStarts;
       let k = 0;
       for (const o of this.s.factions) {
         if (o.id === fid || this.castleOf(o.id)) continue;
@@ -650,6 +662,13 @@ export class Game {
       }
       this.begin();
     }
+  }
+
+  /** Kaveri liittyy: valtakunta saa hänen valitsemansa rodun ja värin, jota muilla ei ole. */
+  setRace(fid: number, race: RaceId): void {
+    const taken = new Set(this.s.factions.filter((f) => f.id !== fid).map((f) => f.color)), old = this.f(fid);
+    const { name, color, icon } = newFaction(fid, { race, bot: old.bot }, taken);
+    Object.assign(old, { race, name, color, icon });
   }
 
   /** Linna annettuun paikkaan (lähin kuljettava ruutu). */
@@ -1410,7 +1429,8 @@ export class Game {
     for (const p of s.places ?? []) if (p.owner === fid) p.owner = -1;
     this.say(-1, reason);
     const left = this.alive();
-    if (s.mode === 'solo' && this.human && !this.human.alive) this.finish(left.length === 1 ? left[0].id : -1, reason);
+    // Kaveripelissä toinen ihminen saa jatkaa botteja vastaan, vaikka toinen kaatui.
+    if (s.mode === 'solo' && this.human && !s.factions.some((o) => !o.bot && o.alive)) this.finish(left.length === 1 ? left[0].id : -1, reason);
     else if (left.length <= 1) this.finish(left[0]?.id ?? -1, reason);
   }
 

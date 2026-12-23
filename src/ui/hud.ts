@@ -14,6 +14,8 @@ export interface HudActions {
   enableCompass(): void;
   calibrate(delta: number | null): void;
   shareGame(): void;
+  /** Strategiapelissä: uusi peli kaverin kanssa. */
+  friend?(): void;
   newGame(): void;
   toggleTerrain(): void;
   toggleMode(): void;
@@ -90,7 +92,7 @@ export class Hud {
   /** Strategiapelin toimintonappien paikka alarivillä (keskitys- ja valikkonapin välissä). */
   readonly slot = h('div', { class: 'slot' });
 
-  constructor(root: HTMLElement, actions: HudActions, solo: boolean, bots = false) {
+  constructor(root: HTMLElement, actions: HudActions, solo: boolean, bots = false, friend: 'host' | 'guest' | null = null) {
     const buildBtn = h('button', { class: 'btn primary', onclick: () => actions.build() }, 'Rakenna torni');
     const centerBtn = h('button', { class: 'btn icon', title: 'Keskitä', onclick: () => actions.recenter() }, ...rich('◎'));
     const menuBtn = h('button', { class: 'btn icon', title: 'Valikko', onclick: (e: Event) => { e.stopPropagation(); this.menu.classList.toggle('hidden'); } }, '☰');
@@ -136,17 +138,18 @@ export class Hud {
     const terrainBtn = go('🌲', 'Maasto', 'Näytä tai piilota maaston väritys', () => actions.toggleTerrain());
     const newAreaBtn = go('🗺️', 'Uusi alue', 'Uusi peli uudella alueella', () => actions.newArea?.());
     const libBtn = go('📖', 'Kirjasto', 'Rakennukset, yksiköt ja taiat', () => actions.library?.());
-    const botsBtn = bots ? go('🎮', 'Oma peli', 'Takaisin omaan peliin', () => actions.toggleBots?.())
+    const friendBtn = go('👥', 'Kaveripeli', 'Pelaa kaverin kanssa tällä alueella: saat linkin, jonka voit lähettää', () => actions.friend?.());
+    const botsBtn = bots || friend ? go('🎮', 'Oma peli', 'Takaisin omaan peliin', () => actions.toggleBots?.())
       : go('🤖', 'Bottiottelu', 'Katso bottien ottelua', () => actions.toggleBots?.());
     this.menu.append(
-      ...(solo ? [this.newGameBtn, ...(bots ? [] : [newAreaBtn]), libBtn, botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
+      ...(friend ? [this.shareBtn, ...(friend === 'host' ? [this.newGameBtn] : []), libBtn, botsBtn, terrainBtn] : solo ? [this.newGameBtn, ...(bots ? [] : [friendBtn]), ...(bots ? [] : [newAreaBtn]), libBtn, botsBtn, terrainBtn] : [this.shareBtn, this.teamBtn]),
       this.areaBtn, this.tilesBtn, this.compassBtn, this.gpsBtn, this.padBtn, debugBtn, modeBtn,
       ...(solo ? [] : [this.newGameBtn]), calib
     );
     this.padBtn.onclick = () => { this.closeMenu(); this.showDpad(this.dpad.classList.contains('hidden')); };
     this.netBadge.classList.toggle('hidden', solo);
     this.newGameBtn.title = solo ? (bots ? 'Uusi bottiottelu' : 'Uusi peli samalla alueella: nykyinen peli päättyy') : 'Aloita uusi tyhjä peli';
-    if (bots) this.areaBtn.classList.add('hidden');
+    if (bots || friend) this.areaBtn.classList.add('hidden');
 
     root.classList.toggle('solo', solo);
     this.solo = solo;

@@ -38,6 +38,8 @@ import type { TileSource } from '../map/tileSources';
 import type { ArView, Mark } from '../ar/arView';
 import type { Orientation } from '../location/orientation';
 import type { Detail, World3D } from '../view3d/world3d';
+import { GUEST_FID, HOST_FID, RemoteGame } from './duel';
+import type { DuelGuest, DuelHost } from './duelSession';
 
 /** Moottorin askel (s peliaikaa). */
 const STEP = 0.25;
@@ -66,6 +68,12 @@ export interface ViewOptions {
   fitArea?: () => void;
   /** Kartta takaisin pelaajan kohdalle ja seuraamaan. */
   recenter?: () => void;
+  /** Kaveripeli: tämän laitteen osuus ja kutsulinkin jakaminen. */
+  duel?: { session: DuelHost | DuelGuest; share: () => void };
+  /** Uusi kaveripeli tällä alueella (yksinpelin aloitusasetuksista). */
+  friend?: () => void;
+  /** Peli ilman GPS:ää tietokonetilassa. */
+  goDesktop?: () => void;
 }
 
 /**
@@ -157,7 +165,7 @@ export class CampaignView implements Host {
     document.addEventListener('pointerdown', () => { this.watch = null; }, true);
     this.panels = new Panels(this, root);
     this.bar = opts.bar ?? root.appendChild(h('div', { class: 'bar cv-own-bar' }));
-    this.soloCfg = loadSolo();
+    this.soloCfg = opts.duel ? loadSolo(DUEL_KEY, 0) : loadSolo();
     this.botCfg = loadBots();
     this.buildBar();
     this.btn3d.dataset.k = 'view3d';
@@ -194,15 +202,70 @@ export class CampaignView implements Host {
       if ((e.target as Element | null)?.closest?.('button')) this.sfx.ui('click');
     }, true);
     document.addEventListener('visibilitychange', () => {
+      this.duel?.setHidden(document.visibilityState === 'hidden');
       if (document.visibilityState === 'hidden') { this.save(); this.hiddenAt = Date.now(); return; }
       void this.keepAwake();
       this.last = performance.now();
-      if (this.hiddenAt && this.mode === 'solo' && this.fid >= 0) this.game?.catchUp(this.fid, (Date.now() - this.hiddenAt) / 1000);
+      if (this.hiddenAt && this.mode === 'solo' && this.fid >= 0 && !this.duel) this.game?.catchUp(this.fid, (Date.now() - this.hiddenAt) / 1000);
       this.hiddenAt = 0;
     });
     window.addEventListener('pagehide', () => this.save());
     void this.keepAwake();
     this.loop();
+  }
+
+  // ---------- Kaveripeli ----------
+
+  private get duel(): DuelHost | DuelGuest | null { return this.opts.duel?.session ?? null; }
+  /** Kaverin laite: peli lasketaan isännän laitteella. */
+  private get remote(): DuelGuest | null { const d = this.duel; return d?.guest ? d : null; }
+  get friend(): 'host' | 'guest' | null { const d = this.duel; return !d ? null : d.guest ? 'guest' : 'host'; }
+  share(): void { this.opts.duel?.share(); }
+  playFriend(): void { this.opts.friend?.(); }
+  get goDesktop(): (() => void) | null { return this.duel && !this.desktop ? this.opts.goDesktop ?? null : null; }
+  /** Isännän tila tuli: peli, sen alku tai hylätty linnan paikka. */
+  receiveGame(g: RemoteGame): void {
+    // Oletuksena eri rotu kuin isännällä, jotta valtakunnat erottaa kuvakkeesta.
+    if (this.game?.s.duel?.run !== g.s.duel?.run && this.soloCfg.race === g.f(HOST_FID).race) this.soloCfg.race = RACE_IDS.find((r) => r !== this.soloCfg.race)!;
+    this.begin(g);
+    if (g.s.phase !== 'play') return;
+    if (this.map.getZoom() < 16) this.map.setZoom(17, { animate: false });
+    if (!this.recenter()) this.opts.recenter?.();
+  }
+  /** Kaveri avasi kutsulinkin: odotetaan isännän kenttää. */
+  waitFriend(): void { this.lobby(null); }
+
+  /** Tilariville: miksi peli odottaa kaveria, tai null. */
+  duelStatus(): string | null { return this.duel?.status() ?? null; }
+
+  /** Ennen peliä: isännälle kutsu, kaverille asetukset tai odotus. */
+  private lobby(g: Game | null): void {
+    const d = this.duel!;
+    if (!d.guest) {
+      if (g?.castleOf(HOST_FID)) this.panels.invite(() => (d.here ? '✅ Kaveri on linjoilla ja valitsee linnansa paikkaa.' : 'Odotetaan kaveria. Pidä tämä sivu auki.'));
+      else this.panels.setup(this.soloCfg);
+    } else if (!g) this.panels.wait('👥⏳', () => d.hint());
+    else if (d.waiting) this.panels.wait('🏰⏳', () => 'Linnaa perustetaan.');
+    else this.panels.setup(this.soloCfg);
+  }
+
+  /** Kaverin linna: isäntä sijoittaa sen ja aloittaa pelin. */
+  private joinGame(g: RemoteGame, cfg: SoloSetup, here: boolean, at?: Vec2): void {
+    const me = this.area!.toLocal(this.pos!);
+    g.moveCommander(GUEST_FID, me);
+    let spot = here ? this.findSpot(g, GUEST_FID, 'castle') : at ?? this.randomSpot(g, GUEST_FID);
+    if (!spot) return this.toast('🎲❌');
+    if (!here && this.desktop) {
+      spot = g.grid.center(g.grid.nearestPassable(g.grid.index(spot)));
+      g.moveCommander(GUEST_FID, spot);
+    }
+    const why = g.whyNotBuild(GUEST_FID, 'castle', spot);
+    if (why) return this.toast(why.startsWith('🏰↔️') ? `${why} Liian lähellä kaverin linnaa` : why, 4000);
+    this.saveSetup();
+    this.myCastleAt = null;
+    this.spotMarks.clearLayers();
+    g.join(cfg.race, spot);
+    this.lobby(g);
   }
 
   // ---------- Koordinaatit ----------
@@ -224,6 +287,7 @@ export class CampaignView implements Host {
     this.area = area;
     const ticket = ++this.loading;
     this.clearGame();
+    if (this.remote) return this.lobby(null);   // kenttä ja peli tulevat isännältä
     const raw = loadRaw(this.saveKey, area);
     if (raw && this.mode === 'solo' && raw.current) {
       const saved = raw.state as CampaignState;
@@ -324,14 +388,16 @@ export class CampaignView implements Host {
     this.known.clear();
     this.myCastleAt = null;
     this.spotMarks.clearLayers();
-    this.fid = game.human?.id ?? -1;
-    if (this.fid >= 0 && game.s.savedAt) game.catchUp(this.fid, (Date.now() - game.s.savedAt) / 1000);
+    this.fid = this.duel?.fid ?? game.human?.id ?? -1;
+    this.phase = game.s.phase;
+    if (this.duel && !this.duel.guest) this.duel.attach(game, this.area!);
+    else if (!this.duel && this.fid >= 0 && game.s.savedAt) game.catchUp(this.fid, (Date.now() - game.s.savedAt) / 1000);
     this.syncDesktop();
-    this.bots = game.s.factions.filter((f) => f.bot).map((f) => new Bot(game, f.id));
+    this.bots = (this.remote ? [] : game.s.factions).filter((f) => f.bot).map((f) => new Bot(game, f.id));
     this.squads.remove();
     this.squads = this.newSquads();
     this.fx.clear();
-    game.fx.length = 0;
+    if (!this.remote) game.fx.length = 0;
     this.pieces.clear();
     this.pieces.terrain(game, this.area, this.showTerrain);
     this.w3d?.clearPieces();
@@ -340,11 +406,14 @@ export class CampaignView implements Host {
     this.toasts.clear();
     if (this.mode === 'bots') this.buildTopBots(); else this.buildTopSolo();
     this.panels.close();
-    if (game.s.phase === 'setup') this.panels.setup(this.soloCfg);
+    if (game.s.phase === 'setup') { if (this.duel) this.lobby(game); else this.panels.setup(this.soloCfg); }
     this.drawNow();
     this.save();
-    void this.findPlaces(game);
+    if (!this.remote) void this.findPlaces(game);
   }
+
+  /** Pelin vaihe, jolle näkymä on rakennettu: kaveripelissä peli alkaa toisen pelaajan linnasta. */
+  private phase: CampaignState['phase'] = 'setup';
 
   get walkTo(): ((p: Vec2) => void) | null {
     const d = this.desktop, a = this.area;
@@ -381,6 +450,7 @@ export class CampaignView implements Host {
   }
 
   restart(): void {
+    if (this.remote) return this.toast('🔁 Kaveri aloittaa uuden pelin omalta laitteeltaan', 4000);
     if (this.mode === 'bots') {
       this.clearGame();
       this.opts.fitArea?.();
@@ -402,11 +472,13 @@ export class CampaignView implements Host {
   // ---------- Asetukset ----------
 
   private soloSetups(cfg: SoloSetup): FactionSetup[] {
-    return [{ race: cfg.race, bot: false }, ...(cfg.play === 'waves' ? [] : cfg.rivals).map((r) => ({ race: r.race, bot: true, style: pickStyle(r) }))];
+    // Kaverin rotu vaihtuu hänen valintaansa, kun hän liittyy.
+    const friend = this.duel ? [{ race: RACE_IDS.find((r) => r !== cfg.race)!, bot: false }] : [];
+    return [{ race: cfg.race, bot: false }, ...friend, ...(cfg.play === 'waves' ? [] : cfg.rivals).map((r) => ({ race: r.race, bot: true, style: pickStyle(r) }))];
   }
 
   saveSetup(): void {
-    saveCfg('irl-strategia.asetukset', this.soloCfg);
+    saveCfg(this.duel ? DUEL_KEY : 'irl-strategia.asetukset', this.soloCfg);
     saveCfg('irl-strategia.botit.asetukset', this.botCfg);
   }
 
@@ -419,6 +491,7 @@ export class CampaignView implements Host {
     if (why) return this.toast(why);
     const old = this.game, a = this.area;
     if (!old || !a || !this.pos) return;
+    if (old instanceof RemoteGame) return this.joinGame(old, cfg, here, at);
     const state = newGame(a.center, a.sizeMeters, old.grid.cells, old.grid.relief, cfg.scenario, this.soloSetups(cfg), 'solo', old.grid.ground);
     state.fog = cfg.fog;
     state.horse = cfg.horse;
@@ -426,6 +499,7 @@ export class CampaignView implements Host {
     state.goal = cfg.play === 'waves' ? 'conquest' : cfg.goal;
     state.goalLength = cfg.length;
     if (cfg.play === 'waves') state.waves = newWaves();
+    if (this.duel) state.duel = { run: Math.random().toString(36).slice(2, 10), act: 0, bots: cfg.bots };
     const g = new Game(state);
     g.moveCommander(0, a.toLocal(this.pos));
     let spot = here ? this.findSpot(g, 0, 'castle') : at ?? this.randomSpot(g);
@@ -450,6 +524,7 @@ export class CampaignView implements Host {
     this.w3d?.setGhost(null, null, false);
     this.saveSetup();
     this.begin(g);
+    if (this.duel) return;
     if (g.s.waves) return this.toast(`🏰🚧 Ensimmäinen aalto tulee ${clock(RULES.waves.first)} kuluttua`, 5000);
     this.toast(`🏰🚧 ${g.s.factions.filter((f) => f.bot).map((f) => f.icon).join(' ')}`, 4000);
   }
@@ -464,7 +539,7 @@ export class CampaignView implements Host {
     }
     if (!g.grid.inside(p) || !g.grid.passable(g.grid.index(p))) return this.toast(g.grid.inside(p) ? `⛔ ${g.grid.info(p).name}` : '🗺️❌');
     if (!this.desktop) {
-      const away = Math.hypot(p.x - g.f(0).commander.x, p.y - g.f(0).commander.y), r = g.buildRange(0);
+      const me = g.f(this.fid).commander, away = Math.hypot(p.x - me.x, p.y - me.y), r = g.buildRange(this.fid);
       if (away > r) return this.toast(`📏 ${Math.round(away)}/${r} m`);
     }
     this.myCastleAt = p;
@@ -503,13 +578,14 @@ export class CampaignView implements Host {
   }
 
   /** Arvottu kuljettava paikka alueelta (vähintään 30 m reunasta). */
-  private randomSpot(g: Game): Vec2 | null {
+  private randomSpot(g: Game, fid = 0): Vec2 | null {
     const gr = g.grid;
     for (let k = 0; k < 600; k++) {
       const i = Math.floor(Math.random() * gr.cells.length);
       if (!gr.passable(i)) continue;
       const p = gr.center(i);
-      if (Math.abs(p.x) < gr.size / 2 - 80 && Math.abs(p.y) < gr.size / 2 - 80) return p;
+      if (Math.abs(p.x) >= gr.size / 2 - 80 || Math.abs(p.y) >= gr.size / 2 - 80) continue;
+      if (!g.s.buildings.some((b) => b.type === 'castle' && b.side !== fid && (Math.hypot(b.x - p.x, b.y - p.y) < gr.size * 0.3 || !g.reachable(b, p)))) return p;
     }
     return null;
   }
@@ -578,9 +654,12 @@ export class CampaignView implements Host {
       else g.followPlayer(this.fid, p);
     }
     if (this.w3d) this.w3d.setPlayer(solo && this.pos && g.s.phase === 'setup' ? this.area.toLocal(this.pos) : null);
-    this.owed += real * (solo ? 1 : SPEEDS[this.speedIndex()]);
+    const duel = this.duel, host = duel && !duel.guest ? duel : null;
+    if (duel?.guest) duel.update(this.pos && this.area.toLocal(this.pos), !!this.desktop);
+    this.owed += host && !host.running() ? 0 : real * (solo ? 1 : SPEEDS[this.speedIndex()]);
     let steps = 0;
     const t0 = performance.now();
+    if (duel?.guest) { this.owed = 0; if (duel.take()) steps = 2; }   // isännän tila kattaa kaksi askelta
     while (this.owed >= STEP && steps < MAX_STEPS && g.s.phase === 'play') {
       this.owed -= STEP;
       for (const b of this.bots) b.tick(STEP);
@@ -590,6 +669,8 @@ export class CampaignView implements Host {
     }
     if (this.owed > STEP * MAX_STEPS) this.owed = 0;   // hidas laite: ei kerätä jonoa
     if (g.s.phase !== 'play') this.owed = 0;
+    if (host) { host.collect(g.events); host.frame(steps ? g.fx : []); }
+    if (host && this.phase === 'setup' && g.s.phase === 'play') { this.begin(g); this.events(g); this.toast('👥⚔️ Kaveri liittyi: peli alkaa!', 5000); return; }
     if (steps) {
       const fog = this.fogOf(g);
       const sprites = this.spritesOf(g, fog);
@@ -790,7 +871,7 @@ export class CampaignView implements Host {
 
   private save(): void {
     this.sinceSave = 0;
-    if (!this.game || this.mode !== 'solo') return;
+    if (!this.game || this.mode !== 'solo' || this.remote) return;
     this.game.s.savedAt = Date.now();
     try {
       localStorage.setItem(this.saveKey, JSON.stringify(this.game.s));
@@ -1046,7 +1127,8 @@ export class CampaignView implements Host {
     this.picking = null;
     this.ghostAt(null);
     this.spotMarks.clearLayers();
-    if ((was?.kind === 'castle' || was?.kind === 'botspot') && this.game?.s.phase === 'setup') this.panels.setup(this.soloCfg);
+    if (this.duel && this.game?.s.phase === 'setup') this.lobby(this.game);
+    else if ((was?.kind === 'castle' || was?.kind === 'botspot') && this.game?.s.phase === 'setup') this.panels.setup(this.soloCfg);
     else this.panels.close();
     this.drawNow();
   }
@@ -1727,6 +1809,8 @@ export class CampaignView implements Host {
 
 /** Tallennus samalta alueelta: current = nykyinen moottori (v 3), muuten vain maasto kelpaa. */
 const AREA_KEY = 'irl-strategia.alue';
+/** Kaveripelin asetukset laitteella. */
+const DUEL_KEY = 'irl-strategia.kaveri.asetukset';
 
 function loadAreaCfg(): AreaCfg {
   try {
@@ -1786,14 +1870,15 @@ function loadGoal(v: Record<string, unknown>): GoalSetup {
   };
 }
 
-function loadSolo(): SoloSetup {
-  const v = readJson('irl-strategia.asetukset') ?? {};
+/** min = pienin sallittu bottien määrä (kaveripelissä 0: vain kaksi ihmistä). */
+function loadSolo(key = 'irl-strategia.asetukset', min = 1): SoloSetup {
+  const v = readJson(key) ?? {};
   return {
-    play: v.play === 'waves' ? 'waves' : 'war',
+    play: v.play === 'waves' && min > 0 ? 'waves' : 'war',
     scenario: (v.scenario as string) in SCENARIOS ? (v.scenario as SoloSetup['scenario']) : 'mixed',
     ...loadGoal(v),
     race: RACE_IDS.includes(v.race as SoloSetup['race']) ? (v.race as SoloSetup['race']) : 'human',
-    rivals: rivals(v.rivals, 1, 3, [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }]),
+    rivals: rivals(v.rivals, min, min ? 3 : 2, min ? [{ race: 'orc', style: 'random' }, { race: 'elf', style: 'random' }] : []),
     fog: v.fog !== false,
     horse: HORSE_MODES.includes(v.horse as SoloSetup['horse']) ? (v.horse as SoloSetup['horse']) : 'stable',
     relay: v.relay !== false,

@@ -15,7 +15,9 @@ import { MapView } from './map/mapView';
 import { TILE_SOURCES } from './map/tileSources';
 import { gameLink, newGameCode, normalizeGameCode } from './net/gameCode';
 import { GameSync } from './net/gameSync';
-import { MqttPubSub } from './net/mqttPubSub';
+import { DuelGuest, DuelHost } from './campaign/duelSession';
+import { DualPubSub } from './net/dualPubSub';
+import { BROKERS, MqttPubSub } from './net/mqttPubSub';
 import { MqttTowerRepository } from './net/mqttTowerRepository';
 import { MemoryBroker, type PubSub } from './net/pubsub';
 import { deriveGameKeys, EncryptedPubSub } from './net/encryptedPubSub';
@@ -29,6 +31,7 @@ import { BUILD, watchUpdates } from './ui/update';
  *   ?peli=koodi  pelikoodi (puuttuessa jatketaan edellistä peliä tai luodaan uusi)
  *   ?sim=1       simulaatio (myös valikosta)
  *   ?verkko=0    ei palvelinta: tornit vain tällä laitteella (kehitys)
+ *   ?tila=kaveri&peli=koodi  strategiapeli kahdelle: linkin luonut laite on isäntä, muut liittyvät kaverina
  *   ?tila=yksin | botit | moni  strategiapeli bottivaltakuntia vastaan (oletus), bottiottelu katsottavana
  *                (botit keskenään saman alueen maastossa) tai vanha tornimoninpeli (kutsulinkissä aina tila=moni)
  */
@@ -42,7 +45,14 @@ const mode = params.get('tila');
 // Vanha pelikoodi osoitteessa ei saa viedä huomaamatta tornimoninpeliin, josta strategiapelin rakennukset puuttuvat.
 const solo = mode !== 'moni';
 const bots = mode === 'botit';
-const GAME_ID = solo ? (simulated ? 'yksinpeli-sim' : 'yksinpeli') : urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
+/** Kaveripelin koodi. Isäntä on laite, joka loi koodin. */
+const friendCode = mode === 'kaveri' ? urlCode : null;
+const friendHost = !!friendCode && Storage.loadFriendCode() === friendCode;
+/** Isännän peli saa olla auki vain yhdessä välilehdessä, muuten kaveri saisi kahta eri peliä. */
+const alone = !friendHost || !navigator.locks || await new Promise<boolean>((ok) => {
+  void navigator.locks.request(`tornipeli.kaveri.${friendCode}`, { ifAvailable: true }, (lock) => { ok(!!lock); return lock ? new Promise<void>(() => {}) : undefined; });
+});
+const GAME_ID = friendCode ? `kaveri-${friendCode}` : solo ? (simulated ? 'yksinpeli-sim' : 'yksinpeli') : urlCode ?? normalizeGameCode(Storage.loadLastGame()) ?? newGameCode();
 if (!solo) Storage.saveLastGame(GAME_ID);
 if (!solo && urlCode !== GAME_ID) {
   const u = new URL(location.href);
@@ -50,7 +60,7 @@ if (!solo && urlCode !== GAME_ID) {
   history.replaceState(null, '', u);
 }
 
-let area: GameArea | null = Storage.loadArea(GAME_ID);
+let area: GameArea | null = friendCode && !friendHost ? null : Storage.loadArea(GAME_ID);
 const player = Player.loadOrCreate();
 // Yksinpelissä sijaintia ei lähetetä pelipalvelimelle.
 const offline = solo || params.get('verkko') === '0';
@@ -58,6 +68,18 @@ const offline = solo || params.get('verkko') === '0';
 const keys = await deriveGameKeys(GAME_ID);
 const net: PubSub = offline ? new MemoryBroker().client() : new EncryptedPubSub(new MqttPubSub(), keys.key);
 const towersRepo: TowerRepository = offline ? new LocalTowerRepository() : new MqttTowerRepository(net);
+const friendKeys = friendCode && alone ? await deriveGameKeys(friendCode) : null;
+const friendNet = friendKeys && new DualPubSub(BROKERS.map((b) => new MqttPubSub([b])));
+const duel = !friendKeys || !friendNet ? null : friendHost ? new DuelHost(friendNet, friendKeys.roomId, friendKeys.key)
+  : new DuelGuest(friendNet, friendKeys.roomId, friendKeys.key, player.id, {
+    area: (a) => {
+      applyArea(a, false);
+      mapView.fitArea(a);
+      // Tietokonetilassa komentaja aloittaa alueelta, vaikka edellinen peli olisi ollut muualla.
+      if (sim && !(sim.current && a.contains(sim.current.coord))) campaign?.jump(a.innerPoint());
+    },
+    game: (g) => campaign?.receiveGame(g),
+  });
 const sync = new GameSync(net, keys.roomId, player.id);
 let towers: Tower[] = [];
 const savedTiles = localStorage.getItem('tornipeli.tiles');
@@ -119,6 +141,7 @@ const hud = new Hud(hudRoot, {
     hud.showToast(`Kalibrointi ${Math.round(heading.calibrationOffset)}°`, 1200);
   },
   shareGame,
+  friend: newFriendGame,
   newGame: () => {
     if (campaign) return campaign.newGame();
     location.href = gameLink(newGameCode());
@@ -150,12 +173,14 @@ const hud = new Hud(hudRoot, {
   },
   toggleBots: () => {
     const url = new URL(location.href);
-    url.searchParams.set('tila', bots ? 'yksin' : 'botit');
+    url.searchParams.delete('peli');
+    url.searchParams.set('tila', bots || friendCode ? 'yksin' : 'botit');
     location.href = url.toString();
   },
-}, solo, bots);
+}, solo, bots, friendCode ? (friendHost ? 'host' : 'guest') : null);
 const campaign = solo
-  ? new CampaignView(mapView.map, hudRoot, `irl-strategia.${GAME_ID}`, { mode: bots ? 'bots' : 'solo', bar: hud.slot, fitArea, recenter: () => mapView.recenter() })
+  ? new CampaignView(mapView.map, hudRoot, `irl-strategia.${GAME_ID}`, { mode: bots ? 'bots' : 'solo', bar: hud.slot, fitArea, recenter: () => mapView.recenter(),
+    duel: duel ? { session: duel, share: () => void shareGame() } : undefined, friend: newFriendGame, goDesktop: toggleSim })
   : null;
 
 // Kehitysversiossa näkymä konsoliin (window.__cv) testausta varten.
@@ -207,11 +232,26 @@ function fitArea() {
   if (area) mapView.fitArea(area);
 }
 
+/** Kaveripeli nykyisellä pelialueella. Saman alueen edellinen kaveripeli jatkuu samalla koodilla. */
+function newFriendGame() {
+  if (!area) return hud.showToast('Odota, että pelialue on valmis');
+  const old = Storage.loadFriendCode(), was = old && Storage.loadArea(`kaveri-${old}`);
+  const same = !!was && JSON.stringify(was) === JSON.stringify(area);
+  const code = same ? old : newGameCode();
+  if (!same) {
+    // Vain yksi tallennettu kaveripeli kerrallaan: kenttä vie tilaa.
+    if (old) Storage.dropGame(`kaveri-${old}`);
+    Storage.saveFriendCode(code);
+    Storage.saveArea(`kaveri-${code}`, area);
+  }
+  location.href = gameLink(code, location.href, 'kaveri');
+}
+
 async function shareGame() {
-  const url = gameLink(GAME_ID);
+  const code = friendCode ?? GAME_ID, url = gameLink(code, location.href, friendCode ? 'kaveri' : 'moni');
   try {
     if (navigator.share) {
-      await navigator.share({ title: 'IRL-Fantasiastrategia', text: `Liity peliin ${GAME_ID}`, url });
+      await navigator.share({ title: 'IRL-Fantasiastrategia', text: friendCode ? 'Tule pelaamaan strategiapeliä: avaa linkki pelialueella' : `Liity peliin ${GAME_ID}`, url });
       return;
     }
     await navigator.clipboard.writeText(url);
@@ -255,6 +295,7 @@ function setAreaHere() {
 
 /** Uudessa pelissä alue luodaan ensimmäisen pelaajan ympärille, kun palvelimelta on varmistettu, ettei aluetta vielä ole. */
 function maybeAutoArea() {
+  if (friendCode) return;
   const cur = loc.current;
   if (area || !sync.areaSynced || !loc.hasFix || !cur || cur.accuracy > 50) return;
   createArea(cur.coord);
@@ -291,7 +332,10 @@ async function buildTower() {
 }
 
 // --- Kytkennät ---
-if (area) applyArea(area);
+if (!alone) hud.setStatus('👥 Peli on jo auki toisessa välilehdessä. Sulje tämä.');
+else if (area) applyArea(area);
+else if (friendHost) location.replace(location.pathname);   // pelialue on poistettu laitteelta
+else if (duel) campaign?.waitFriend();
 // Bottiottelu ilman tallennettua pelialuetta eikä sijaintia: käytetään oletusaluetta (ei tallenneta oman pelin alueeksi).
 if (bots) setTimeout(() => { if (!area) applyArea(new GameArea(loc.current?.coord ?? DEFAULT_SIM_START, 1000), false); }, 4000);
 towersRepo.subscribe(keys.roomId, (list) => {
@@ -334,7 +378,7 @@ const netText = () =>
   net.state === 'online' ? `Peli ${GAME_ID}` : net.state === 'connecting' ? `Yhdistetään (${net.brokerName})…` : 'Ei yhteyttä, yritetään uudelleen';
 net.onState(() => hud.setNet(net.state, netText()));
 hud.setNet(net.state, netText());
-hud.setGameCode(GAME_ID);
+hud.setGameCode(friendCode ?? GAME_ID);
 
 // Oma sijainti muille 5 s välein.
 setInterval(() => {
@@ -380,7 +424,7 @@ if (sim && !bots) {
 
 // Tietokoneella (tai ilman tarkkaa GPS:ää) pelialuetta ei synny: tarjotaan tietokonetila, jossa komentaja liikkuu
 // hiirellä ja näppäimillä. Aloituspaikaksi selaimen karkea sijainti.
-if (solo && !simulated && campaign) {
+if (solo && !simulated && campaign && !friendCode) {
   const desktop = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
   setTimeout(() => {
     const cur = loc.current;
@@ -422,7 +466,10 @@ setInterval(() => {
   const trouble = loc instanceof DeviceLocationProvider ? loc.trouble : null;
   let status: string | null = null;
   let action: { name: string; on: () => void } | undefined;
+  const waiting = campaign?.duelStatus() ?? null;
   if (bots) status = null;
+  else if (!alone) status = '👥 Peli on jo auki toisessa välilehdessä. Sulje tämä.';
+  else if (waiting) status = waiting;
   else if (denied) {
     status = '📡 Sijaintilupa puuttuu';
     action = { name: 'Korjaa', on: () => hud.showGpsHelp(retryGps) };
@@ -431,9 +478,9 @@ setInterval(() => {
     status = trouble.kind === 'weak' ? `📡 GPS epätarkka (±${trouble.accuracy} m), paikkasi ei päivity` : `📡 GPS ei vastaa (${trouble.seconds} s), paikkasi ei päivity`;
     if (trouble.kind === 'silent') action = { name: 'Yritä', on: retryGps };
   }
-  else if (area && cur && !area.contains(cur.coord)) status = solo ? '🚫 Olet pelialueen ulkopuolella · ☰ 📍' : 'Olet pelialueen ulkopuolella';
+  else if (area && cur && !area.contains(cur.coord)) status = friendCode ? '🚫 Olet pelialueen ulkopuolella: komentaja odottaa alueen reunalla' : solo ? '🚫 Olet pelialueen ulkopuolella · ☰ 📍' : 'Olet pelialueen ulkopuolella';
   // Puhelimella GPS:n puuttuminen näkyy aina, ja sen saa takaisin samasta rivistä. Tietokoneella ilman GPS:ää pelaaminen on tavallista.
-  if (simulated && !bots && touch) {
+  if (simulated && !bots && touch && !waiting && alone) {
     status = `${status ? '🚫 Alueen ulkopuolella · ' : ''}📡 GPS pois: hahmo ei seuraa kävelyäsi`;
     action = { name: 'Kytke päälle', on: toggleSim };
   }
@@ -453,6 +500,7 @@ setInterval(() => {
   lines.push(`Suunta: ${heading.heading.toFixed(0)}° (raaka ${heading.rawHeading.toFixed(0)}°, kalibrointi ${heading.calibrationOffset.toFixed(0)}°)`);
   lines.push(`Torneja: ${towers.length}, muita pelaajia: ${others.length}`);
   lines.push(`Peli: ${GAME_ID}, palvelin: ${offline ? 'ei (paikallinen)' : net.brokerName} (${net.state})`);
+  if (friendNet && duel) lines.push(`Kaveripeli: ${friendHost ? 'isäntä' : 'kaveri'}, ${friendNet.brokerName} (${friendNet.state})`);
   lines.push(`Versio: ${BUILD}`);
   hud.setDebug(lines);
 }, 100);

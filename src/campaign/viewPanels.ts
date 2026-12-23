@@ -74,6 +74,12 @@ export interface Host {
   startBots(cfg: BotSetup): void;
   botAgain(): void;
   restart(): void;
+  /** Kaveripeli: isäntä vai kaveri (null = yksinpeli), kutsun jakaminen ja kaveripelin avaaminen. */
+  readonly friend: 'host' | 'guest' | null;
+  share(): void;
+  playFriend(): void;
+  /** Kaveripeliin ilman GPS:ää (null = ei tarpeen). */
+  readonly goDesktop: (() => void) | null;
   retry(): void;
   playFlat(): void;
   peakVillages(fid: number): number;
@@ -191,6 +197,20 @@ export class Panels {
   loading(): void {
     this.start();
     this.message('⏳🗺️');
+  }
+
+  /** Odotusruutu ennen kaveripeliä. text päivittyy itsestään. */
+  wait(icon: string, text: () => string, ...buttons: HTMLElement[]): void {
+    this.start();
+    const info = h('div', { class: 'cv-win-info cv-wait' });
+    this.live.add(() => setText(info, text()));
+    this.open('msg', h('div', { class: 'cv-msg' }, ...rich(icon)), info, ...(buttons.length ? [h('div', { class: 'cv-tiles wide' }, ...buttons)] : []));
+  }
+
+  /** Isännän linna on valmis: kutsu kaverille. */
+  invite(text: () => string): void {
+    const share = this.tile({ key: 'friend:share', icon: '🔗 Lähetä kutsu', cls: 'big txt', tip: () => 'Lähetä pelilinkki kaverille', on: () => this.host.share() });
+    this.wait('🏰✅', () => `Linnasi on paikallaan. Lähetä kutsu: peli alkaa, kun kaveri on perustanut oman linnansa. ${text()}`, share);
   }
 
   terrainError(): void {
@@ -622,7 +642,8 @@ export class Panels {
       this.host.saveSetup();
       this.setup(cfg);
     };
-    const desk = !!this.host.desktop, waves = cfg.play === 'waves';
+    const desk = !!this.host.desktop, waves = cfg.play === 'waves', friend = this.host.friend, guest = friend === 'guest';
+    if (friend && cfg.bots === 'manual') cfg.bots = 'far';
     const set = (f: () => void) => () => { f(); this.host.saveSetup(); this.setup(cfg); };
     const own = (v: OwnStart, icon: string, tip: string, why?: () => string | null) =>
       this.tile({ key: `own:${v}`, icon, tip: () => tip, cls: 'small', active: () => cfg.own === v, why, on: set(() => { cfg.own = v; if (v === 'map') this.host.toast('👆🗺️ 🏰', 2500); }) });
@@ -631,7 +652,7 @@ export class Panels {
     if (!desk && cfg.own === 'random') cfg.own = 'here';
     const goIcon = { here: '🏰📍', map: '🏰👆', random: '🏰🎲' }[cfg.own] + (cfg.bots === 'manual' && !waves ? '🤖👆' : '');
     const found = this.tile({
-      key: 'found:here', icon: goIcon, cls: 'go', tip: () => 'Aloita: perusta linnat valituilla paikoilla', why: () => this.host.gpsProblem(),
+      key: 'found:here', icon: goIcon, cls: 'go', tip: () => (friend ? 'Perusta linnasi valittuun paikkaan' : 'Aloita: perusta linnat valituilla paikoilla'), why: () => this.host.gpsProblem(),
       on: () => {
         if (cfg.own !== 'map') return this.host.found(cfg, cfg.own === 'here');
         const at = this.host.ownSpot();
@@ -639,19 +660,47 @@ export class Panels {
       },
     });
     const tips = this.host.tips;
-    const maps = desk ? [this.tile({ key: 'start:map', icon: '🗺️👆', cls: 'small', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [];
+    const pc = this.host.goDesktop;
+    const maps = pc ? [this.tile({ key: 'friend:desktop', icon: '🖥️', cls: 'small', tip: () => 'Pelaa ilman GPS:ää: komentaja kävelee karttaa napauttamalla', on: pc })] : desk && !friend ? [this.tile({ key: 'start:map', icon: '🗺️👆', cls: 'small', tip: () => 'Uusi peli uudella alueella', on: () => this.host.desktop!.chooseStart() })] : [];
     const play = (v: PlayMode, icon: string, tip: string) => this.tile({ key: `play:${v}`, icon, cls: 'small', tip: () => tip, active: () => cfg.play === v, on: set(() => { cfg.play = v; }) });
     const best = loadRecord();
+    const place = [
+      row('🧍', 'Sinun linnasi paikka', tips,
+        own('here', '📍', 'Tähän, missä komentaja seisoo'),
+        own('map', '👆', desk ? 'Napauta karttaa: linnan paikka mistä tahansa alueelta' : 'Napauta karttaa: linnan paikka käskyn kantaman sisältä'),
+        own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
+    ];
+    const me = this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me');
+    if (guest) {
+      const s = this.g.s, bots = s.factions.filter((f) => f.bot).length, goal = GOALS[s.goal ?? 'conquest'];
+      return this.open('setup', ...this.tabs([
+        {
+          id: 'who', icon: () => '👥', tip: 'Valtakuntasi', rows: [
+            row('👑', 'Sinun valtakuntasi (napauta vaihtaaksesi)', tips, me),
+            h('div', { class: 'cv-win-info' }, h('b', {}, 'Kaveripeli'), `: ${goal.name}${bots ? `, mukana ${bots} ${bots === 1 ? 'botti' : 'bottia'}` : ''}. Valitse valtakunta ja linnan paikka, vähintään ${RULES.castleGap} m kaverin linnasta. Peli alkaa heti, kun linnasi on perustettu.`),
+          ],
+        },
+        { id: 'spots', icon: () => '📍', tip: 'Linnan paikka', rows: place },
+      ], ...maps, found));
+    }
     this.open('setup', ...this.tabs([
       {
-        id: 'who', icon: () => (waves ? '🐉' : '⚔️'), tip: 'Pelimuoto ja valtakunnat', rows: [
-          row('👑', 'Sinun valtakuntasi, pelimuoto ja vastustajien määrä', tips, this.raceTile(() => cfg.race, (x) => { cfg.race = x; }, 'me'),
+        id: 'who', icon: () => (friend ? '👥' : waves ? '🐉' : '⚔️'), tip: 'Pelimuoto ja valtakunnat', rows: [
+          ...(friend ? [
+            row('👑', 'Sinun valtakuntasi ja bottien määrä', tips, me, h('span', { class: 'cv-gap' }), ...this.countTiles(cfg.rivals.length, 0, 2, setCount), h('span', { class: 'cv-gap' }),
+              this.tile({ key: 'friend:share', icon: '🔗', cls: 'small', tip: () => 'Lähetä pelilinkki kaverille', on: () => this.host.share() })),
+            h('div', { class: 'cv-win-info' }, h('b', {}, 'Kaveripeli'), ': valitse asetukset ja perusta linnasi. Kaveri liittyy linkillä ja valitsee oman valtakuntansa. Halutessasi mukaan tulee botteja.'),
+            ...(cfg.rivals.length ? [this.rivalRow(cfg.rivals)] : []),
+          ] : [
+          row('👑', 'Sinun valtakuntasi, pelimuoto ja vastustajien määrä', tips, me,
             h('span', { class: 'cv-gap' }),
             play('war', '⚔️', 'Valtakuntien sota: voita vastustajat'),
             play('waves', '🐉', 'Loputtomat aallot: yksin yhä pahempia hirviöitä vastaan. Kuinka pitkälle pääset?'),
+            this.tile({ key: 'play:friend', icon: '👥', cls: 'small', tip: () => 'Kaverin kanssa: toinen ihminen omalla puhelimellaan samalla alueella', on: () => this.host.playFriend() }),
             ...(waves ? [] : [h('span', { class: 'cv-gap' }), ...this.countTiles(cfg.rivals.length, 1, 3, setCount)])),
           waves ? h('div', { class: 'cv-win-info' }, h('b', {}, 'Loputtomat aallot'), `: hirviöitä tulee portaaleista yhä enemmän, ja mukana on lohikäärmeitä. Peli päättyy, kun linna tai komentaja kaatuu.${best ? ` Ennätys: aalto ${best.wave}.` : ''}`)
             : this.rivalRow(cfg.rivals),
+          ]),
         ],
       },
       { id: 'scenario', icon: () => SCENARIO_ICONS[cfg.scenario], tip: 'Skenaario: kohteet, joista kilpaillaan', rows: [this.scenarioRow(cfg)] },
@@ -670,15 +719,12 @@ export class Panels {
       },
       {
         id: 'spots', icon: () => '📍', tip: 'Linnojen paikat', rows: [
-          row('🧍', 'Sinun linnasi paikka', tips,
-            own('here', '📍', 'Tähän, missä komentaja seisoo'),
-            own('map', '👆', desk ? 'Napauta karttaa: linnan paikka mistä tahansa alueelta' : 'Napauta karttaa: linnan paikka käskyn kantaman sisältä'),
-            own('random', '🎲', 'Arvottu paikka alueelta (tietokonetila)', () => (desk ? null : '🖥️'))),
-          ...(waves ? [] : [row('🤖', 'Bottien linnat', tips,
+          ...place,
+          ...(waves || friend && !cfg.rivals.length ? [] : [row('🤖', 'Bottien linnat', tips,
             bot('far', '⚖️', 'Kauas, tasaisesti alueen reunoille'),
             bot('random', '🎲', 'Arvotut paikat'),
             bot('together', '🤝', 'Samasta paikasta: lähelle sinun linnaasi'),
-            bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille'))]),
+            ...(friend ? [] : [bot('manual', '👆', 'Valitse itse kartalta jokaiselle botille')]))]),
         ],
       },
     ], ...maps, found));
@@ -754,7 +800,7 @@ export class Panels {
     const winner = s.winner !== undefined && s.winner >= 0 ? g.f(s.winner) : null;
     let title: string;
     if (bots) title = winner ? `🏆 ${winner.icon}` : '🏁';
-    else title = g.outcome === 'won' ? '🏆' : '💀';
+    else title = s.winner === this.fid ? '🏆' : '💀';
     const top = h('div', { class: 'cv-end-title' }, ...rich(title));
     if (winner) top.style.setProperty('--c', winner.color);
     const sub = h('div', { class: 'cv-end-sub' }, ...rich(`${s.reason ?? ''} · ⏱ ${clock(s.time)}`));
@@ -776,8 +822,9 @@ export class Panels {
     }
     const wave = s.waves && !bots ? { wave: s.waves.n, time: Math.floor(s.time) } : null, isNew = !!wave && wave.wave > 0 && saveRecord(wave);
     const again = this.tile({ key: 'again', icon: '🔁', cls: 'go', tip: () => (bots ? 'Uusi ottelu samoilla asetuksilla' : 'Uusi peli samalla alueella'), on: () => (bots ? this.host.botAgain() : this.host.restart()) });
-    const buttons = [again];
+    // Kaveripelissä uuden pelin aloittaa isäntä.
+    const guest = this.host.friend === 'guest', buttons = guest ? [] : [again];
     if (bots) buttons.push(this.tile({ key: 'bots:setup', icon: '⚙️', tip: () => 'Asetukset', on: () => this.host.restart() }));
-    this.open('end', top, sub, wave ? waveResult(g, loadRecord(), isNew) : table, h('div', { class: 'cv-tiles wide' }, ...buttons));
+    this.open('end', top, sub, wave ? waveResult(g, loadRecord(), isNew) : table, ...(guest ? [h('div', { class: 'cv-win-info cv-wait' }, 'Uusi peli alkaa tässä, kun kaveri aloittaa sen omalta laitteeltaan.')] : []), h('div', { class: 'cv-tiles wide' }, ...buttons));
   }
 }
