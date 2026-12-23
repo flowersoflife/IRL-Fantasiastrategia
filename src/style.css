@@ -388,7 +388,9 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .ar-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ar-stage.walk .ar-video { filter: brightness(.45); }
 .ar-stage.walk canvas.w3d { visibility: hidden; }
-#hud.ar-on > :is(.bar, .dpad, .menu, .cv-sheet, .cv-credit, .status) { display: none !important; }
+#hud.ar-on > :is(.bar, .dpad, .menu, .cv-sheet, .cv-credit) { display: none !important; }
+/* Sijainnin ongelmat näkyvät myös kamerassa: muuten pelin maailma vain näyttäisi jäävän paikalleen. */
+#hud.ar-on > .status { top: calc(env(safe-area-inset-top, 0px) + 152px) !important; }
 #hud > .ar-ui { position: absolute; inset: 0; z-index: 1; pointer-events: none; color: #fff; }
 .ar-ui :is(button, input, .ar-align) { pointer-events: auto; }
 .ar-strip { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 78px); left: 8px; right: 8px; height: 40px; border-radius: 12px; background: rgba(43, 27, 15, .55); overflow: hidden; }
