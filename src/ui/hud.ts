@@ -200,7 +200,6 @@ export class Hud {
     const root = this.status.parentElement!;
     const top = text && this.solo ? root.querySelector('.cv-top')?.getBoundingClientRect() : null;
     this.status.style.top = top?.height ? `${Math.round(top.bottom) + 4}px` : '';
-    // Kameranäkymässä tilarivi on piilossa (korkeus 0).
     const own = text && this.solo ? this.status.getBoundingClientRect() : null;
     const below = own?.height ? `${Math.round(own.bottom) + 4}px` : '';
     if (root.style.getPropertyValue('--below-status') !== below) root.style.setProperty('--below-status', below);

@@ -419,6 +419,7 @@ setInterval(() => {
 
   const denied = loc instanceof DeviceLocationProvider && loc.denied;
   hud.setGps(simulated ? 'off' : denied ? 'denied' : loc.hasFix ? 'on' : 'search');
+  const trouble = loc instanceof DeviceLocationProvider ? loc.trouble : null;
   let status: string | null = null;
   let action: { name: string; on: () => void } | undefined;
   if (bots) status = null;
@@ -426,10 +427,14 @@ setInterval(() => {
     status = '📡 Sijaintilupa puuttuu';
     action = { name: 'Korjaa', on: () => hud.showGpsHelp(retryGps) };
   } else if (!loc.hasFix) status = loc.statusText;
+  else if (trouble) {
+    status = trouble.kind === 'weak' ? `📡 GPS epätarkka (±${trouble.accuracy} m), paikkasi ei päivity` : `📡 GPS ei vastaa (${trouble.seconds} s), paikkasi ei päivity`;
+    if (trouble.kind === 'silent') action = { name: 'Yritä', on: retryGps };
+  }
   else if (area && cur && !area.contains(cur.coord)) status = solo ? '🚫 Olet pelialueen ulkopuolella · ☰ 📍' : 'Olet pelialueen ulkopuolella';
   // Puhelimella GPS:n puuttuminen näkyy aina, ja sen saa takaisin samasta rivistä. Tietokoneella ilman GPS:ää pelaaminen on tavallista.
   if (simulated && !bots && touch) {
-    status = `${status ? '🚫 Alueen ulkopuolella · ' : ''}📡 GPS pois päältä`;
+    status = `${status ? '🚫 Alueen ulkopuolella · ' : ''}📡 GPS pois: hahmo ei seuraa kävelyäsi`;
     action = { name: 'Kytke päälle', on: toggleSim };
   }
   hud.setStatus(status, action);
@@ -438,6 +443,7 @@ setInterval(() => {
     `Lähde: ${loc.statusText}${simulated ? ' (simulaatio)' : ''}`,
     `Kompassi: ${heading.statusText}`,
   ];
+  if (loc instanceof DeviceLocationProvider) lines.push(`GPS: ${loc.signal}`);
   if (cur) {
     lines.push(`Sijainti: ${cur.coord.lat.toFixed(6)}, ${cur.coord.lon.toFixed(6)}`);
     lines.push(`Tarkkuus: ±${cur.accuracy.toFixed(0)} m (raaka ±${loc.lastRaw?.accuracy.toFixed(0) ?? '-'} m)`);

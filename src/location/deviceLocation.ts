@@ -1,4 +1,5 @@
 import { GpsKalmanFilter } from './kalman';
+import { FixWatch, type FixTrouble } from './fixWatch';
 import { Emitter, type LocationProvider, type LocationSample } from './types';
 
 /**
@@ -12,6 +13,8 @@ export class DeviceLocationProvider implements LocationProvider {
   private watchId: number | null = null;
   private retryTimer: number | null = null;
   private attempts = 0;
+  private readonly fixes = new FixWatch();
+  private guard: number | null = null;
 
   hasFix = false;
   /** Selain on evännyt luvan: sijaintia ei tule ennen kuin pelaaja muuttaa asetusta. */
@@ -34,7 +37,22 @@ export class DeviceLocationProvider implements LocationProvider {
       return;
     }
     this.watch();
+    // Selaimen seuranta voi lakata lähettämästä ilman virhettä: silloin se käynnistetään uudelleen.
+    this.guard ??= window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !this.denied && this.fixes.shouldRestart(performance.now() / 1000)) this.watch();
+    }, 1000);
     document.addEventListener('visibilitychange', this.onVisibility);
+  }
+
+  /** Miksi pelaajan paikka ei juuri nyt päivity, tai null, jos se päivittyy. */
+  get trouble(): FixTrouble | null {
+    return this.hasFix ? this.fixes.trouble(performance.now() / 1000) : null;
+  }
+
+  /** Debug-rivi: tuleeko näytteitä. */
+  get signal(): string {
+    const age = this.fixes.age(performance.now() / 1000);
+    return `näyte ${age === null ? 'puuttuu' : `${age.toFixed(0)} s sitten`}, uudelleenkäynnistyksiä ${this.fixes.restarts}`;
   }
 
   /** Pyytää sijaintia heti uudelleen (esim. kun lupa on juuri sallittu). */
@@ -45,15 +63,19 @@ export class DeviceLocationProvider implements LocationProvider {
   stop(): void {
     if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    if (this.guard !== null) clearInterval(this.guard);
     this.watchId = null;
     this.retryTimer = null;
+    this.guard = null;
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.statusText = 'Pysäytetty';
   }
 
   private onVisibility = () => {
     // Palattaessa sovellukseen käynnistetään haku uudelleen (taustalla selain voi pysäyttää sen).
-    if (document.visibilityState === 'visible') this.watch();
+    if (document.visibilityState !== 'visible') return;
+    this.fixes.reset(performance.now() / 1000);
+    this.watch();
   };
 
   private watch(): void {
@@ -77,7 +99,9 @@ export class DeviceLocationProvider implements LocationProvider {
     };
     this.lastRaw = raw;
     this.denied = false;
-    if (!this.filter.process(raw.coord, raw.accuracy, raw.time)) return;
+    const used = this.filter.process(raw.coord, raw.accuracy, raw.time, p.coords.speed, p.coords.heading);
+    this.fixes.sample(performance.now() / 1000, raw.accuracy, used);
+    if (!used) return;
     this.current = { coord: this.filter.estimate, accuracy: this.filter.accuracy, time: raw.time, speed: p.coords.speed, course: p.coords.heading };
     this.hasFix = true;
     this.statusText = 'GPS päällä';
