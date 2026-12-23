@@ -164,6 +164,9 @@ Oletustila. Vanhan tornimoninpelin saa valikosta tai osoitteella `?tila=moni`.
   talon oman pohjan ulkopuolella ja nousee räystään yli. Vain katseltavaa: peli jatkuu ennallaan. Muodot ovat tiedostossa `view3d/wonderShapes.ts` ja
   varjostimet, valo ja lataus `view3d/wonder.ts`. Valo tulee oikean auringon suunnasta, ja pimeällä ikkunat hehkuvat. Puut eivät tässä tilassa peitä,
   koska GPS:n virhe siirtäisi reiän väärään kohtaan ja paljastaisi talon. Tarkat muodot alle 100 m päässä, piirto 450 m asti.
+- 🪽 Maassa / Leijuu (kokeilu, `view3d/floating.ts`) vaihtaa linnat ja joukot leijuviksi: linna on kivisaarella 16 m korkeudella, ja joukot ovat jalattomia
+  henkiä, joiden yllä on sotalippu merkin sijaan. Leijuvalla ei ole kosketuskohtaa maahan, joten GPS:n heitto ei pistä silmään. Vain ulkoasu:
+  paikat ja säännöt ovat samat. Muut rakennukset ja lentäjät pysyvät ennallaan, mutta lentäjien varjo maassa jää pois.
 - Suunta (`location/orientation.ts`, `YawFuser`): kaikki liike tulee gyroskoopista. Kompassista lasketaan vain gyroskoopin ja pohjoisen ero, ja eranto lisätään.
   Ero on arvio kaikista lähiminuuttien lukemista eri ilmansuunnissa ja asennoissa, joten yksittäinen heilahdus ei näy. Puhelimen oma magneettisuus
   (tavallisin virhe, vaakatasossa ja pystyssä erilainen) ratkaistaan samalla pois sitä paremmin, mitä useampaan suuntaan puhelin on katsonut.

@@ -402,7 +402,8 @@ canvas.cv-fog { position: absolute; left: 0; top: 0; z-index: 450; pointer-event
 .ar-mark.out { opacity: .6; }
 .ar-chip { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 122px); left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 10px; background: rgba(43, 27, 15, .55); font-size: 12px; white-space: nowrap; }
 .ar-note { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 84%; padding: 16px 20px; border-radius: 16px; background: rgba(150, 30, 18, .92); font-size: 20px; font-weight: 700; text-align: center; }
-.ar-buttons { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); display: flex; justify-content: center; gap: 10px; }
+.ar-buttons { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); display: flex; justify-content: center; gap: 6px; }
+.ar-buttons .ar-btn { padding: 0 9px !important; font-size: 14px !important; white-space: nowrap; }
 .ar-ui .ar-btn { position: relative; height: 46px; padding: 0 14px; font-size: 15px; background: rgba(43, 27, 15, .85); color: #ffe9b8; border: 1px solid rgba(193, 144, 63, .7); }
 .ar-ui .ar-btn.dot::after { content: ''; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #ff4b3e; }
 .ar-ui .ar-btn.on { background: linear-gradient(#7a4fd0, #3c1f86); color: #fff; border-color: #c9a6ff; }
