@@ -73,7 +73,8 @@ function play(seed: number, { flaws = {}, gyro = true, jam, stuck, hit, seconds 
 const jump = (e: number[]) => Math.max(...e.slice(HZ).map((v, i) => Math.abs(deltaAngleDegrees(e[i], v))));
 const worst = (e: number[]) => Math.max(...e.map(Math.abs));
 
-describe('suunta, kun puhelin nousee pystyyn', () => {
+// Simulaatio on raskas: julkaisupalvelin tarvitsee yli oletuksen 5 s.
+describe('suunta, kun puhelin nousee pystyyn', { timeout: 60_000 }, () => {
   it('virheetön kompassi antaa oikean suunnan nostossa ja sen jälkeen', () => {
     expect(worst(play(1, { flaws: { iron: [0, 0, 0], camera: [0, 0, 0] } }))).toBeLessThan(6);
   });
