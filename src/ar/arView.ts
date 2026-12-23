@@ -291,7 +291,7 @@ export class ArView {
     const on = !this.world.floating?.on;
     this.setFloat(on);
     Storage.saveArFloat(on);
-    this.host.toast(on ? '🪽 Linnat ja joukot leijuvat' : '🪽 Linnat ja joukot ovat maassa', 2500);
+    this.host.toast(on ? '🪽 Rakennukset ja joukot leijuvat' : '🪽 Rakennukset ja joukot ovat maassa', 2500);
   }
   private setFloat(on: boolean): void {
     this.world.floating?.setOn(on);

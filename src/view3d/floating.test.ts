@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { DECK, drift, islandGeometry, spiritLift, WIDE } from './floating';
+import { DECK, deckOf, drift, FLAT, islandGeometry, overHouse, spiritLift, WIDE } from './floating';
 
 test('saari on ehjä, kapenee alas ja jää silmien yläpuolelle linnan levyisenäkin', () => {
   const p = islandGeometry(34).getAttribute('position');
@@ -21,5 +21,15 @@ test('henget eivät keinuessaankaan kosketa maata', () => {
     const d = drift(t, 2);
     expect(spiritLift(size) + d.up).toBeGreaterThan(1);
     expect(Math.hypot(d.x, d.y)).toBeLessThan(0.3);
+  }
+});
+
+test('pienempi saari jää silmien yläpuolelle ja talon päällä leijuva katon yläpuolelle', () => {
+  const p = islandGeometry(18).getAttribute('position');
+  let low = 0;
+  for (let i = 0; i < p.count; i++) low = Math.min(low, p.getY(i));
+  for (const r of [3, 6, 8, 10.5, 15]) {
+    expect(deckOf(r) + low * r * WIDE * FLAT).toBeGreaterThan(2);
+    for (const h of [3, 8, 25]) expect(overHouse(h, r) + low * r * WIDE * FLAT).toBeGreaterThan(h);
   }
 });

@@ -1,5 +1,5 @@
 // Leijuva tyyli kameranäkymään 🪽: maassa seisova linna tai kävelevä joukko näyttää väärältä heti, kun GPS heittää, mutta leijuvalla ei ole
-// kosketuskohtaa, josta heiton huomaisi. Linnat ovat siksi kivisaarilla ilmassa ja joukot jalattomia henkiä, joiden yllä liehuu sotalippu.
+// kosketuskohtaa, josta heiton huomaisi. Linnat, rakennukset ja kohteet ovat siksi kivisaarilla ilmassa ja joukot jalattomia henkiä, joiden yllä liehuu sotalippu.
 // Vain ulkoasu: säännöt, paikat ja kartta eivät muutu.
 import * as THREE from 'three';
 import { modelMaterial, type Model } from './models';
@@ -12,6 +12,13 @@ const DEPTH = 0.6;
 export const WIDE = 1.04;
 
 const wobble = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+
+/** Muut saaret ovat linnan saarta litteämpiä, jotta rakennus näkyy maasta eikä jää saarensa taakse. */
+export const FLAT = 0.5;
+/** Muun rakennuksen pihan korkeus maasta (m), kun saaren säde on r: alakärki jää silmien yläpuolelle. */
+export const deckOf = (r: number) => 2.8 + (DEPTH * FLAT + 0.03) * r;
+/** Oikean talon päällä leijuvan rakennuksen nosto (m): saaren alakärki jää talon katon (h) yläpuolelle. */
+export const overHouse = (h: number, r: number) => Math.max(6, h + 1 + (DEPTH * FLAT + 0.03) * r);
 
 /** Hahmon jalkojen korkeus maasta (m): isompi hahmo leijuu korkeammalla. */
 export const spiritLift = (size: number) => 0.8 + 0.7 * size;
@@ -63,6 +70,8 @@ export class Floating {
   private readonly rock = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide, emissive: '#3a3648' }); // alapinta ei jää mustaksi taivasta vasten
   private readonly mistMat = new THREE.SpriteMaterial({ map: mistTexture(), transparent: true, opacity: 0.5, depthWrite: false });
   private readonly islands = new Map<number, Island>();
+  /** Saarten muodot, joita saaret jakavat. */
+  private readonly shapes = new Map<number, THREE.BufferGeometry>();
   private readonly banners = new Map<number, Banner>();
   private readonly cloths = new Map<string, THREE.MeshBasicMaterial>();
   private readonly cloth = new THREE.PlaneGeometry(1, 1.5, 8, 12).translate(0, -0.75, 0);
@@ -74,23 +83,23 @@ export class Floating {
 
   tick(now: number): void { this.time.value = (now / 1000) % 3600; }
 
-  /** Linnan pihan korkeus maasta juuri nyt (m). */
-  deck(id: number): number { return DECK + Math.sin(this.time.value * 0.7 + id) * 0.7; }
+  /** Hidas keinunta (m), kokoon suhteutettu. */
+  sway(id: number, r: number): number { return Math.sin(this.time.value * 0.7 + id) * Math.min(0.7, r * 0.05); }
 
-  /** Saari linnan alle: x, y, z = pihan keskikohta, r = linnan säde (m). */
-  island(id: number, x: number, y: number, z: number, r: number): void {
+  /** Saari rakennuksen alle: x, y, z = pihan keskikohta, rx ja rz = säteet (m), turn = kierto, flat = paksuus. Linnan saarella (flat 1) on irtokiviä ja enemmän sumua. */
+  island(id: number, x: number, y: number, z: number, rx: number, rz = rx, turn = 0, flat = FLAT): void {
     let v = this.islands.get(id);
     if (!v) {
       const group = new THREE.Group(), rocks: THREE.Object3D[] = [], mist: THREE.Sprite[] = [];
-      const main = new THREE.Mesh(islandGeometry(id * 17), this.rock);
+      const main = new THREE.Mesh(this.shape(id), this.rock), big = flat === 1;
       group.add(main);
-      for (let k = 0; k < 5; k++) {
-        const m = new THREE.Mesh(islandGeometry(id * 17 + k + 1), this.rock);
+      for (let k = 0; k < (big ? 5 : 0); k++) {
+        const m = new THREE.Mesh(this.shape(id + k + 1), this.rock);
         m.scale.setScalar(0.07 + 0.08 * wobble(id + k * 3));
         rocks.push(m);
         group.add(m);
       }
-      for (let k = 0; k < 7; k++) {
+      for (let k = 0; k < (big ? 7 : 1); k++) {
         const s = new THREE.Sprite(this.mistMat);
         s.scale.set(1.3, 0.55, 1);
         s.renderOrder = 3;
@@ -103,7 +112,8 @@ export class Floating {
     }
     const t = this.time.value;
     v.group.position.set(x, y, z);
-    v.group.scale.setScalar(r * WIDE);
+    v.group.rotation.y = turn;
+    v.group.scale.set(rx * WIDE, Math.min(rx, rz) * WIDE * flat, rz * WIDE);
     v.rocks.forEach((o, k) => {
       const a = k * 1.256 + t * 0.03 + v.phase, far = 1.15 + 0.25 * wobble(k + v.phase);
       o.position.set(Math.cos(a) * far, -0.12 - 0.35 * wobble(k * 2 + v.phase) + Math.sin(t * 0.8 + k * 2) * 0.03, Math.sin(a) * far);
@@ -116,9 +126,15 @@ export class Floating {
   keepIslands(ids: Set<number>): void {
     for (const [id, v] of this.islands) if (!ids.has(id)) {
       this.group.remove(v.group);
-      v.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       this.islands.delete(id);
     }
+  }
+
+  private shape(seed: number): THREE.BufferGeometry {
+    const k = seed % 7;
+    let g = this.shapes.get(k);
+    if (!g) { g = islandGeometry(k * 17 + 1); this.shapes.set(k, g); }
+    return g;
   }
 
   /** Joukon sotalippu: pos = yläreunan keskikohta, eye = katsoja, johon lippu kääntyy. draw piirtää merkin (96 × 96). */
@@ -194,6 +210,7 @@ export class Floating {
   dispose(): void {
     this.setOn(false);
     for (const m of this.cloths.values()) { m.map?.dispose(); m.dispose(); }
+    for (const g of this.shapes.values()) g.dispose();
     this.cloth.dispose();
     this.rock.dispose();
     this.mistMat.map?.dispose();
