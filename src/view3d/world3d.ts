@@ -33,6 +33,7 @@ import { sightEdge } from '../campaign/sight';
 import { Shroud } from './shroud';
 import { plantGeometry, plantMaterial, type Plant } from './flora';
 import { HAZE, mountains, normalTexture, photoMaterial, sea, sky, slopeColors, terrainMaterial, terrainTexture } from './scenery';
+import { drift, Floating, spiritLift } from './floating';
 import { Wonder } from './wonder';
 import { gridHouses, gridTrees, houseOccluders, occluderMaterial, showOccluder, treeOccluders } from './occluders';
 import { model, modelMaterial, onModelLoaded, UNIT_MODEL, type Model, type ModelName } from './models';
@@ -150,6 +151,8 @@ interface Effect { update(t: number): boolean; obj: THREE.Object3D }
 class Part {
   mesh: THREE.InstancedMesh;
   count = 0;
+  /** Piirtojärjestys (läpinäkyvät hahmot häntien jälkeen). */
+  order = 0;
   private max: number;
   /** growable: tila kaksinkertaistuu tarvittaessa (mallit aloittavat pienestä, jotta muistia ei varata turhaan). */
   constructor(geo: THREE.BufferGeometry, mat: THREE.Material, max: number, private readonly scene: THREE.Object3D, shadows: boolean, private readonly growable = false) {
@@ -187,6 +190,7 @@ class Part {
   }
   flush(): void {
     this.mesh.count = this.count;
+    this.mesh.renderOrder = this.order;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor!.needsUpdate = true;
   }
@@ -305,7 +309,8 @@ export class World3D {
       this.renderer.setClearColor(0x000000, 0);
       this.skyDome.visible = this.rings.visible = this.sun.castShadow = false;
       this.wonder = new Wonder((x, y) => this.heightAt(x, y));
-      this.scene.add(this.wonder.group);
+      this.floating = new Floating();
+      this.scene.add(this.wonder.group, this.floating.group);
     }
 
     this.controls = new MapControls(this.camera, this.canvas);
@@ -444,6 +449,8 @@ export class World3D {
   private arTrees: THREE.Object3D[] = [];
   /** AR: ihmettelytila ✨, linna tai taikatuli jokaisen talon päällä. */
   readonly wonder: Wonder | null = null;
+  /** AR: linnat ja joukot leijuvina 🪽. */
+  readonly floating: Floating | null = null;
 
   /** AR: maanpinta, talot ja puut peittävät takanaan olevat, mutta niiltä näkyy kameran kuva. */
   private addOccluders(grid: Grid, detail: Detail): void {
@@ -731,6 +738,27 @@ export class World3D {
     return part;
   }
 
+  private spiritPart(name: ModelName, lod: number, m: Model): Part {
+    const key = `s|${name}|${lod}`;
+    let part = this.parts[key];
+    if (!part) {
+      let mat = this.mats.get(`spirit|${name}`);
+      if (!mat) { mat = this.floating!.spiritMaterial(m); this.mats.set(`spirit|${name}`, mat); }
+      part = this.parts[key] = new Part(m.lods[lod], mat, 64, this.scene, false, true);
+      part.order = 2;
+    }
+    return part;
+  }
+
+  private tails(): Part {
+    if (!this.parts.tail) {
+      const { geo, mat } = this.floating!.tail();
+      this.parts.tail = new Part(geo, mat, 128, this.scene, false, true);
+      this.parts.tail.order = 1;
+    }
+    return this.parts.tail;
+  }
+
   private clearWorld(): void {
     for (const o of [...this.world.children]) {
       this.world.remove(o);
@@ -831,6 +859,7 @@ export class World3D {
     const m = new THREE.Matrix4(), sm = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const pos = new THREE.Vector3(), scl = new THREE.Vector3(), team = new THREE.Color(), tint = new THREE.Color(), white = new THREE.Color(1, 1, 1);
     const t = now / 1000, showIcons = camDist > NEAR_ICONS, small = camDist < FAR;
+    const air = this.floating?.on ? this.floating : null, bannered = new Set<number>();
     for (const [id, s] of this.squads) {
       const k = Math.min(1, (now - s.t0) / s.dur);
       s.x = s.fx + (s.tx - s.fx) * k;
@@ -845,7 +874,7 @@ export class World3D {
       tint.set(TINT[kind] ?? '#ffffff');
       const slots = this.slots(sp.formation, count), gap = SPACING * look.spacing * near;
       const F = { x: Math.cos(s.hd), y: Math.sin(s.hd) }, R = { x: Math.sin(s.hd), y: -Math.cos(s.hd) };
-      const size = FIG * look.size * (EXTRA[kind] ?? 1) * near * (sp.boss !== undefined ? BOSS_SIZE : 1), lift = FLY_HEIGHT[kind] ?? 0;
+      const size = FIG * look.size * (EXTRA[kind] ?? 1) * near * (sp.boss !== undefined ? BOSS_SIZE : 1), fly = FLY_HEIGHT[kind] ?? 0, hover = !!air && !fly, lift = fly || (hover ? spiritLift(size) : 0);
       q.setFromAxisAngle(up, s.hd);
       // Valmis malli, jos se on latautunut. Tarkkuus kameran etäisyyden mukaan; puhelimella aina kevyempi.
       const um = UNIT_MODEL[kind], mdl = um ? model(um.name) : null;
@@ -853,21 +882,27 @@ export class World3D {
       if (mdl && um) {
         const d = this.camera.position.distanceTo(pos.set(s.x, this.heightAt(s.x, s.y) + lift, -s.y));
         const lod = this.mobile ? (d < 160 ? 1 : 2) : d < 150 ? 0 : d < 500 ? 1 : 2;
-        part = this.modelPart(um.name, lod, mdl);
+        part = hover ? this.spiritPart(um.name, lod, mdl) : this.modelPart(um.name, lod, mdl);
       }
       for (let i = 0; i < count; i++) {
         const f = slots[i * 3], r = slots[i * 3 + 1], code = slots[i * 3 + 2], ph = hash(id * 31 + i) * 6.28;
         let x = s.x + (F.x * f + R.x * r) * gap, y = s.y + (F.y * f + R.y * r) * gap, bob = 0;
         if (sp.fighting) { const l = Math.sin(t * 9 + ph) * 0.35 * FIG; x += F.x * l; y += F.y * l; }
-        else if (s.speed > 0.3) bob = Math.abs(Math.sin(t * look.stride * 3.2 + ph)) * 0.12 * size;
+        else if (s.speed > 0.3 && !hover) bob = Math.abs(Math.sin(t * look.stride * 3.2 + ph)) * 0.12 * size;
+        if (hover) { const d = drift(t, ph); x += d.x; y += d.y; bob = d.up; }
         if (this.ar && Math.hypot(x - this.camera.position.x, y + this.camera.position.z) < AR_CLEAR) continue;
         const ground = this.heightAt(x, y);
-        pos.set(x, ground + bob + (lift ? lift + Math.sin(t * 2 + ph) * 1.2 : 0), -y);
+        pos.set(x, ground + bob + (hover ? lift : lift ? lift + Math.sin(t * 2 + ph) * 1.2 : 0), -y);
         scl.setScalar(size);
         m.compose(pos, q, scl);
         if (part && um) {
           part.add(m.compose(pos, q, scl.setScalar(size * um.h)), team);
-          if (lift) {
+          if (hover) {
+            pos.y += size * um.h * 0.42;
+            this.tails().add(m.compose(pos, q, scl.set(size * (body === 'foot' ? 1 : 2), size * um.h * 0.75, size)), team);
+          } else if (air) {
+            // Varjo maassa paljastaisi paikannuksen heiton
+          } else if (lift) {
             pos.set(x, ground + 0.15, -y);
             this.parts.shade.add(m.compose(pos, q, scl.setScalar(size * (kind === 'dragon' || kind === 'drake' ? 1.2 : 0.9))), white);
           } else {
@@ -889,13 +924,21 @@ export class World3D {
         } else {
           this.parts.flyB.add(m, tint);
           this.parts.flyA.add(m, team);
+          if (air) continue;
           pos.set(x, ground + 0.15, -y);
           scl.setScalar(size * (kind === 'dragon' || kind === 'drake' ? 1.2 : 0.9));
           this.parts.shade.add(m.compose(pos, q, scl), white);
         }
       }
       // Joukot erottuvat kuvakkeina aina, paitsi aivan läheltä katsottuna; komentaja aina.
-      const wantIcon = this.ar ? away > 12 : showIcons || boss || sp.boss !== undefined;
+      const banner = hover && !boss && sp.boss === undefined;
+      if (banner && away > 7) {
+        const big = Math.max(1.7 * near * FIG, away / 26);
+        pos.set(s.x, this.heightAt(s.x, s.y) + lift + size * 2.3 + big * 1.5 + drift(t, id).up, -s.y);
+        air!.banner(id, `${sp.icon}|${sp.color}|${sp.selected ? 1 : 0}`, sp.selected ? `#${team.getHexString()}` : sp.color, () => iconCanvas(sp.icon, sp.color, !!sp.selected), pos, big, this.camera.position);
+        bannered.add(id);
+      }
+      const wantIcon = banner ? false : this.ar ? away > 12 : showIcons || boss || sp.boss !== undefined;
       const life = sp.boss === undefined ? -1 : Math.ceil(sp.boss * 16);
       let icon = this.far.get(id);
       if (wantIcon) {
@@ -912,12 +955,13 @@ export class World3D {
         icon.scale.set(sz, life >= 0 ? sz * 1.25 : sz, 1);
         // Kuvake puiden latvojen yläpuolelle, ettei se näytä uppoavan metsään.
         // Linnassaan oleva komentaja näkyy linnan huipulla, jotta merkki ei peitä linnaa.
-        const home = boss ? [...this.buildings.values()].find((v) => v.type === 'castle' && Math.hypot(v.group.position.x - s.x, -v.group.position.z - s.y) < 24) : null;
+        const home = boss && !air ? [...this.buildings.values()].find((v) => v.type === 'castle' && Math.hypot(v.group.position.x - s.x, -v.group.position.z - s.y) < 24) : null;
         icon.position.set(s.x, this.heightAt(s.x, s.y) + (lift || 0) + (home ? home.height * home.up + 3 : this.ar ? size * 2.2 : Math.max(size * 2.4, 14)), -s.y);
         icon.visible = true;
       } else if (icon) icon.visible = false;
     }
     for (const p of Object.values(this.parts)) p.flush();
+    air?.keepBanners(bannered);
   }
 
   private slots(form: SquadSprite['formation'], count: number): Float32Array {
@@ -931,7 +975,7 @@ export class World3D {
   hitSquad(at: Pt, maxPx = 26): number | null {
     let best: number | null = null, bd = maxPx;
     for (const [id, s] of this.squads) {
-      const p = this.project({ x: s.x, y: s.y }, (FLY_HEIGHT[s.sp.kind] ?? 0) + 2);
+      const p = this.project({ x: s.x, y: s.y }, (FLY_HEIGHT[s.sp.kind] ?? (this.floating?.on ? 1.5 : 0)) + 2);
       if (!p) continue;
       const d = Math.hypot(p.x - at.x, p.y - at.y);
       if (d < bd) { bd = d; best = id; }
@@ -1397,6 +1441,14 @@ export class World3D {
     if (this.effects.length > 400) for (const fx of this.effects.splice(0, this.effects.length - 400)) { this.fxGroup.remove(fx.obj); }
   }
 
+  /** Kuinka korkealla maasta kohta p:n osumat näkyvät (m): leijuvan linnan taistelu käydään saarella. */
+  private deckAt(p: Vec2): number {
+    if (this.floating?.on) for (const [id, v] of this.buildings) {
+      if (v.type === 'castle' && Math.hypot(v.group.position.x - p.x, -v.group.position.z - p.y) < 6) return this.floating.deck(id);
+    }
+    return 0;
+  }
+
   private shot(e: Fx): void {
     const from = e.from!, dist = Math.hypot(e.x - from.x, e.y - from.y), dur = Math.max(0.15, flightTime(e.weapon, dist)) * 1000;
     const boulder = e.weapon === 'boulder', magic = e.weapon === 'magic' || e.weapon === 'fire';
@@ -1406,7 +1458,7 @@ export class World3D {
     const air = e.flyer ? (FLY_HEIGHT[e.flyer] ?? 0) : 0, big = e.flyer === 'dragon' || e.flyer === 'drake';
     obj.scale.setScalar(boulder ? 1.1 : big ? 2.6 : magic ? 0.9 : 1);
     const arc = boulder ? dist * 0.35 : magic ? dist * 0.05 : dist * 0.16;
-    const y0 = this.heightAt(from.x, from.y) + 3 + air, y1 = this.heightAt(e.x, e.y) + 1.5, t0 = performance.now();
+    const y0 = this.heightAt(from.x, from.y) + 3 + air + this.deckAt(from), y1 = this.heightAt(e.x, e.y) + 1.5 + this.deckAt(e), t0 = performance.now();
     const prev = new THREE.Vector3();
     this.fxGroup.add(obj);
     this.effects.push({
@@ -1452,7 +1504,7 @@ export class World3D {
 
   private flash(p: Vec2, color: string, r: number): void {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow(), color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
-    s.position.set(p.x, this.heightAt(p.x, p.y) + 3, -p.y);
+    s.position.set(p.x, this.heightAt(p.x, p.y) + 3 + this.deckAt(p), -p.y);
     const t0 = performance.now();
     this.fxGroup.add(s);
     this.effects.push({
@@ -1588,6 +1640,7 @@ export class World3D {
     const now = performance.now();
     if (!this.ar) this.controls.update();
     this.keepPace(now);
+    this.floating?.tick(now);
     const camDist = this.camera.position.distanceTo(this.controls.target);
     this.drawSquads(now, camDist);
     if (this.ar) this.clearView();
@@ -1650,11 +1703,25 @@ export class World3D {
       return Math.max(k, AR_SMALL);
     };
     for (const v of this.sites.values()) { fit(v.group); v.group.position.y = this.lowest(v.group); }
-    for (const v of this.buildings.values()) {
+    const air = this.floating?.on ? this.floating : null, islands = new Set<number>();
+    for (const [id, v] of this.buildings) {
+      if (air && v.type === 'castle') {
+        // Linna on pään yläpuolella, joten se ei peitä kuvaa läheltäkään. Keskeneräinen kasvaa saaren päällä.
+        fit(v.group);
+        const u = v.group.userData as { reach?: number; full?: number }, { x, z } = v.group.position, y = this.heightAt(x, -z) + air.deck(id);
+        v.group.visible = true;
+        v.group.scale.setScalar((u.full ?? 1) * v.up);
+        v.group.position.y = y;
+        v.label.position.y = y + v.height * v.up + 5;
+        air.island(id, x, y, z, u.reach ?? 14);
+        islands.add(id);
+        continue;
+      }
       const k = fit(v.group), h = v.height * k;
       v.group.position.y = this.lowest(v.group) - h * (1 - v.up);
       v.label.position.y = v.group.position.y + h + 5 * k;
     }
+    air?.keepIslands(islands);
     // Ihmettelytilassa linnat ja tuli ovat talojen paikalla, ja kattomerkit jäisivät niiden sisään
     const aligning = !!this.outline?.visible, wonder = this.wonder?.mode !== 'off';
     for (const v of this.places.values()) v.label.visible = !wonder;
@@ -1735,6 +1802,7 @@ export class World3D {
     for (const t of this.textures.values()) t.dispose();
     this.shroud.dispose();
     this.wonder?.dispose();
+    this.floating?.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }

@@ -65,6 +65,7 @@ export class ArView {
   private readonly note = h('div', { class: 'ar-note hidden' });
   private readonly alignBtn = h('button', { class: 'btn ar-btn' }, ...rich('🧭 Kohdista'));
   private readonly wonderBtn = h('button', { class: 'btn ar-btn' });
+  private readonly floatBtn = h('button', { class: 'btn ar-btn' });
   private sunAt = -Infinity;
   private readonly buttons = h('div', { class: 'ar-buttons' });
   private readonly panel = h('div', { class: 'ar-align hidden' });
@@ -267,7 +268,9 @@ export class ArView {
       return el;
     };
     this.alignBtn.addEventListener('click', (e) => { e.stopPropagation(); this.align(true); });
-    this.buttons.append(b('🗺️ Kartta', () => { this.dismissed = true; }), this.alignBtn, this.wonderBtn);
+    this.buttons.append(b('🗺️ Kartta', () => { this.dismissed = true; }), this.alignBtn, this.floatBtn, this.wonderBtn);
+    this.floatBtn.addEventListener('click', (e) => { e.stopPropagation(); this.toggleFloat(); });
+    this.setFloat(Storage.loadArFloat());
     this.wonderBtn.addEventListener('click', (e) => { e.stopPropagation(); this.nextWonder(); });
     this.setWonder(Storage.loadWonder());
     const fov = h('input', { type: 'range', min: '45', max: '90', step: '1', value: String(this.fov) });
@@ -281,6 +284,19 @@ export class ArView {
     );
     this.ui.append(this.strip, this.chip, this.note, this.panel, this.buttons);
     this.root.append(this.ui);
+  }
+
+  /** 🪽 Leijuvat: linnat ja joukot ilmassa tai maassa, vertailua varten. */
+  private toggleFloat(): void {
+    const on = !this.world.floating?.on;
+    this.setFloat(on);
+    Storage.saveArFloat(on);
+    this.host.toast(on ? '🪽 Linnat ja joukot leijuvat' : '🪽 Linnat ja joukot ovat maassa', 2500);
+  }
+  private setFloat(on: boolean): void {
+    this.world.floating?.setOn(on);
+    setText(this.floatBtn, on ? '🪽 Leijuu' : '🪽 Maassa');
+    this.floatBtn.classList.toggle('on', on);
   }
 
   /** ✨ Taika: linnat, taikatuli ja takaisin peliin. Vain katseltavaa. */

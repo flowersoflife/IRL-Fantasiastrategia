@@ -6,6 +6,7 @@ const KEYS = {
   arFov: 'tornipeli.arFov',
   arTilt: 'tornipeli.arTilt',
   arWonder: 'tornipeli.arWonder',
+  arFloat: 'tornipeli.arFloat',
   area: 'tornipeli.area',
   player: 'tornipeli.player',
   sim: 'tornipeli.sim',
@@ -52,6 +53,9 @@ export const Storage = {
   /** Kameranäkymän ihmettelytila ✨ (off, castle, fire). */
   loadWonder: () => read<string>(KEYS.arWonder),
   saveWonder: (v: string) => write(KEYS.arWonder, v),
+  /** Kameranäkymän linnat ja joukot leijuvina 🪽. */
+  loadArFloat: () => read<boolean>(KEYS.arFloat) === true,
+  saveArFloat: (v: boolean) => write(KEYS.arFloat, v),
 
   /** Pelialue tallennetaan pelikohtaisesti (palvelimen kopio, jotta kartta näkyy heti avattaessa). */
   loadArea(game: string): GameArea | null {
