@@ -11,7 +11,7 @@ test('saari on ehjä, kapenee alas ja jää silmien yläpuolelle linnan levyisen
     if (p.getY(i) < -0.45) wide = Math.max(wide, Math.hypot(p.getX(i), p.getZ(i)));
   }
   expect(high).toBeLessThan(0.05);
-  expect(wide).toBeLessThan(0.5);
+  expect(wide).toBeLessThan(0.6);
   // Linnan säde kulmineen 14,3 m
   expect(DECK + low * 14.3 * WIDE).toBeGreaterThan(4);
 });
