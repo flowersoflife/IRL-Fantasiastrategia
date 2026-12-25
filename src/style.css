@@ -181,7 +181,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-tiles.more-r { mask-image: linear-gradient(to left, transparent, #000 34px); }
 .cv-tiles.more-l { mask-image: linear-gradient(to right, transparent, #000 34px); }
 .cv-tiles.more-l.more-r { mask-image: linear-gradient(to right, transparent, #000 34px, #000 calc(100% - 34px), transparent); }
-.cv-tiles.strip { display: grid; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: minmax(50px, max-content); justify-content: start; }
+.cv-tiles.strip { display: grid; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; }
 .cv-tiles.wide { justify-content: center; }
 .cv-gap { width: 1px; align-self: stretch; margin: 6px 3px; background: rgba(185, 138, 60, .6); }
 .cv-pair { display: flex; gap: 2px; }
@@ -198,6 +198,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, 
 .cv-tile .ic > .ico { width: 34px; height: 34px; vertical-align: middle; margin: -1px 0; filter: drop-shadow(0 1px 1px rgba(0,0,0,.55)); }
 .cv-tile.small .ic > .ico { width: 30px; height: 30px; }
 .cv-tile.txt .ic > .ico { width: 1.3em; height: 1.3em; margin: 0; }
+/* Rakennusvalikko: tuotto pinona rakennuksen vieressä, omien rakennusten määrä vastakkaisessa kulmassa. */
+.cv-duo { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 52px; }
+.cv-makes { display: flex; flex-direction: column; gap: 1px; }
+.cv-makes .ico { width: 16px; height: 16px; margin: 0; vertical-align: top; filter: drop-shadow(0 1px 1px rgba(0,0,0,.7)); }
+.cv-makes .ico:nth-last-child(n+3), .cv-makes .ico:nth-last-child(n+3) ~ .ico { width: 13px; height: 13px; }
+.cv-tile.locked .cv-makes { opacity: .75; }
+.cv-tile .cv-duo ~ .badge { right: auto; left: 3px; }
 .cv-tile.small { min-width: 44px; min-height: 44px; }
 .cv-tile.small .ic { font-size: 20px; }
 .cv-tile.txt { padding: 0 6px; }
