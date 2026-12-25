@@ -232,6 +232,8 @@ Jokaisen valikon ℹ️-nappi näyttää nappien nimet, ja napautus kertoo selit
   läheltä (zoom 15 alkaen) jokainen puu on latvusmallista oikealla paikallaan (`canopy.ts`, `loadGrove`; kaukaa ruudusta piirretään vain korkein),
   mäkien varjostus tulee tarkasta maanpintamallista (`elevation.ts`, kaukaa ja varalla AWS Terrarium) ja paikannimet
   Cinzel-kirjasimella (`public/fonts`, SIL OFL).
+- Se, saako puu tai muu symboli seistä kohdassa (ei tiellä, vedessä eikä katolla), luetaan tiilelle kerran piirretystä maskista (`masked`).
+  Älä käytä puukohtaisia `isPointInStroke`-kyselyjä: kaupungissa ne pysäyttivät kartan sekunneiksi. Tiilet piirretään jonosta muutama kuvaa kohden.
 - Rakennukset ja kohteet ovat piirroskuvia (`src/campaign/buildingArt.ts`), jotka piirretään kerran per rakennus, väri ja taso.
   Pieni merkki kertoo yhä, mitä rakennus tuottaa. Kaukaa (zoom alle 16) näkyvät vain merkit, linnat, kylät ja pääkaupunki.
   Uusi rakennus: lisää piirros `ART`-taulukkoon; ilman piirrosta näkyy pelkkä kuvake.

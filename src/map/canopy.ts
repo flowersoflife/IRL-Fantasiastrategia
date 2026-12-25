@@ -62,11 +62,15 @@ export interface Grove {
 const SHRINK = 4, FULL = TILE_PX + 2 * TILE_PAD;
 export const TINT_N = TILE_PX / SHRINK, TINT_MARGIN = TILE_PAD / SHRINK;
 
+const pause = () => new Promise<void>((done) => setTimeout(done));
+
 export async function loadGrove(x: number, y: number): Promise<Grove | null> {
   const world = 2 ** 14, lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / world))) * 180) / Math.PI;
   if (!inFinland({ lat, lon: ((x + 0.5) / world) * 360 - 180 })) return null;
   const px = (2 * WORLD) / world / TILE_PX, west = x * TILE_PX * px - WORLD, north = WORLD - y * TILE_PX * px, pad = TILE_PAD * px;
   const c = await read(imageUrl([west - pad, north - TILE_PX * px - pad, west + TILE_PX * px + pad, north + pad], FULL), FULL, FULL * px * Math.cos((lat * Math.PI) / 180));
+  // Raskaat vaiheet omiin kuviinsa, jotta kartta ehtii liikkua välissä
+  await pause();
   const share = canopyShare(c, FULL / SHRINK), k = FULL / TILE_PX / c.size, n = FULL / SHRINK;
   const tint = document.createElement('canvas');
   tint.width = tint.height = n;
@@ -74,5 +78,6 @@ export async function loadGrove(x: number, y: number): Promise<Grove | null> {
   // Osuuden rivit ovat etelästä pohjoiseen, kuvan pohjoisesta etelään
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) img.data.set([58, 98, 52, 165 * share[(n - 1 - j) * n + i]], (j * n + i) * 4);
   ctx.putImageData(img, 0, 0);
+  await pause();
   return { trees: findTrees(c).map((t) => ({ x: t.x * k + 0.5, y: 0.5 - t.y * k, h: t.h })).sort((p, q) => q.h - p.h), tint };
 }

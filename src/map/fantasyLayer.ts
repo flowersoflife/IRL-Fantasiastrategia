@@ -213,6 +213,18 @@ function paperTexture(): HTMLCanvasElement {
   return paper;
 }
 
+/** Symbolien haku ulottuu tiilen reunan yli enintään näin paljon (suurin ruutu 40 px ja sen naapuri). */
+const AREA_MARGIN = 80;
+/** Osumamaskin tarkkuus: kahden kuvapisteen virhettä ei huomaa puun paikassa. */
+const MASK = 0.5;
+let maskCtx: CanvasRenderingContext2D | null = null;
+/** Yhteinen apukangas osumamaskeille. Se pidetään muistissa eikä näytönohjaimella, koska se luetaan heti takaisin. */
+function maskCanvas(n: number): CanvasRenderingContext2D {
+  maskCtx ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  maskCtx.canvas.width = maskCtx.canvas.height = n;   // tyhjentää kankaan
+  return maskCtx;
+}
+
 const TINTS: [string, string][] = [
   ['grass', 'rgba(142,166,70,.42)'], ['farmland', 'rgba(226,172,58,.5)'], ['wood', 'rgba(58,98,52,.58)'],
   ['wetland', 'rgba(86,128,116,.5)'], ['rock', 'rgba(130,120,105,.4)'], ['sand', 'rgba(240,215,140,.6)'],
@@ -236,19 +248,41 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
     c.fillStyle = color;
     c.fill(p);
   };
-  const drawn = ['grass', 'farmland', 'wood', 'wetland', 'water'].flatMap((name) => s.fill[name] ?? []);
+  /**
+   * Osuuko tiilen piste piirrettyyn alaan? Ala piirretään kerran pieneksi maskiksi ja pisteet luetaan siitä.
+   * Polkukysely joka puulle (isPointInStroke) pysäytti puhelimen sekunneiksi kaupungissa, jossa teitä ja taloja on satoja.
+   */
+  const masked = (margin: number, draw: (m: CanvasRenderingContext2D) => void): ((x: number, y: number) => boolean) => {
+    const n = Math.ceil((SIZE + 2 * margin) * MASK), m = maskCanvas(n);
+    m.setTransform(k * MASK, 0, 0, k * MASK, (margin - ox) * MASK, (margin - oy) * MASK);
+    draw(m);
+    const { data } = m.getImageData(0, 0, n, n);
+    return (x, y) => {
+      const i = Math.floor((x + margin) * MASK), j = Math.floor((y + margin) * MASK);
+      return i >= 0 && j >= 0 && i < n && j < n && data[(j * n + i) * 4 + 3] > 127;
+    };
+  };
+  const areas = new Map<string, (x: number, y: number) => boolean>();
+  /** Onko piste piirretyllä alueella (pelto, metsä, vesi...)? Maski tehdään vasta, kun sitä kysytään. */
+  const inArea = (name: string, x: number, y: number): boolean => {
+    const path = s.fill[name];
+    if (!path) return false;
+    let hit = areas.get(name);
+    if (!hit) areas.set(name, (hit = masked(AREA_MARGIN, (m) => m.fill(path))));
+    return hit(x, y);
+  };
+  const drawn = ['grass', 'farmland', 'wood', 'wetland', 'water'];
   /** Symbolit ruudukkoon niihin kohtiin, jotka osuvat alueeseen. */
-  const scatter = (area: Path2D | undefined, types: number[], cell: number, salt: number, draw: (x: number, y: number, r: number) => void) => {
-    if (!area && !s.cover) return;
+  const scatter = (area: string, types: number[], cell: number, salt: number, draw: (x: number, y: number, r: number) => void) => {
+    if (!s.fill[area] && !s.cover) return;
     const gx = coords.x * SIZE, gy = coords.y * SIZE, spots: [number, number, number][] = [];
     for (let row = Math.floor(gy / cell) - 1; row <= Math.floor((gy + SIZE) / cell) + 1; row++) {
       for (let col = Math.floor(gx / cell) - 1; col <= Math.floor((gx + SIZE) / cell) + 1; col++) {
         const x = (col + 0.15 + rnd(col, row, salt) * 0.7) * cell - gx, y = (row + 0.15 + rnd(col, row, salt + 1) * 0.7) * cell - gy;
-        c.setTransform(1, 0, 0, 1, 0, 0);
         const ux = (x + ox) / k, uy = (y + oy) / k;
         // OpenStreetMapiin piirretty alue voittaa maanpeitekartan, kuten pelin säännöissäkin
-        const inCover = types.includes(s.cover?.at(ux / s.extent, uy / s.extent) ?? Cover.NONE) && !drawn.some((p) => p !== area && c.isPointInPath(p, ux, uy));
-        if (inCover || (area && c.isPointInPath(area, ux, uy))) spots.push([x, y, rnd(col, row, salt + 2)]);
+        const inCover = types.includes(s.cover?.at(ux / s.extent, uy / s.extent) ?? Cover.NONE) && !drawn.some((name) => name !== area && inArea(name, x, y));
+        if (inCover || inArea(area, x, y)) spots.push([x, y, rnd(col, row, salt + 2)]);
       }
     }
     px();
@@ -278,7 +312,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
   stroke(s.fill.farmland, 1.4, 'rgba(104,68,24,.55)', [6, 4]);
 
   // Peltojen vaot: samansuuntaisia pätkiä, suunta vaihtuu lohkoittain
-  scatter(s.fill.farmland, [Cover.FIELD], 30, 21, (x, y, r) => {
+  scatter('farmland', [Cover.FIELD], 30, 21, (x, y, r) => {
     const plot = rnd(Math.floor((coords.x * SIZE + x) / 260), Math.floor((coords.y * SIZE + y) / 260), 22) * Math.PI;
     c.save();
     c.translate(x, y);
@@ -339,7 +373,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
   stroke(s.line.river, 10 * zoom, '#27444a');
   stroke(s.line.river, 7 * zoom, '#74b0ac');
 
-  scatter(w, [], 40, 11, (x, y, r) => {
+  scatter('water', [], 40, 11, (x, y, r) => {
     if (r > 0.6) return;
     for (const [dy, color] of [[1.4, 'rgba(18,54,66,.5)'], [0, 'rgba(226,246,232,.75)']] as const) {
       c.strokeStyle = color;
@@ -350,7 +384,7 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
       c.stroke();
     }
   });
-  const tufts = (area: Path2D | undefined, types: number[], cell: number, salt: number, color: string) => scatter(area, types, cell, salt, (x, y, r) => {
+  const tufts = (area: string, types: number[], cell: number, salt: number, color: string) => scatter(area, types, cell, salt, (x, y, r) => {
     if (r > 0.6) return;
     c.strokeStyle = color;
     c.lineWidth = 1.2;
@@ -358,8 +392,8 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
     for (const d of [-3, 0, 3]) { c.moveTo(x + d * 0.4, y); c.lineTo(x + d, y - 5 - (d ? 0 : 2)); }
     c.stroke();
   });
-  tufts(s.fill.grass, [Cover.NONE], 38, 31, 'rgba(92,112,40,.6)');
-  tufts(s.fill.wetland, [Cover.WETLAND], 22, 41, 'rgba(30,78,68,.8)');
+  tufts('grass', [Cover.NONE], 38, 31, 'rgba(92,112,40,.6)');
+  tufts('wetland', [Cover.WETLAND], 22, 41, 'rgba(30,78,68,.8)');
 
   // Tiet ja polut: pehmeä varjo, muste ja vaalea hiekka
   units();
@@ -408,40 +442,41 @@ function paint(c: CanvasRenderingContext2D, s: Sheet, grove: Grove | null, z: nu
     return list[leafy ? 6 + Math.floor(r * 97 % 1 * 3) : Math.floor(r * 57 % 1 * 6)];
   };
   /** Tiet, vesi ja talot jätetään näkyviin. */
-  const blocked = (ux: number, uy: number, reach: number) => {
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.lineWidth = reach / k;
-    c.setLineDash([]);
-    return [s.line.road, s.line.highway, s.line.river].some((p) => p && c.isPointInStroke(p, ux, uy)) || [w, s.fill.building, behind].some((p) => p && c.isPointInPath(p, ux, uy));
-  };
+  const blocker = (margin: number, reach: number) => masked(margin, (m) => {
+    m.lineWidth = reach / k;
+    m.lineCap = m.lineJoin = 'round';
+    for (const p of [s.line.road, s.line.highway, s.line.river]) if (p) m.stroke(p);
+    for (const p of [w, s.fill.building, behind]) if (p) m.fill(p);
+  });
   if (grove) {
     // Oikeat puut paikoillaan. Kaukaa ne eivät mahdu vierekkäin, joten jokaisesta ruudusta piirretään vain korkein.
     const tile = SIZE * step, crown = (h: number) => 2.2 + 0.17 * h, meters = tileMeters(coords.y, z) / SIZE;
     const tall = Math.max(size * 2.5, crown(18) / meters / 0.72), list = treeSprites(tall, dpr), cell = Math.max(8.5, tall * 0.42), reach = tall * 2;
-    const wx = coords.x * SIZE, wy = coords.y * SIZE, taken = new Set<string>(), spots: [number, number, number, number][] = [];
+    const wx = coords.x * SIZE, wy = coords.y * SIZE, taken = new Set<string>(), blocked = blocker(reach, Math.min(size * 1.4, 6 / meters)), spots: [number, number, number, number][] = [];
     for (const t of grove.trees) {
       const x = t.x * tile - ox, y = t.y * tile - oy;
       if (x < -reach || y < -reach || x > SIZE + reach || y > SIZE + reach) continue;
       const cx = Math.floor((x + wx) / cell), cy = Math.floor((y + wy) / cell), key = `${cx}|${cy}`;
       if (taken.has(key)) continue;
       taken.add(key);
-      if (!blocked((x + ox) / k, (y + oy) / k, Math.min(size * 1.4, 6 / meters))) spots.push([x, y, crown(t.h) / crown(18), rnd(Math.round(x + wx), Math.round(y + wy), 57)]);
+      if (!blocked(x, y)) spots.push([x, y, crown(t.h) / crown(18), rnd(Math.round(x + wx), Math.round(y + wy), 57)]);
     }
     px();
     for (const [x, y, q, r] of spots.sort((a, b) => a[1] - b[1])) {
       const t = spriteOf(list, x + wx, y + wy, r);
       c.drawImage(t.img, x - (t.w * q) / 2, y - t.h * q * TREE_FOOT, t.w * q, t.h * q);
     }
-  } else if (z >= 13) scatter(s.fill.wood, [Cover.FOREST, Cover.SPARSE], size * 1.75, 51, (x, y, r) => {
-    const ux = (x + ox) / k, uy = (y + oy) / k;
-    const sparse = s.cover?.at(ux / s.extent, uy / s.extent) === Cover.SPARSE;
-    if (sparse && r * 7 % 1 > 0.3) return;   // harvapuustoinen alue
-    const stop = blocked(ux, uy, size * 2);
-    px();
-    if (stop) return;
-    const t = spriteOf(trees, coords.x * SIZE + x, coords.y * SIZE + y, r), q = 0.78 + r * 0.42;
-    c.drawImage(t.img, x - (t.w * q) / 2, y - t.h * q * TREE_FOOT, t.w * q, t.h * q);
-  });
+  } else if (z >= 13) {
+    const blocked = blocker(AREA_MARGIN, size * 2);
+    scatter('wood', [Cover.FOREST, Cover.SPARSE], size * 1.75, 51, (x, y, r) => {
+      const ux = (x + ox) / k, uy = (y + oy) / k;
+      const sparse = s.cover?.at(ux / s.extent, uy / s.extent) === Cover.SPARSE;
+      if (sparse && r * 7 % 1 > 0.3) return;   // harvapuustoinen alue
+      if (blocked(x, y)) return;
+      const t = spriteOf(trees, coords.x * SIZE + x, coords.y * SIZE + y, r), q = 0.78 + r * 0.42;
+      c.drawImage(t.img, x - (t.w * q) / 2, y - t.h * q * TREE_FOOT, t.w * q, t.h * q);
+    });
+  }
 
   px();
   c.textAlign = 'center';
@@ -502,6 +537,27 @@ function groveOf(x: number, y: number): Promise<Grove | null> {
   return g;
 }
 
+/** Aika, jonka tiilien piirto saa viedä yhdestä kuvasta (ms). Vähintään yksi tiili piirretään aina. */
+const PAINT_BUDGET = 6;
+const queue: { canvas: HTMLCanvasElement; run: () => void }[] = [];
+let painting = false;
+/** Tiilet piirretään muutama kuvaa kohden, jotta raahaus ja zoomaus eivät pysähdy, kun uusia tiilejä tulee kerralla monta. */
+function enqueue(canvas: HTMLCanvasElement, run: () => void): void {
+  queue.push({ canvas, run });
+  if (painting) return;
+  painting = true;
+  requestAnimationFrame(paintQueue);
+}
+function paintQueue(): void {
+  const t0 = performance.now();
+  while (queue.length && performance.now() - t0 < PAINT_BUDGET) {
+    const { canvas, run } = queue.shift()!;
+    if (canvas.isConnected) run();   // jo pois vieritettyä tiiltä ei kannata piirtää
+  }
+  painting = queue.length > 0;
+  if (painting) requestAnimationFrame(paintQueue);
+}
+
 const FantasyLayer = L.GridLayer.extend({
   createTile(this: L.GridLayer, coords: L.Coords, done: L.DoneCallback): HTMLElement {
     const canvas = document.createElement('canvas'), dpr = Math.min(2, Math.max(1, Math.ceil(window.devicePixelRatio || 1)));
@@ -509,10 +565,9 @@ const FantasyLayer = L.GridLayer.extend({
     const z = Math.min(coords.z, SOURCE_ZOOM), step = 2 ** (coords.z - z), c = canvas.getContext('2d')!;
     const tx = Math.floor(coords.x / step), ty = Math.floor(coords.y / step);
     Promise.all([sheet(z, tx, ty), coords.z > SOURCE_ZOOM ? groveOf(tx, ty) : null]).then(
-      ([s, grove]) => {
-        paint(c, s, grove, coords.z, coords, dpr);
-        done(undefined, canvas);
-      },
+      ([s, grove]) => enqueue(canvas, () => {
+        try { paint(c, s, grove, coords.z, coords, dpr); } finally { done(undefined, canvas); }
+      }),
       (e: Error) => {
         c.drawImage(paperTexture(), 0, 0, canvas.width, canvas.height);
         done(e, canvas);
