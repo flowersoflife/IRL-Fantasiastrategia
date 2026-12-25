@@ -3,7 +3,7 @@
 // suomenkielinen nimi ja selitys tulevat vihjeenä pitkällä painalluksella.
 import { h } from '../ui/dom';
 import { iconEl, rich, setText } from '../ui/icons';
-import { BUILDING_ICON, FORMATION_ICON, GROUP_ICON, SPELL_ICON, unitIcon, UPGRADE_ICON } from './art';
+import { BUILDING_ICON, FORMATION_ICON, GROUP_ICON, makesOf, SPELL_ICON, unitIcon, UPGRADE_ICON } from './art';
 import type { AreaShape } from '../core/gameArea';
 import { BOT_STYLE_IDS, BOT_STYLES, type BotStyle } from './ai';
 import {
@@ -251,7 +251,7 @@ export class Panels {
     const tiles = BUILD_MENU.map((type) => {
       const d = BUILDINGS[type];
       return this.tile({
-        key: `b:${type}`, icon: d.icon, art: BUILDING_ICON[type], cost: d.cost, have: this.have,
+        key: `b:${type}`, icon: d.icon, art: BUILDING_ICON[type], makes: makesOf(type, this.g.f(this.fid).race), cost: d.cost, have: this.have,
         tip: () => `${d.name}\n${d.info}${type === 'village' ? `\n🚶 ${RULES.villageAt} m` : ''}`,
         why: () => this.menuWhy(type),
         badge: () => { const n = this.count(type); return n ? String(n) : ''; },

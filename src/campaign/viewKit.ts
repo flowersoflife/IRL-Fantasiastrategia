@@ -2,7 +2,8 @@
 // Periaate (Veikon toive): napeissa symbolit, ei tekstiä. Suomenkielinen nimi ja selitys näkyvät vihjeenä,
 // kun nappia painaa pitkään (puhelin) tai hiiri on sen päällä (tietokone).
 import { h } from '../ui/dom';
-import { rich, setText, type IconName } from '../ui/icons';
+import { iconEl, rich, setText, type IconName } from '../ui/icons';
+import type { Mark } from './art';
 import { costText, RESOURCE_IDS, RESOURCES, type Cost, type Resource } from './content';
 
 /** Päivitettävät osat: avoimen paneelin luvut päivitetään paikallaan noin 4 kertaa sekunnissa. */
@@ -163,6 +164,8 @@ export interface TileOpts {
   active?: () => boolean;
   /** Latauksen osuus 0–1 (taikojen latausrengas). */
   ring?: () => number;
+  /** Pienet kuvakkeet ison kuvakkeen vieressä: mitä rakennus tuottaa. */
+  makes?: Mark[];
   /** Pieni merkintä kulmassa (taso, määrä). */
   badge?: () => string;
   /** Edistymispalkki alareunassa 0–1 (koulutus). */
@@ -183,7 +186,8 @@ export interface TileOpts {
  */
 export function tile(o: TileOpts, tips: Tips, live: Live, toast: (t: string) => void): HTMLElement {
   const ic = h('span', { class: 'ic' });
-  const btn = h('button', { class: `cv-tile${o.cls ? ` ${o.cls}` : ''}${o.color ? ' tinted' : ''}` }, ic);
+  const btn = h('button', { class: `cv-tile${o.cls ? ` ${o.cls}` : ''}${o.color ? ' tinted' : ''}` },
+    o.makes?.length ? h('span', { class: 'cv-duo' }, ic, h('span', { class: 'cv-makes' }, ...o.makes.map((m) => iconEl(m.art, m.icon)))) : ic);
   if (o.key) btn.dataset.k = o.key;
   let costPart: ReturnType<typeof costEl> | null = null, costKey = '';
   const costBox = h('span', { class: 'cv-sub' });

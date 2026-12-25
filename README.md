@@ -154,6 +154,8 @@ Kaveri saa kentän isännältä, valitsee valtakunnan ja linnan paikan (vähint�
 ### Käyttöliittymä (symbolit ensin)
 
 - Napit ovat kuvakkeita. Pitkä painallus (tai hiiri napin päällä) näyttää suomenkielisen nimen, selityksen ja hinnan.
+- Rakennusvalikossa rakennuksen vieressä näkyy, mitä se tuottaa tasolla 1: resurssit, joukot tai muu hyöty (`makesOf`, `src/campaign/art.ts`).
+  Uusi rakennus saa kuvakkeet tiedoistaan; vain muu hyöty (esim. vartiotornin näkö) lisätään `GIVES`-listaan.
   Hinnat näkyvät symboleina (`60💰 40🔨`), puuttuva resurssi punaisena. Lukittu nappi näyttää lukon ja vaatimuksen (`🔒⭐3`, `🔒🎖️`);
   napautus lukittuun tai liian kalliiseen näyttää syyn ilmoituksena.
 - Ylärivi: 💰🔨🌾🔮 ja tuotto minuutissa, ⭐ taso ja kokemuspalkki, 🔥 into, ❤️ komentaja, ⚔️ joukot, 🏰 linna, vastustajat, 🔊/🔇.
